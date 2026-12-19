@@ -50,6 +50,11 @@ function cityByCoordinates(params, latitude, longitude) {
   return knownCities.find((city) => city.lat === Number(lat) && city.lon === Number(lon))?.id;
 }
 
+function dmiSiteIdentity(resource, id) {
+  const city = knownCities.find((item) => item.yrId === id)?.id;
+  return city ? { resource, city } : { resource: `${resource}-${id}` };
+}
+
 function identity(input, strict = false) {
   let url;
   try {
@@ -154,9 +159,9 @@ function identity(input, strict = false) {
   } else if (hostname === 'www.dmi.dk') {
     source = 'dmi-site';
     if (pathname === '/NinJo2DmiDk/ninjo2dmidk' && params.get('cmd') === 'llj') {
-      resource = 'forecast';
-      cityRequired = true;
-      city = knownCities.find((item) => item.yrId === params.get('id'))?.id;
+      const id = params.get('id');
+      if (params.getAll('id').length !== 1 || !/^\d{1,20}$/.test(id ?? '')) return undefined;
+      ({ resource, city } = dmiSiteIdentity('forecast', id));
     } else if (pathname === '/NinJo2DmiDk/ninjo2dmidk' && params.get('cmd') === 'odj') {
       const station = params.get('stations');
       const type = params.get('datatype');
@@ -167,11 +172,10 @@ function identity(input, strict = false) {
     } else if (pathname === '/dmidk_byvejrWS/rest/json/Danmark/DK/WarningOverview') {
       resource = 'warning-overview';
     } else {
-      const match = /^\/dmidk_byvejrWS\/rest\/(json\/id|texts\/varsler\/geonameid|texts\.json)\/(\d+)$/.exec(pathname);
+      const match = /^\/dmidk_byvejrWS\/rest\/(json\/id|texts\/varsler\/geonameid|texts\.json)\/(\d{1,20})$/.exec(pathname);
       if (!match) return undefined;
-      resource = ({ 'json/id': 'location', 'texts/varsler/geonameid': 'warnings', 'texts.json': 'texts' })[match[1]];
-      cityRequired = true;
-      city = knownCities.find((item) => item.yrId === match[2])?.id;
+      const name = ({ 'json/id': 'location', 'texts/varsler/geonameid': 'warnings', 'texts.json': 'texts' })[match[1]];
+      ({ resource, city } = dmiSiteIdentity(name, match[2]));
     }
   } else {
     return undefined;

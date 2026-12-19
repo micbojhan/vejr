@@ -65,58 +65,119 @@ Oversigten gælder den aktuelle SvelteKit-løsning, ikke de ældre PHP-filer. St
 
 ### Appens backend-endpoints
 
-De første ni endpoints accepterer valgfrit `?city={by}` med en af bynøglerne ovenfor og bruger Aarhus som standard.
+Eksemplerne nedenfor bruger Docker-standardadressen `http://localhost:3000`; udskift porten med den, som vises ved `npm run dev`. By-endpoints accepterer valgfrit `city` og bruger Aarhus som standard. Eksempler med billeder kræver, at det pågældende billede er indsamlet og endnu ikke slettet.
 
-| Endpoint | Formål og ekstern kilde |
-| --- | --- |
-| `/api/weather` | Observationer fra den valgte DMI-station (`station`, standard `06072`) og en punktprognose fra MET Norway for den valgte by (`city`). Svaret indeholder `stationId`. |
-| `/api/historical-forecast` | Gemte prognoser før dagens afsluttede timer, læst fra den lokale historik uden eksterne kald. |
-| `/api/long-forecast` | Op til 21 døgnperioder fra MET Norways Subseasonal-prognose. |
-| `/api/icon-forecast` | DWD ICON-prognose via Open-Meteo. |
-| `/api/met-model` | MET Nordic-modelprognose via Open-Meteo. |
-| `/api/dmi-forecast` | DMI HARMONIE-modelprognose via Open-Meteo. |
-| `/api/european-forecasts` | KNMI HARMONIE og Met Office via Open-Meteo; resultaterne håndteres hver for sig. |
-| `/api/dmi-site` | DMI's byprognose, stedoplysninger, varsler og for Aarhus vandstand ved havnen. |
-| `/api/yr-site` | Yr's byprognose, stedoplysninger, varsler og kalenderdata. |
-| `/api/dmi-climate` | DMI's timevise kommuneværdier for temperatur, nedbør og vind. |
-| `/api/rain-alert` | Serverens vejledende farveanalyse af DMI's radarfremskrivning nær Aarhus. |
-| `/api/radar-timeline` | RainViewers tidspunkter og flisestier til radaranimationen. |
-| `/api/nordic-radar` | MET Norways nordiske radaranimation som GIF. |
-| `/api/dmi-radar-frames` | Lokalt arkiverede DMI-radarbilleder og deres tidspunkter. |
-| `/api/dmi-map-images/{type}/{nøgle}` | Lokalt arkiverede satellit-, lufttryks- og klimakort. |
+| URL / mønster | Formål | Eksempel med data |
+| --- | --- | --- |
+| `/api/weather` | DMI-stationsobservationer og MET Norways punktprognose. | [Aarhus og Ødum](http://localhost:3000/api/weather?city=aarhus&station=06072) |
+| `/api/historical-forecast` | Lokale prognoser fra før dagens afsluttede timer. | [Aarhus](http://localhost:3000/api/historical-forecast?city=aarhus) |
+| `/api/long-forecast` | MET Norways Subseasonal-prognose. | [Aarhus](http://localhost:3000/api/long-forecast?city=aarhus) |
+| `/api/icon-forecast` | DWD ICON via Open-Meteo. | [Aarhus](http://localhost:3000/api/icon-forecast?city=aarhus) |
+| `/api/met-model` | MET Nordic via Open-Meteo. | [Aarhus](http://localhost:3000/api/met-model?city=aarhus) |
+| `/api/dmi-forecast` | DMI HARMONIE via Open-Meteo. | [Aarhus](http://localhost:3000/api/dmi-forecast?city=aarhus) |
+| `/api/european-forecasts` | KNMI HARMONIE og Met Office via Open-Meteo. | [Aarhus](http://localhost:3000/api/european-forecasts?city=aarhus) |
+| `/api/dmi-site` | DMI's byprognose, sted, varsler og vandstand for Aarhus. | [Aarhus](http://localhost:3000/api/dmi-site?city=aarhus) |
+| `/api/yr-site` | Yr's byprognose, sted, varsler og kalenderdata. | [Aarhus](http://localhost:3000/api/yr-site?city=aarhus) |
+| `/api/dmi-climate` | Timevise kommuneværdier. | [Aarhus](http://localhost:3000/api/dmi-climate?city=aarhus) |
+| `/api/rain-alert` | Vejledende analyse af DMI's radarfremskrivning. | [Regnadvarsel](http://localhost:3000/api/rain-alert) |
+| `/api/radar-timeline` | RainViewers tidspunkter og flisestier. | [Tidslinje](http://localhost:3000/api/radar-timeline) |
+| `/api/nordic-radar` | MET Norways radaranimation som GIF. | [Nordisk radar](http://localhost:3000/api/nordic-radar) |
+| `/api/dmi-radar-frames` | Lokalt arkiverede DMI-radarbilleder. | [Tidslinje](http://localhost:3000/api/dmi-radar-frames) |
+| `/api/dmi-radar-frames/{time}` | Arkiveret radarobservation. | [Observation](http://localhost:3000/api/dmi-radar-frames/1797703500000) |
+| `/api/dmi-radar-frames/forecast-{referenceTime}-{time}` | Arkiveret radarprognose. | [Prognose](http://localhost:3000/api/dmi-radar-frames/forecast-1797708600000-1797714000000) |
+| `/api/dmi-map-images/{type}/{nøgle}` | Arkiverede satellit-, lufttryks- og klimakort. | [Satellittidslinje](http://localhost:3000/api/dmi-map-images/satellite/frames) · [seneste satellit](http://localhost:3000/api/dmi-map-images/satellite/latest) · [lufttrykstidslinje](http://localhost:3000/api/dmi-map-images/pressure/frames) · [seneste lufttryk](http://localhost:3000/api/dmi-map-images/pressure/latest) · [billede 14](http://localhost:3000/api/dmi-map-images/pressure/frame-14) · [døgnkort](http://localhost:3000/api/dmi-map-images/climate/101-20261219) |
+
+Udskiftelige værdier: `city` er en af bynøglerne ovenfor; `station` er et af stations-id'erne, f.eks. `06072`. `{time}` er billedets tidspunkt i Unix-millisekunder, mens `{referenceTime}` er prognosekørslens tidspunkt. `{type}` er `satellite`, `pressure` eller `climate`; `{nøgle}` kan være `frames`, `latest`, `frame-{id}` eller et døgnkorts kort-id og dato `ÅÅÅÅMMDD`, afhængigt af typen.
+
+Brug URL'erne i `frames`-svaret til aktuelle radar-, satellit- og lufttryksbilleder. De konkrete billed-id'er ovenfor er eksempler fra 19. december 2026 og udløber, når billederne fjernes efter ét døgn. `/api/rain-alert` og `/api/nordic-radar` er bevidst slået fra under udvikling; `/api/radar-timeline` kan fejle, hvis det arkiverede svar er for gammelt.
 
 `/api/weather` returnerer HTTP 200 også ved fejl i en eller begge datakilder. Svaret indeholder altid `stationId`, `observations` (objekt), `updatedAt` (tidspunkt eller `null`), `forecast`, `forecastExtended` og `dailyForecast` (arrays) samt `forecastUpdatedAt` (tidspunkt eller `null`). `observationError` og `forecastError` er separate fejltekster, som kun findes ved fejl. Ved delvis observationsfejl bevares tilgængelige parametre, og `observationErrors` indeholder fejl pr. manglende parameter. Ved total observationsfejl er `observations` tomt; ved prognosefejl er alle tre prognosearrays tomme. Ugyldig by eller station giver HTTP 400.
 
 ### Eksterne API'er, serveren henter
 
-- **DMI observationer:** `https://opendataapi.dmi.dk/v2/metObs/collections/observation/items?stationId={station}&parameterId={parameter}&limit=100&sortorder=observed,DESC&datetime={fra}/{til}`. Serveren søger i de seneste 24 timer efter hver af `temp_dry`, `precip_past1h`, `humidity`, `pressure_at_sea`, `wind_speed`, `wind_dir`, `temp_dew` og `wind_gust_always_past1h` for de syv stationer.
-- **DMI klimadata:** `https://opendataapi.dmi.dk/v2/climateData/collections/municipalityValue/items?municipalityId={kommune-id}&parameterId={parameter}&timeResolution={opløsning}&datetime={fra}/{til}`. De anvendte time- og døgnparametre samt kommunetilknytninger er beskrevet under DMI-klimadata nedenfor.
-- **DMI byvejr:** `https://www.dmi.dk/NinJo2DmiDk/ninjo2dmidk?cmd=llj&id={id}` giver byprognosen; `https://www.dmi.dk/dmidk_byvejrWS/rest/json/id/{id}` giver stedoplysninger og regionaludsigt; `https://www.dmi.dk/dmidk_byvejrWS/rest/texts/varsler/geonameid/{id}` giver stedets varsler.
-- **DMI vejrkort:** Kortets stedlister bruger `https://www.dmi.dk/dmidk_byvejrWS/rest/location/area/{zoom}/{syd}/{nord}/{vest}/{øst}` og de tilhørende stedprognoser byvejr-endpointet ovenfor. `https://www.dmi.dk/ZoombareKort/map?SERVICE=WMS&VERSION=1.1.1&REQUEST=GetCapabilities` beskriver WMS-kortlagene som XML; det er ikke selve kortbilledet.
-- **DMI vandstand:** `https://www.dmi.dk/NinJo2DmiDk/ninjo2dmidk?cmd=odj&stations=22331&datatype=obs` henter observationer, og samme URL med `datatype=fcst` henter prognosen for Aarhus Havn.
-- **DMI radarfremskrivning:** `https://www.dmi.dk/ZoombareKort/map?SERVICE=WMS&VERSION=1.1.1&REQUEST=GetCapabilities` oplyser tilgængelige tidspunkter. Samme WMS-endpoint bruges med `REQUEST=GetMap`, `LAYERS=nowcast_radar`, `TIME`, `REFERENCE_TIME` og et beregnet `BBOX` til billederne, som serveren farveanalyserer. Dette er ikke et officielt varsel.
-- **DMI kortbilleder:** Indsamleren henter radarbilleder fra WMS med `REQUEST=GetMap` og `LAYERS=prectype` for observationer eller `LAYERS=nowcast_radar` og `REFERENCE_TIME` for fremskrivninger, satellit fra `https://www.dmi.dk/dmidk_byvejrWS/rest/image/png/polarsat`, lufttryk fra `https://www.dmi.dk/dmidk_byvejrWS/rest/image/png/Lufttryk` og døgnkort efter mønstret under klimadata nedenfor.
-- **MET Norway punktprognose:** `https://api.met.no/weatherapi/locationforecast/2.0/complete?lat={lat}&lon={lon}` leverer prognoser for den valgte by.
-- **MET Norway langtidsprognose:** `https://api.met.no/weatherapi/subseasonal/1.0/complete?lat={lat}&lon={lon}` leverer døgnperioder til 21-dages visningen.
-- **MET Norway radar:** `https://api.met.no/weatherapi/radar/2.0/5level_reflectivity.gif?area=nordic` leverer den nordiske radaranimation.
-- **Yr:** `https://www.yr.no/api/v0/locations/2-{id}/forecast`, `https://www.yr.no/api/v0/locations/2-{id}?language=nb`, `https://www.yr.no/api/v0/locations/2-{id}/warnings?language=nb` og `https://www.yr.no/api/v0/locations/2-{id}/celestialeventsmultipledays` leverer henholdsvis prognose, sted, varsler og kalenderdata. De observerede hjemmeside-endpoints og deres begrænsninger er beskrevet nedenfor.
-- **Flere DMI- og Yr-data:** Indsamleren henter også de øvrige DMI- og Yr-JSON-endpoints, der er oplistet under deres registrerede hjemmeside-endpoints nedenfor. NRK-telemetri og billeder hentes ikke som vejrdata.
-- **Open-Meteo:** `https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&models={model}&hourly={timeparametre}&daily={døgnparametre}` leverer modelprognoser. Appen bruger `dwd_icon_seamless`, `metno_nordic`, `dmi_harmonie_arome_europe`, `knmi_harmonie_arome_europe` og `ukmo_global_deterministic_10km`. Der anmodes om op til 16 dage i UTC/Unix-tid; den faktiske rækkevidde og tilgængelige variable afhænger af modellen.
-- **RainViewer tidslinje:** `https://api.rainviewer.com/public/weather-maps.json` leverer tidspunkter og stier til de historiske radarfliser. Selve fliserne hentes af browseren som beskrevet nedenfor.
+Tabellen bevarer URL-mønstret og har et konkret eksempel i sin egen kolonne. DMI's og Yr's JSON-eksempler er sammenholdt med tidligere gemte svar, men tjenesterne kan senere fejle eller returnere tomme data. De forkortede Open-Meteo-eksempler er ikke testet særskilt live. Respektér cachefristerne, og undgå gentagne testkald.
+
+| Kilde | URL / mønster | Eksempel med data |
+| --- | --- | --- |
+| DMI, stationsobservationer | `https://opendataapi.dmi.dk/v2/metObs/collections/observation/items?stationId={station}&parameterId={parameter}&limit=1000&sortorder=observed,DESC&datetime={fra}/{til}` | [Temperatur på Ødum, 18.–19. december 2026](https://opendataapi.dmi.dk/v2/metObs/collections/observation/items?stationId=06072&parameterId=temp_dry&limit=1000&sortorder=observed%2CDESC&datetime=2026-12-18T20%3A05%3A33.630Z%2F2026-12-19T20%3A05%3A33.630Z) |
+| DMI, tidligere sidestørrelse | `https://opendataapi.dmi.dk/v2/metObs/collections/observation/items?stationId={station}&parameterId={parameter}&limit=100&sortorder=observed,DESC&datetime={fra}/{til}` | [Temperatur på Ødum med 100 pr. side](https://opendataapi.dmi.dk/v2/metObs/collections/observation/items?stationId=06072&parameterId=temp_dry&limit=100&sortorder=observed%2CDESC&datetime=2026-12-18T19%3A23%3A00.754Z%2F2026-12-19T19%3A23%3A00.754Z) |
+| DMI, klimadata | `https://opendataapi.dmi.dk/v2/climateData/collections/municipalityValue/items?municipalityId={kommune-id}&parameterId={parameter}&timeResolution={opløsning}&datetime={fra}/{til}` | [Aarhus' timemiddeltemperatur](https://opendataapi.dmi.dk/v2/climateData/collections/municipalityValue/items?municipalityId=0751&parameterId=mean_temp&timeResolution=hour&datetime=2026-12-17T19%3A56%3A10.125Z%2F2026-12-19T19%3A56%3A10.125Z&limit=200) |
+| DMI, byprognose | `https://www.dmi.dk/NinJo2DmiDk/ninjo2dmidk?cmd=llj&id={id}` | [Aarhus](https://www.dmi.dk/NinJo2DmiDk/ninjo2dmidk?cmd=llj&id=2624652) |
+| DMI, stedoplysninger | `https://www.dmi.dk/dmidk_byvejrWS/rest/json/id/{id}` | [Aarhus](https://www.dmi.dk/dmidk_byvejrWS/rest/json/id/2624652) |
+| DMI, lokale varsler | `https://www.dmi.dk/dmidk_byvejrWS/rest/texts/varsler/geonameid/{id}` | [Aarhus](https://www.dmi.dk/dmidk_byvejrWS/rest/texts/varsler/geonameid/2624652) |
+| DMI, steder på kortet | `https://www.dmi.dk/dmidk_byvejrWS/rest/location/area/{zoom}/{syd}/{nord}/{vest}/{øst}` | [Danmark](https://www.dmi.dk/dmidk_byvejrWS/rest/location/area/7/52.9/59.0/3.9/16.6) · [Jylland 1](https://www.dmi.dk/dmidk_byvejrWS/rest/location/area/9/55.5/57.0/8.5/11.5) · [Jylland 2](https://www.dmi.dk/dmidk_byvejrWS/rest/location/area/9/55.5/57.1/8.2/11.2) |
+| DMI, stedprognose på kortet | `https://www.dmi.dk/NinJo2DmiDk/ninjo2dmidk?cmd=llj&id={id}&tz=Europe/Copenhagen` | [Viborg](https://www.dmi.dk/NinJo2DmiDk/ninjo2dmidk?cmd=llj&id=2610319&tz=Europe%2FCopenhagen) |
+| DMI, vandstand | `https://www.dmi.dk/NinJo2DmiDk/ninjo2dmidk?cmd=odj&stations=22331&datatype={type}` | [Observation](https://www.dmi.dk/NinJo2DmiDk/ninjo2dmidk?cmd=odj&stations=22331&datatype=obs) · [prognose](https://www.dmi.dk/NinJo2DmiDk/ninjo2dmidk?cmd=odj&stations=22331&datatype=fcst) |
+| DMI, WMS-metadata | `https://www.dmi.dk/ZoombareKort/map?SERVICE=WMS&VERSION=1.1.1&REQUEST=GetCapabilities` | [Lag og tidspunkter](https://www.dmi.dk/ZoombareKort/map?SERVICE=WMS&VERSION=1.1.1&REQUEST=GetCapabilities) |
+| DMI, radarbillede | `https://www.dmi.dk/ZoombareKort/map?SERVICE=WMS&VERSION=1.1.1&REQUEST=GetMap&LAYERS={lag}&TIME={tidspunkt}&REFERENCE_TIME={udgivelsestid}&BBOX={område}&FORMAT=image/png&WIDTH=512&HEIGHT=512&SRS=EPSG:3575` | [Observation](https://www.dmi.dk/ZoombareKort/map?SERVICE=WMS&VERSION=1.1.1&REQUEST=GetMap&FORMAT=image%2Fpng&TRANSPARENT=false&TIME=2026-12-19T19%3A35%3A00.000Z&LAYERS=prectype&WIDTH=512&HEIGHT=512&SRS=EPSG%3A3575&BBOX=-130000%2C-3860000%2C220000%2C-3570000) · [prognose](https://www.dmi.dk/ZoombareKort/map?SERVICE=WMS&VERSION=1.1.1&REQUEST=GetMap&FORMAT=image%2Fpng&TRANSPARENT=false&TIME=2026-12-19T21%3A00%3A00.000Z&REFERENCE_TIME=2026-12-19T19%3A30%3A00.000Z&LAYERS=nowcast_radar&WIDTH=512&HEIGHT=512&SRS=EPSG%3A3575&BBOX=-130000%2C-3860000%2C220000%2C-3570000) · [regnadvarslens udsnit](https://www.dmi.dk/ZoombareKort/map?REQUEST=GetMap&SERVICE=WMS&VERSION=1.1.1&FORMAT=image%2Fpng&STYLES=&TRANSPARENT=true&TIME=2026-12-19T21%3A00%3A00.000Z&REFERENCE_TIME=2026-12-19T19%3A30%3A00.000Z&LAYERS=nowcast_radar&WIDTH=512&HEIGHT=512&SRS=EPSG%3A3575&BBOX=3691%2C-3731293%2C23691%2C-3711293) |
+| DMI, satellit | `https://www.dmi.dk/dmidk_byvejrWS/rest/image/png/polarsat` | [Aktuelt satellitkort](https://www.dmi.dk/dmidk_byvejrWS/rest/image/png/polarsat) |
+| DMI, lufttryk | `https://www.dmi.dk/dmidk_byvejrWS/rest/image/png/Lufttryk` | [Aktuelt lufttrykskort](https://www.dmi.dk/dmidk_byvejrWS/rest/image/png/Lufttryk) |
+| DMI, døgnkort | `https://www.dmi.dk/fileadmin/tkdata/KlGridDK/grid_maps/day/{kort-id}/interpolated_1/{år}/{måned}/{ååååmmdd}.png` | [Middeltemperatur 19. december 2026](https://www.dmi.dk/fileadmin/tkdata/KlGridDK/grid_maps/day/101/interpolated_1/2026/12/20261219.png) |
+| MET Norway, punktprognose | `https://api.met.no/weatherapi/locationforecast/2.0/complete?lat={lat}&lon={lon}` | [Aarhus](https://api.met.no/weatherapi/locationforecast/2.0/complete?lat=56.1572&lon=10.2108) |
+| MET Norway, langtidsprognose | `https://api.met.no/weatherapi/subseasonal/1.0/complete?lat={lat}&lon={lon}` | [Aarhus](https://api.met.no/weatherapi/subseasonal/1.0/complete?lat=56.1572&lon=10.2108) |
+| MET Norway, radar | `https://api.met.no/weatherapi/radar/2.0/5level_reflectivity.gif?area=nordic` | [Nordisk radaranimation](https://api.met.no/weatherapi/radar/2.0/5level_reflectivity.gif?area=nordic) |
+| Yr, prognose | `https://www.yr.no/api/v0/locations/2-{id}/forecast` | [Aarhus](https://www.yr.no/api/v0/locations/2-2624652/forecast) |
+| Yr, sted | `https://www.yr.no/api/v0/locations/2-{id}?language=nb` | [Aarhus](https://www.yr.no/api/v0/locations/2-2624652?language=nb) |
+| Yr, varsler | `https://www.yr.no/api/v0/locations/2-{id}/warnings?language=nb` | [Aarhus](https://www.yr.no/api/v0/locations/2-2624652/warnings?language=nb) |
+| Yr, kalender | `https://www.yr.no/api/v0/locations/2-{id}/celestialeventsmultipledays` | [Silkeborg](https://www.yr.no/api/v0/locations/2-2614030/celestialeventsmultipledays) |
+| Open-Meteo | `https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&models={model}&hourly={timeparametre}&daily={døgnparametre}` | [DWD ICON](https://api.open-meteo.com/v1/forecast?latitude=56.1572&longitude=10.2108&models=dwd_icon_seamless&hourly=temperature_2m&daily=temperature_2m_max&timezone=UTC&forecast_days=16) · [MET Nordic](https://api.open-meteo.com/v1/forecast?latitude=56.1572&longitude=10.2108&models=metno_nordic&hourly=temperature_2m&daily=temperature_2m_max&timezone=UTC&forecast_days=16) · [DMI](https://api.open-meteo.com/v1/forecast?latitude=56.1572&longitude=10.2108&models=dmi_harmonie_arome_europe&hourly=temperature_2m&daily=temperature_2m_max&timezone=UTC&forecast_days=16) · [KNMI](https://api.open-meteo.com/v1/forecast?latitude=56.1572&longitude=10.2108&models=knmi_harmonie_arome_europe&hourly=temperature_2m&daily=temperature_2m_max&timezone=UTC&forecast_days=16) · [Met Office](https://api.open-meteo.com/v1/forecast?latitude=56.1572&longitude=10.2108&models=ukmo_global_deterministic_10km&hourly=temperature_2m&daily=temperature_2m_max&timezone=UTC&forecast_days=16) |
+| RainViewer | `https://api.rainviewer.com/public/weather-maps.json` | [Tidslinje med aktuelle flisestier](https://api.rainviewer.com/public/weather-maps.json) |
+
+**Værdier, der kan udskiftes:**
+
+- `{station}` er et stations-id, f.eks. `06072`; `{parameter}` er en måletype, f.eks. `temp_dry`, `precip_past1h`, `humidity`, `pressure_at_sea`, `wind_speed`, `wind_dir`, `temp_dew` eller `wind_gust_always_past1h`. Indsamleren søger i de seneste 24 timer og henter eventuelle efterfølgende sider. `limit` er det ønskede antal resultater pr. side; `sortorder=observed,DESC` giver nyeste først.
+- `{kommune-id}` er f.eks. `0751` for Aarhus eller `0740` for Silkeborg. For klimadata er `{parameter}` f.eks. `mean_temp`, `acc_precip` eller `mean_wind_speed`; `{opløsning}` er `hour` eller `day` for de værdier, appen indsamler. `{fra}/{til}` er intervallets UTC-tidspunkter i ISO 8601-format. Flere parametre og kommuner står under DMI-klimadata nedenfor.
+- `{id}` er et GeoNames-id, f.eks. `2624652` for Aarhus eller `2614030` for Silkeborg. `tz=Europe/Copenhagen` angiver tidszonen i DMI-kortets stedprognoser. Vandstandens `stations=22331` er Aarhus Havn, og `{type}` er `obs` for observationer eller `fcst` for prognoser.
+- `{lat}` og `{lon}` er bredde- og længdegrad i decimalgrader, f.eks. `56.1572` og `10.2108` for Aarhus. `{zoom}` og `{syd}/{nord}/{vest}/{øst}` angiver henholdsvis kortets zoomniveau og afgrænsning i geografiske grader.
+- For WMS er `{lag}` `prectype` for observation eller `nowcast_radar` for fremskrivning. `TIME` er billedets tidspunkt, og `REFERENCE_TIME` er prognosens udgivelsestidspunkt; sidstnævnte bruges kun til fremskrivning. `BBOX` er kortudsnittets fire koordinater i `SRS`-koordinatsystemet; `WIDTH`, `HEIGHT`, `FORMAT` og `TRANSPARENT` styrer billedet. Se aktuelle tider i GetCapabilities. Farveanalysen er ikke et officielt varsel.
+- For Open-Meteo er `{model}` et af modellernes id'er i eksemplerne; `{timeparametre}` og `{døgnparametre}` er kommaseparerede variable, f.eks. `temperature_2m` og `temperature_2m_max`. `forecast_days=16` anmoder om op til 16 dage, men den faktiske rækkevidde afhænger af modellen. Appen anmoder om flere variable samt Unix-tid og bestemte enheder.
+- Døgnkortets `{kort-id}` angiver korttypen, f.eks. `101` for middeltemperatur. `{år}`, `{måned}` og `{ååååmmdd}` er datoen, f.eks. `2026`, `12` og `20261219`.
+
+Flere DMI- og Yr-JSON-endpoints og konkrete eksempler findes i tabellerne med registrerede endpoints nedenfor. NRK-telemetri hentes ikke som vejrdata.
+
+Open-Meteo-eksemplerne er kortere end appens forespørgsler: appen beder om mange flere time- og døgnvariable samt Unix-tid og bestemte enheder. MET Norway kræver en identificerende `User-Agent` for automatiske klienter. De to landsdækkende WMS-GetMap-eksempler svarer til billeder, der blev arkiveret 19. december 2026; regnadvarslens udsnit bruger samme tider, men er ikke særskilt verificeret. DMI kan fjerne gamle tidspunkter. Find derfor aktuelle `TIME`-værdier i GetCapabilities; til `nowcast_radar` skal `REFERENCE_TIME` passe til lagets aktuelle `reference_time`. Der er ikke verificeret et aktuelt satellitsvar.
 
 ### Ressourcer, browseren henter direkte
 
-- **RainViewer:** `https://tilecache.rainviewer.com/v2/radar/{frame}/512/{z}/{x}/{y}/2/1_0.png` er radarfliserne; `https://tilecache.rainviewer.com/v2/coverage/0/512/{z}/{x}/{y}/0/0_0.png` viser dækningen.
-- **OpenStreetMap:** `https://tile.openstreetmap.org/{z}/{x}/{y}.png` leverer radarkortets baggrundsfliser.
-- **Yr meteogram:** `https://www.yr.no/nb/innhold/2-{id}/meteogram.svg` viser meteogrammet for den valgte by.
+| URL / mønster | Formål | Eksempel med data |
+| --- | --- | --- |
+| `https://tilecache.rainviewer.com/v2/radar/{frame}/512/{z}/{x}/{y}/2/1_0.png` | Radarflise. | [Tidligere radarflise](https://tilecache.rainviewer.com/v2/radar/c221ddcb1ba4/512/5/16/9/2/1_0.png) |
+| `https://tilecache.rainviewer.com/v2/coverage/0/512/{z}/{x}/{y}/0/0_0.png` | Dækningsflise. | [Dækning omkring Danmark](https://tilecache.rainviewer.com/v2/coverage/0/512/5/16/9/0/0_0.png) |
+| `https://tile.openstreetmap.org/{z}/{x}/{y}.png` | Baggrundsflise. | [Danmark](https://tile.openstreetmap.org/5/16/9.png) |
+| `https://www.yr.no/nb/innhold/2-{id}/meteogram.svg` | Meteogram for byen. | [Aarhus](https://www.yr.no/nb/innhold/2-2624652/meteogram.svg) |
+
+`{z}` er zoomniveau, og `{x}` og `{y}` er flisens koordinater på dette zoomniveau. `{frame}` er radarstidspunktets sti-id fra [RainViewers tidslinje](https://api.rainviewer.com/public/weather-maps.json); det ændres løbende, så den gamle eksempelflise kan udløbe. `{id}` er byens GeoNames-id.
 
 Ved normal drift går disse direkte billed- og flisekald ikke gennem vores backend eller dens cache. Under udvikling vises de ikke; de lokalt arkiverede DMI-billeder er derimod også tilgængelige under udvikling. Almindelige links til andre vejrsider er ikke automatiske API-kald. Cacheintervaller og leverandørernes vilkår er beskrevet i de relevante afsnit nedenfor.
+
+Andre links i brugerfladen åbner leverandørernes egne sider frem for at hente data til appen:
+
+| URL / mønster | Formål | Eksempel |
+| --- | --- | --- |
+| `https://www.yr.no/nb/v%C3%A6rvarsel/daglig-tabell/2-{id}` | Yr, daglig tabel. | [Aarhus](https://www.yr.no/nb/v%C3%A6rvarsel/daglig-tabell/2-2624652) |
+| `https://www.yr.no/nb/v%C3%A6rvarsel/graf/2-2624652/Danmark/Region%20Midtjylland/Aarhus%20Kommune/%C3%85rhus` | Yr, graf. | [Aarhus](https://www.yr.no/nb/v%C3%A6rvarsel/graf/2-2624652/Danmark/Region%20Midtjylland/Aarhus%20Kommune/%C3%85rhus) |
+| `https://www.yr.no/nb/21-dagersvarsel/2-2624652/Danmark/Region%20Midtjylland/Aarhus%20Kommune/%C3%85rhus` | Yr, 21 dage. | [Aarhus](https://www.yr.no/nb/21-dagersvarsel/2-2624652/Danmark/Region%20Midtjylland/Aarhus%20Kommune/%C3%85rhus) |
+| `https://www.yr.no/nb/detaljer/graf/2-2624652/Danmark/Region%20Midtjylland/Aarhus%20Kommune/%C3%85rhus` | Yr, detaljeret graf. | [Aarhus](https://www.yr.no/nb/detaljer/graf/2-2624652/Danmark/Region%20Midtjylland/Aarhus%20Kommune/%C3%85rhus) |
+| `https://www.yr.no/nb/utskrift/v%C3%A6rvarsel/2-2624652/Danmark/Region%20Midtjylland/%C3%85rhus/%C3%85rhus` | Yr, udskrift. | [Aarhus](https://www.yr.no/nb/utskrift/v%C3%A6rvarsel/2-2624652/Danmark/Region%20Midtjylland/%C3%85rhus/%C3%85rhus) |
+| `https://www.yr.no/nb/kart/radar/2-{id}` | Yr, radarkort. | [Aarhus](https://www.yr.no/nb/kart/radar/2-2624652) |
+| `https://www.dmi.dk/lokation/show/DK/2624652/Aarhus/` | DMI, byvejr. | [Aarhus](https://www.dmi.dk/lokation/show/DK/2624652/Aarhus/) |
+| `https://www.dmi.dk/lokationarkiv/show/DK/2624652/Aarhus/#arkiv` | DMI, vejrarkiv. | [Aarhus](https://www.dmi.dk/lokationarkiv/show/DK/2624652/Aarhus/#arkiv) |
+| `https://www.dmi.dk/#radar` | DMI, radar. | [Radar](https://www.dmi.dk/#radar) |
+| `https://www.dmi.dk/varsler` | DMI, varsler. | [Varsler](https://www.dmi.dk/varsler) |
+| `https://www.dmi.dk/vandstand` | DMI, vandstand. | [Vandstand](https://www.dmi.dk/vandstand) |
+| `https://vejr.tv2.dk/vejr/aarhus-2624652` | TV 2, byvejr. | [Aarhus](https://vejr.tv2.dk/vejr/aarhus-2624652) |
+| `https://vejr.tv2.dk/radar-fra-dmi-nedboer-i-danmark-lige-nu` | TV 2, radar. | [Radar](https://vejr.tv2.dk/radar-fra-dmi-nedboer-i-danmark-lige-nu) |
+| `https://www.accuweather.com/da/dk/aarhus/124594/weather-radar/124594` | AccuWeather, radar. | [Aarhus](https://www.accuweather.com/da/dk/aarhus/124594/weather-radar/124594) |
+| `https://www.buienradar.nl/` | Buienradar. | [Åbn](https://www.buienradar.nl/) |
+| `https://www.wetteronline.de/` | WetterOnline. | [Åbn](https://www.wetteronline.de/) |
+| `https://www.meteo.be/` | RMI/KMI. | [Åbn](https://www.meteo.be/) |
+| `https://www.smhi.se/` | SMHI. | [Åbn](https://www.smhi.se/) |
 
 ## Historik og DMI-klimadata
 
 Serveren indsamler automatisk data for de seks danske byer og Hurghada, også når siden ikke er åben. Prognoserne kommer fra Yr, MET Norway, DMI, DWD ICON, MET Nordic, DMI HARMONIE, KNMI og Met Office, afhængigt af geografisk dækning; DMI's kommuneværdier og observationer for de syv stationer indsamles separat. Hver station indsamles én gang pr. runde, selv om den er relevant for flere byer. Der forespørges på otte parametre pr. station, og alle tilgængelige sider for de seneste 24 timer indsamles sekventielt med tilfældige pauser på normalt 1–3 sekunder. Delvise målinger gemmes selv ved fejl. Der indsamles også langtidsprognoser, varsler og øvrige DMI- og Yr-JSON-data som beskrevet nedenfor. Indsamlingen starter ved serverstart; efterfølgende runder starter tidligst 15 minutter efter forrige rundes start med op til to minutters tilfældigt tillæg. Rækkefølgen af byer og kilder blandes, og forespørgslerne spredes med tilfældige pauser. En delt persistent jobcache begrænser gentagne forsøg på samme job til mindst 15 minutter efter det foregående forsøg, også ved fejl. Leverandørernes individuelle cachefrister gælder fortsat og kan være længere. En langsom runde eller en fejl kan give længere huller; der indsamles ikke, mens serveren er stoppet.
 
-De komplette JSON-svar, som faktisk modtages fra tjenesterne, gemmes i tabellen `raw_weather_snapshots` i samme SQLite-database, med kilde, ressource, by hvor relevant og faktisk hentetidspunkt. Både time- og døgnfelter og hele den modtagne prognose bevares, også uden for grafens tidsrum. Der er fortsat kun data for de parametre, tidsrum, steder og endpoints, som appen faktisk forespørger på; manglende data eller ikke-understøttede modelvariable kan ikke genskabes. En selvstændig timer gemmer desuden senest kendte svar hvert 15. minut, også mens en indsamling er i gang. Det oprindelige hentetidspunkt bevares, så et cachet svar ikke ser ud som en ny leverandørmåling. Cachede svar fra mere end 30 dage siden kopieres ikke. Der kan opstå huller ved stop, fejl eller langsom indsamling. Billeder og kortfliser gemmes ikke her.
+De komplette JSON-svar, som faktisk modtages fra tjenesterne, gemmes i tabellen `raw_weather_snapshots` i samme SQLite-database, med kilde, ressource, by hvor relevant og faktisk hentetidspunkt. Både time- og døgnfelter og hele den modtagne prognose bevares, også uden for grafens tidsrum. DMI-prognoser for andre GeoNames-id'er end de valgbare byer får et id-specifikt ressourcenavn i råarkivet, så stederne ikke overskriver hinanden. Der er fortsat kun data for de parametre, tidsrum, steder og endpoints, som appen faktisk forespørger på; manglende data eller ikke-understøttede modelvariable kan ikke genskabes. En selvstændig timer gemmer desuden senest kendte svar hvert 15. minut, også mens en indsamling er i gang. Det oprindelige hentetidspunkt bevares, så et cachet svar ikke ser ud som en ny leverandørmåling. Cachede svar fra mere end 30 dage siden kopieres ikke. Der kan opstå huller ved stop, fejl eller langsom indsamling. Billeder og kortfliser gemmes ikke her.
 
 DMI's radar-, satellit-, lufttryks- og døgnkortbilleder gemmes separat i `.env.dmi-radar-frames` og `.env.dmi-map-images` i højst ét døgn plus tiden til næste oprydning. Radar-, satellit- og lufttryksbilleder kan afspilles enkeltvis i browseren; døgnkortene vises som dagsbilleder. Radarindsamleren henter alle aktuelle tidspunkter, som DMI oplyser for observationer og fremskrivning, også uden for 90-minuttersvinduet. Billederne hentes ét ad gangen med tilfældige pauser på 5–15 sekunder, og allerede gemte billeder fra samme tidspunkt og prognosekørsel genbruges. Radaren indsamles sideløbende med de øvrige job, så en lang billedserie ikke blokerer dem; en hel runde venter dog på begge dele. En indsamling forsøges tidligst 15 minutter efter den forrige, også ved fejl; første indsamling kan tage lang tid. Ved HTTP 429 eller 503 stoppes billedhentningen, og et eventuelt `Retry-After` overholdes. Fremskrivninger med et mere end 30 minutter gammelt udgivelsestidspunkt vises ikke, og manglende billeder kan give huller. Satellit og lufttryk hentes højst én gang pr. runde; døgnkort genforsøges tidligst efter seks timer, hvis de ikke er tilgængelige. RainViewer- og OpenStreetMap-fliser arkiveres ikke.
 
@@ -156,42 +217,156 @@ For `day`, `month` og `year` blev `min_temp`, `max_temp_w_date` og `mean_temp` o
 
 Et eksempel er `https://opendataapi.dmi.dk/v2/climateData/collections/municipalityValue/items?municipalityId=0751&parameterId=mean_temp&timeResolution=hour&datetime=2026-12-18T23:00:00.000Z/2026-12-19T22:00:00.000Z`. `0751` er Aarhus og `0740` Silkeborg. Ifølge [DMI](https://www.dmi.dk/friedata/dokumentation/climate-data) er kommuneværdier arealvægtede, interpolerede værdier, ikke målinger på prognosens koordinater. `mean_temp` er middeltemperatur i °C, `mean_wind_speed` middelvind i m/s og `acc_precip` akkumuleret nedbør i mm; se hvert svars `from` og `to` for intervallet. Værdierne kan efterfølgende ændres ved kvalitetskontrol. De er ikke direkte sammenlignelige med en punktprognose. En enkelt testforespørgsel til `mean_temp` blev udført 19. december 2026 kl. 17.36 dansk tid.
 
-De oplyste døgnkort følger mønstret `https://www.dmi.dk/fileadmin/tkdata/KlGridDK/grid_maps/day/{kort-id}/interpolated_1/{år}/{måned}/{ååååmmdd}.png` med kort-id `101`, `112`, `122`, `201`, `212`, `301`, `302`, `305`, `371`, `401`, `504`, `601`, `680` og `906`. Der var også månedskort med mønstret `https://www.dmi.dk/fileadmin/tkdata/KlGridDK/grid_maps/month/{kort-id}/interpolated_1/{år}/{ååååmm}.png` for `101` og `906` samt et årskort `https://www.dmi.dk/fileadmin/tkdata/KlGridDK/grid_maps/year/101/interpolated_1/{år}.png`. Betydningen af `906` er ikke verificeret. De øvrige døgnkort vises allerede i appen; billederne er ikke numeriske observationsdata.
+| URL / mønster | Formål | Eksempel |
+| --- | --- | --- |
+| `https://www.dmi.dk/fileadmin/tkdata/KlGridDK/grid_maps/day/{kort-id}/interpolated_1/{år}/{måned}/{ååååmmdd}.png` | Døgnkort. | [Middeltemperatur 19. december 2026](https://www.dmi.dk/fileadmin/tkdata/KlGridDK/grid_maps/day/101/interpolated_1/2026/12/20261219.png) |
+| `https://www.dmi.dk/fileadmin/tkdata/KlGridDK/grid_maps/month/{kort-id}/interpolated_1/{år}/{ååååmm}.png` | Månedskort, registreret men ikke indsamlet af appen. | [December 2025](https://www.dmi.dk/fileadmin/tkdata/KlGridDK/grid_maps/month/101/interpolated_1/2025/202512.png), ikke verificeret |
+| `https://www.dmi.dk/fileadmin/tkdata/KlGridDK/grid_maps/year/101/interpolated_1/{år}.png` | Årskort, registreret men ikke indsamlet af appen. | [2025](https://www.dmi.dk/fileadmin/tkdata/KlGridDK/grid_maps/year/101/interpolated_1/2025.png), ikke verificeret |
+
+`{kort-id}` angiver korttypen: de oplyste døgn-id'er er `101`, `112`, `122`, `201`, `212`, `301`, `302`, `305`, `371`, `401`, `504`, `601`, `680` og `906`; månedskort er oplyst for `101` og `906`. `{år}`, `{måned}`, `{ååååmmdd}` og `{ååååmm}` er datoen opdelt som i eksemplerne. Betydningen af `906` er ikke verificeret. De øvrige døgnkort vises allerede i appen; billederne er ikke numeriske observationsdata.
 
 ## Registrerede DMI-hjemmeside-endpoints
 
-Følgende observerede hjemmeside-endpoints er gemt uden gentagelser. `{id}` er et GeoNames-id; det oplyste eksempel `2624652` er Aarhus. De er ikke dokumenteret her som et stabilt offentligt API.
+Følgende URL-mønstre bruger `{id}` som GeoNames-id; eksemplerne bruger `2624652` for Aarhus. De er ikke dokumenteret her som et stabilt offentligt API.
 
-- `https://www.dmi.dk/NinJo2DmiDk/ninjo2dmidk?cmd=llj&id={id}` — byprognose.
-- `https://www.dmi.dk/dmidk_byvejrWS/rest/json/id/{id}` — stedoplysninger.
-- `https://www.dmi.dk/dmidk_byvejrWS/rest/texts/varsler/geonameid/{id}` — varsler for stedet.
-- `https://www.dmi.dk/NinJo2DmiDk/ninjo2dmidk?cmd=odj&stations=22331&datatype=obs` — vandstandsobservationer ved Aarhus Havn.
-- `https://www.dmi.dk/NinJo2DmiDk/ninjo2dmidk?cmd=odj&stations=22331&datatype=fcst` — vandstandsprognose ved Aarhus Havn.
-- `https://www.dmi.dk/dmidk_byvejrWS/rest/texts.json/{id}`
-- `https://www.dmi.dk/dmidk_byvejrWS/rest/vandstand/active`
-- `https://www.dmi.dk/dmidk_byvejrWS/rest/json/Danmark/DK/WarningOverview`
+| URL / mønster | Formål | Eksempel med data |
+| --- | --- | --- |
+| `https://www.dmi.dk/NinJo2DmiDk/ninjo2dmidk?cmd=llj&id={id}` | Byprognose. | [Aarhus](https://www.dmi.dk/NinJo2DmiDk/ninjo2dmidk?cmd=llj&id=2624652) |
+| `https://www.dmi.dk/dmidk_byvejrWS/rest/json/id/{id}` | Stedoplysninger. | [Aarhus](https://www.dmi.dk/dmidk_byvejrWS/rest/json/id/2624652) |
+| `https://www.dmi.dk/dmidk_byvejrWS/rest/texts/varsler/geonameid/{id}` | Varsler for stedet. | [Aarhus](https://www.dmi.dk/dmidk_byvejrWS/rest/texts/varsler/geonameid/2624652) |
+| `https://www.dmi.dk/NinJo2DmiDk/ninjo2dmidk?cmd=odj&stations=22331&datatype=obs` | Vandstandsobservationer ved Aarhus Havn. | [Observationer](https://www.dmi.dk/NinJo2DmiDk/ninjo2dmidk?cmd=odj&stations=22331&datatype=obs) |
+| `https://www.dmi.dk/NinJo2DmiDk/ninjo2dmidk?cmd=odj&stations=22331&datatype=fcst` | Vandstandsprognose ved Aarhus Havn. | [Prognose](https://www.dmi.dk/NinJo2DmiDk/ninjo2dmidk?cmd=odj&stations=22331&datatype=fcst) |
+| `https://www.dmi.dk/dmidk_byvejrWS/rest/texts.json/{id}` | Vejrtekster. | [Aarhus](https://www.dmi.dk/dmidk_byvejrWS/rest/texts.json/2624652) |
+| `https://www.dmi.dk/dmidk_byvejrWS/rest/vandstand/active` | Aktive vandstandsstationer. | [Stationer](https://www.dmi.dk/dmidk_byvejrWS/rest/vandstand/active) |
+| `https://www.dmi.dk/dmidk_byvejrWS/rest/json/Danmark/DK/WarningOverview` | Varslingsoversigt. | [Danmark](https://www.dmi.dk/dmidk_byvejrWS/rest/json/Danmark/DK/WarningOverview) |
 
 De fem første bruges i visningen; indsamleren forsøger også de tre sidste og arkiverer eventuelle JSON-svar.
 
+### Yderligere oplyste DMI-adresser
+
+Disse adresser supplerer mønstrene ovenfor. De er oplyst som eksempler og er ikke alle knyttet til appens valgbare byer eller indsamling. De er ikke blevet testet med nye forespørgsler; et svar kan være tomt eller ikke længere tilgængeligt.
+
+| URL / mønster | Formål | Eksempel |
+| --- | --- | --- |
+| `https://www.dmi.dk/dmidk_byvejrWS/rest/json/Danmark/DK/land` | Landsdata. | [Danmark](https://www.dmi.dk/dmidk_byvejrWS/rest/json/Danmark/DK/land) |
+| `https://www.dmi.dk/NinJo2DmiDk/ninjo2dmidk?cmd=llj&lon={lon}&lat={lat}&hrs={timer}` | Prognose for koordinater. | [10,23° øst, 56,16° nord, 24 timer](https://www.dmi.dk/NinJo2DmiDk/ninjo2dmidk?cmd=llj&lon=10.23&lat=56.16&hrs=24) |
+| `https://www.dmi.dk/dmidk_byvejrWS/rest/location/area/{zoom}/{syd}/{nord}/{vest}/{øst}` | Steder inden for et kortudsnit. | [Oplyst Danmark-udsnit](https://www.dmi.dk/dmidk_byvejrWS/rest/location/area/7/52.8/59.1/5.4/18.1) |
+| `https://www.dmi.dk/dmidk_byvejrWS/rest/texts.json/{id}` | Vejrtekster for et sted. | [Silkeborg](https://www.dmi.dk/dmidk_byvejrWS/rest/texts.json/2614030) · [Aarhus](https://www.dmi.dk/dmidk_byvejrWS/rest/texts.json/2624652) |
+| `https://www.dmi.dk/dmidk_byvejrWS/rest/json/id/{id}` | Stedoplysninger. | [Silkeborg](https://www.dmi.dk/dmidk_byvejrWS/rest/json/id/2614030) · [Aarhus](https://www.dmi.dk/dmidk_byvejrWS/rest/json/id/2624652) |
+
+`{lon}` og `{lat}` er længde- og breddegrad i decimalgrader, og `{timer}` er værdien for `hrs`. Kortudsnittets værdier og `{id}` er forklaret ovenfor.
+
+De oplyste GeoNames-id'er kan sættes ind i både prognose- og varslingsmønstret:
+
+| GeoNames-id | `https://www.dmi.dk/NinJo2DmiDk/ninjo2dmidk?cmd=llj&id={id}` | `https://www.dmi.dk/dmidk_byvejrWS/rest/texts/varsler/geonameid/{id}` |
+| --- | --- | --- |
+| `2624652` | [Prognose](https://www.dmi.dk/NinJo2DmiDk/ninjo2dmidk?cmd=llj&id=2624652) | [Varsler](https://www.dmi.dk/dmidk_byvejrWS/rest/texts/varsler/geonameid/2624652) |
+| `3421319` | [Prognose](https://www.dmi.dk/NinJo2DmiDk/ninjo2dmidk?cmd=llj&id=3421319) | [Varsler](https://www.dmi.dk/dmidk_byvejrWS/rest/texts/varsler/geonameid/3421319) |
+| `2614030` | [Prognose](https://www.dmi.dk/NinJo2DmiDk/ninjo2dmidk?cmd=llj&id=2614030) | [Varsler](https://www.dmi.dk/dmidk_byvejrWS/rest/texts/varsler/geonameid/2614030) |
+| `2988507` | [Prognose](https://www.dmi.dk/NinJo2DmiDk/ninjo2dmidk?cmd=llj&id=2988507) | [Varsler](https://www.dmi.dk/dmidk_byvejrWS/rest/texts/varsler/geonameid/2988507) |
+| `6940424` | [Prognose](https://www.dmi.dk/NinJo2DmiDk/ninjo2dmidk?cmd=llj&id=6940424) | [Varsler](https://www.dmi.dk/dmidk_byvejrWS/rest/texts/varsler/geonameid/6940424) |
+| `2618425` | [Prognose](https://www.dmi.dk/NinJo2DmiDk/ninjo2dmidk?cmd=llj&id=2618425) | [Varsler](https://www.dmi.dk/dmidk_byvejrWS/rest/texts/varsler/geonameid/2618425) |
+| `2611396` | [Prognose](https://www.dmi.dk/NinJo2DmiDk/ninjo2dmidk?cmd=llj&id=2611396) | [Varsler](https://www.dmi.dk/dmidk_byvejrWS/rest/texts/varsler/geonameid/2611396) |
+| `2615876` | [Prognose](https://www.dmi.dk/NinJo2DmiDk/ninjo2dmidk?cmd=llj&id=2615876) | [Varsler](https://www.dmi.dk/dmidk_byvejrWS/rest/texts/varsler/geonameid/2615876) |
+
+For klimadata er der også oplyst følgende konkrete time- og tiårsforespørgsler. Tidsintervallet i timeeksemplerne er 18.–19. december 2026 i UTC; tiårseksemplerne har intet `datetime`. `0740` er Silkeborg Kommune og `0751` Aarhus Kommune. Se parameterforklaringerne under DMI-klimadata ovenfor.
+
+| URL / mønster | Parameter | Eksempler |
+| --- | --- | --- |
+| `https://opendataapi.dmi.dk/v2/climateData/collections/municipalityValue/items?municipalityId={kommune-id}&parameterId={parameter-id}&timeResolution=hour&datetime={fra}/{til}` | `min_temp` | [Silkeborg](https://opendataapi.dmi.dk/v2/climateData/collections/municipalityValue/items?municipalityId=0740&parameterId=min_temp&timeResolution=hour&datetime=2026-12-18T23:00:00.000Z/2026-12-19T22:00:00.000Z) · [Aarhus](https://opendataapi.dmi.dk/v2/climateData/collections/municipalityValue/items?municipalityId=0751&parameterId=min_temp&timeResolution=hour&datetime=2026-12-18T23:00:00.000Z/2026-12-19T22:00:00.000Z) |
+| Samme timemønster | `max_temp_w_date` | [Silkeborg](https://opendataapi.dmi.dk/v2/climateData/collections/municipalityValue/items?municipalityId=0740&parameterId=max_temp_w_date&timeResolution=hour&datetime=2026-12-18T23:00:00.000Z/2026-12-19T22:00:00.000Z) · [Aarhus](https://opendataapi.dmi.dk/v2/climateData/collections/municipalityValue/items?municipalityId=0751&parameterId=max_temp_w_date&timeResolution=hour&datetime=2026-12-18T23:00:00.000Z/2026-12-19T22:00:00.000Z) |
+| Samme timemønster | `mean_temp` | [Silkeborg](https://opendataapi.dmi.dk/v2/climateData/collections/municipalityValue/items?municipalityId=0740&parameterId=mean_temp&timeResolution=hour&datetime=2026-12-18T23:00:00.000Z/2026-12-19T22:00:00.000Z) · [Aarhus](https://opendataapi.dmi.dk/v2/climateData/collections/municipalityValue/items?municipalityId=0751&parameterId=mean_temp&timeResolution=hour&datetime=2026-12-18T23:00:00.000Z/2026-12-19T22:00:00.000Z) |
+| `https://opendataapi.dmi.dk/v2/climateData/collections/municipalityValue/items?parameterId={parameter-id}&timeResolution=10years&municipalityId={kommune-id}` | `acc_precip` | [Silkeborg](https://opendataapi.dmi.dk/v2/climateData/collections/municipalityValue/items?parameterId=acc_precip&timeResolution=10years&municipalityId=0740) · [Aarhus](https://opendataapi.dmi.dk/v2/climateData/collections/municipalityValue/items?parameterId=acc_precip&timeResolution=10years&municipalityId=0751) |
+| Samme tiårsmønster | `mean_temp` | [Silkeborg](https://opendataapi.dmi.dk/v2/climateData/collections/municipalityValue/items?parameterId=mean_temp&timeResolution=10years&municipalityId=0740) · [Aarhus](https://opendataapi.dmi.dk/v2/climateData/collections/municipalityValue/items?parameterId=mean_temp&timeResolution=10years&municipalityId=0751) |
+| Samme tiårsmønster | `bright_sunshine` | [Silkeborg](https://opendataapi.dmi.dk/v2/climateData/collections/municipalityValue/items?parameterId=bright_sunshine&timeResolution=10years&municipalityId=0740) · [Aarhus](https://opendataapi.dmi.dk/v2/climateData/collections/municipalityValue/items?parameterId=bright_sunshine&timeResolution=10years&municipalityId=0751) |
+
 ## Registrerede Yr-endpoints
 
-Yr henviser udviklere til [MET Norways dokumenterede API](https://developer.yr.no/). Følgende observerede Yr-hjemmeside-endpoints er ikke dokumenteret som et stabilt offentligt API. Forecast, location, warnings og celestialeventsmultipledays bruges i visningen; indsamleren forsøger også de øvrige Yr-JSON-endpoints. NRK-adressen er ikke en identificeret vejrkilde og hentes ikke af appen. `{id}` er et GeoNames-id; de oplyste eksempler var `2624652`, `683844`, `6940253`, `5550114`, `5809844` og `5296391`.
+Yr henviser udviklere til [MET Norways dokumenterede API](https://developer.yr.no/). Følgende observerede Yr-hjemmeside-endpoints er ikke dokumenteret som et stabilt offentligt API. Forecast, location, warnings og celestialeventsmultipledays bruges i visningen; indsamleren forsøger også de øvrige Yr-JSON-endpoints. `{id}` er et GeoNames-id; eksemplerne bruger Aarhus `2624652`, bortset fra kalenderdata for flere dage, hvor der er gemt et svar for Silkeborg `2614030`. `language=nb` beder om norsk bokmål.
 
-- `https://www.yr.no/api/v0/locations/2-{id}/forecast`
-- `https://www.yr.no/api/v0/locations/2-{id}/forecast/currenthour`
-- `https://www.yr.no/api/v0/locations/2-{id}?language=nb`
-- `https://www.yr.no/api/v0/locations/2-{id}/warnings?language=nb`
-- `https://www.yr.no/api/v0/locations/2-{id}/warnings/extreme?language=nb`
-- `https://www.yr.no/api/v0/locations/2-{id}/celestialeventsmultipledays`
-- `https://www.yr.no/api/v0/locations/2-{id}/celestialeventssingleday?language=nb`
-- `https://www.yr.no/api/v0/locations/2-{id}/cameras?language=nb`
-- `https://www.yr.no/api/v0/locations/2-{id}/observations`
-- `https://www.yr.no/api/v0/locations/2-{id}/subseasonalforecast`
-- `https://www.yr.no/api/v0/articles?language=nb`
-- `https://www.yr.no/api/v0/serviceannouncements/web?language=nb`
-- `https://data.nrk.no/nrk/wd6` (observeret på siden; ikke identificeret som en prognosekilde).
+| URL / mønster | Formål | Eksempel med data |
+| --- | --- | --- |
+| `https://www.yr.no/api/v0/locations/2-{id}/forecast` | Byprognose. | [Aarhus](https://www.yr.no/api/v0/locations/2-2624652/forecast) |
+| `https://www.yr.no/api/v0/locations/2-{id}/forecast/currenthour` | Aktuel time. | [Aarhus](https://www.yr.no/api/v0/locations/2-2624652/forecast/currenthour) |
+| `https://www.yr.no/api/v0/locations/2-{id}?language=nb` | Stedoplysninger. | [Aarhus](https://www.yr.no/api/v0/locations/2-2624652?language=nb) |
+| `https://www.yr.no/api/v0/locations/2-{id}/warnings?language=nb` | Varsler. | [Aarhus](https://www.yr.no/api/v0/locations/2-2624652/warnings?language=nb) |
+| `https://www.yr.no/api/v0/locations/2-{id}/warnings/extreme?language=nb` | Ekstremvarsler. | [Aarhus](https://www.yr.no/api/v0/locations/2-2624652/warnings/extreme?language=nb) |
+| `https://www.yr.no/api/v0/locations/2-{id}/celestialeventsmultipledays` | Kalenderdata for flere dage. | [Silkeborg](https://www.yr.no/api/v0/locations/2-2614030/celestialeventsmultipledays) |
+| `https://www.yr.no/api/v0/locations/2-{id}/celestialeventssingleday?language=nb` | Kalenderdata for én dag. | [Aarhus](https://www.yr.no/api/v0/locations/2-2624652/celestialeventssingleday?language=nb) |
+| `https://www.yr.no/api/v0/locations/2-{id}/cameras?language=nb` | Kameraer. | [Aarhus](https://www.yr.no/api/v0/locations/2-2624652/cameras?language=nb) |
+| `https://www.yr.no/api/v0/locations/2-{id}/observations` | Observationer. | [Aarhus](https://www.yr.no/api/v0/locations/2-2624652/observations) |
+| `https://www.yr.no/api/v0/locations/2-{id}/subseasonalforecast` | Langtidsprognose. | [Aarhus](https://www.yr.no/api/v0/locations/2-2624652/subseasonalforecast) |
+| `https://www.yr.no/api/v0/articles?language=nb` | Artikler. | [Artikler](https://www.yr.no/api/v0/articles?language=nb) |
+| `https://www.yr.no/api/v0/serviceannouncements/web?language=nb` | Servicemeddelelser. | [Servicemeddelelser](https://www.yr.no/api/v0/serviceannouncements/web?language=nb) |
+| `https://data.nrk.no/nrk/wd6` | Observeret på siden; ikke identificeret som en prognosekilde og hentes ikke af appen. | Intet verificeret vejrdataset. |
 
 Byernes GeoNames-id'er er Aarhus `2624652`, Silkeborg `2614030`, Langå `2617981`, Laurbjerg `2617873`, Hadsten `2620956`, Sparkær `2612829` og Hurghada `361291`. Det oplyste Viborg-id `2610319` er ikke en af appens valgbare byer.
+
+### Yderligere oplyste Yr-adresser
+
+Følgende konkrete adresser supplerer mønstrene ovenfor. De er oplyst i den vedhæftede liste, ikke testet med nye kald; et svar kan være tomt eller ikke længere tilgængeligt. Et link her betyder ikke, at appen henter eller gemmer ressourcen.
+
+| Sted / GeoNames-id | `https://www.yr.no/api/v0/locations/2-{id}/forecast` | `https://www.yr.no/api/v0/locations/2-{id}?language=nb` | `https://www.yr.no/api/v0/locations/2-{id}/warnings?language=nb` |
+| --- | --- | --- | --- |
+| Aarhus `2624652` | [Prognose](https://www.yr.no/api/v0/locations/2-2624652/forecast) | [Sted](https://www.yr.no/api/v0/locations/2-2624652?language=nb) | [Varsler](https://www.yr.no/api/v0/locations/2-2624652/warnings?language=nb) |
+| Sparkær `2612829` | [Prognose](https://www.yr.no/api/v0/locations/2-2612829/forecast) | [Sted](https://www.yr.no/api/v0/locations/2-2612829?language=nb) | [Varsler](https://www.yr.no/api/v0/locations/2-2612829/warnings?language=nb) |
+| Hadsten `2620956` | [Prognose](https://www.yr.no/api/v0/locations/2-2620956/forecast) | [Sted](https://www.yr.no/api/v0/locations/2-2620956?language=nb) | [Varsler](https://www.yr.no/api/v0/locations/2-2620956/warnings?language=nb) |
+| Langå `2617981` | [Prognose](https://www.yr.no/api/v0/locations/2-2617981/forecast) | [Sted](https://www.yr.no/api/v0/locations/2-2617981?language=nb) | [Varsler](https://www.yr.no/api/v0/locations/2-2617981/warnings?language=nb) |
+| Viborg `2610319` | [Prognose](https://www.yr.no/api/v0/locations/2-2610319/forecast) | [Sted](https://www.yr.no/api/v0/locations/2-2610319?language=nb) | [Varsler](https://www.yr.no/api/v0/locations/2-2610319/warnings?language=nb) |
+| Silkeborg `2614030` | [Prognose](https://www.yr.no/api/v0/locations/2-2614030/forecast) | [Sted](https://www.yr.no/api/v0/locations/2-2614030?language=nb) | [Varsler](https://www.yr.no/api/v0/locations/2-2614030/warnings?language=nb) |
+
+| URL / mønster | Formål | Eksempler |
+| --- | --- | --- |
+| `https://www.yr.no/api/v0/locations/2-{id}/warnings/extreme?language=nb` | Ekstremvarsler. | [Silkeborg](https://www.yr.no/api/v0/locations/2-2614030/warnings/extreme?language=nb) |
+| `https://www.yr.no/api/v0/locations/2-{id}/forecast/currenthour` | Aktuel time. | [Silkeborg](https://www.yr.no/api/v0/locations/2-2614030/forecast/currenthour) |
+| `https://www.yr.no/api/v0/locations/2-{id}/celestialeventsmultipledays` | Kalenderdata for flere dage. | [Aarhus](https://www.yr.no/api/v0/locations/2-2624652/celestialeventsmultipledays) · [Silkeborg](https://www.yr.no/api/v0/locations/2-2614030/celestialeventsmultipledays) |
+| `https://www.yr.no/api/v0/locations/2-{id}/celestialeventssingleday?language=nb` | Kalenderdata for én dag. | [Silkeborg](https://www.yr.no/api/v0/locations/2-2614030/celestialeventssingleday?language=nb) |
+| `https://www.yr.no/api/v0/locations/2-{id}/cameras?language=nb` | Kameraer. | [Silkeborg](https://www.yr.no/api/v0/locations/2-2614030/cameras?language=nb) |
+| `https://www.yr.no/api/v0/locations/2-{id}/observations` | Observationer. | [Silkeborg](https://www.yr.no/api/v0/locations/2-2614030/observations) |
+| `https://www.yr.no/api/v0/locations/2-{id}/subseasonalforecast` | Langtidsprognose. | [Silkeborg](https://www.yr.no/api/v0/locations/2-2614030/subseasonalforecast) |
+| `https://www.yr.no/api/v0/locations/2-{id}/forecast/coast?language=nb` | Kystprognose. | [Aarhus](https://www.yr.no/api/v0/locations/2-2624652/forecast/coast?language=nb) |
+| `https://www.yr.no/api/v0/locations/2-{id}/waterlevel?language=nb` | Vandstand. | [Aarhus](https://www.yr.no/api/v0/locations/2-2624652/waterlevel?language=nb) |
+
+Kystprognose og vandstand er observeret i listen, men indsamles ikke af appen. `{id}` og `language=nb` er beskrevet ovenfor.
+
+### Observerede Yr-kortressourcer
+
+Disse URL'er stammer fra den oplyste liste over kald på Yr's hjemmeside. Kortdataene er ikke integreret i eller arkiveret af appen, og eksemplerne er ikke verificeret med nye kald. PBF-filer er binære kort- eller skrifttypedata, ikke JSON-vejrobservationer.
+
+| URL / mønster | Formål | Eksempel |
+| --- | --- | --- |
+| `https://tiles.yr.no/api/precipitation-nowcast/available.json` | Tilgængelige nedbørsfremskrivninger. | [JSON](https://tiles.yr.no/api/precipitation-nowcast/available.json) |
+| `https://tiles.yr.no/api/precipitation-observations/available.json` | Tilgængelige nedbørsobservationer. | [JSON](https://tiles.yr.no/api/precipitation-observations/available.json) |
+| `https://tiles.yr.no/styles/basic/sprite@2x.json` | Sprite-metadata. | [JSON](https://tiles.yr.no/styles/basic/sprite@2x.json) |
+| `https://tiles.yr.no/styles/basic/sprite@2x.png` | Sprite-billede. | [PNG](https://tiles.yr.no/styles/basic/sprite@2x.png) |
+| `https://tiles.yr.no/data/hillshade_world_v1_z01-12.json` | Hillshade-metadata. | [JSON](https://tiles.yr.no/data/hillshade_world_v1_z01-12.json) |
+| `https://tiles.yr.no/data/planet_v1_yr.json` | Kortlagets metadata. | [JSON](https://tiles.yr.no/data/planet_v1_yr.json) |
+| `https://tiles.yr.no/data/sme_names.json` | Metadata for stednavnelag. | [JSON](https://tiles.yr.no/data/sme_names.json) |
+| `https://tiles.yr.no/data/boundary2024.json` | Grænselagets metadata. | [JSON](https://tiles.yr.no/data/boundary2024.json) |
+| `https://tiles.yr.no/data/stadnamn_overrides.json` | Metadata for stednavne. | [JSON](https://tiles.yr.no/data/stadnamn_overrides.json) |
+
+Kortfliserne følger mønstret `https://tiles.yr.no/data/{lag}/{z}/{x}/{y}.pbf`. `{lag}` er et af de fire lag i tabellen, `{z}` er zoomniveau, og `{x}` og `{y}` er flisekoordinater. Alle de oplyste eksempler har `z=5`:
+
+| `x/y` | `hillshade_world_v1_z01-12` | `planet_v1_yr` | `boundary2024` | `stadnamn_overrides` |
+| --- | --- | --- | --- | --- |
+| `16/9` | [Flise](https://tiles.yr.no/data/hillshade_world_v1_z01-12/5/16/9.pbf) | [Flise](https://tiles.yr.no/data/planet_v1_yr/5/16/9.pbf) | [Flise](https://tiles.yr.no/data/boundary2024/5/16/9.pbf) | [Flise](https://tiles.yr.no/data/stadnamn_overrides/5/16/9.pbf) |
+| `16/10` | [Flise](https://tiles.yr.no/data/hillshade_world_v1_z01-12/5/16/10.pbf) | [Flise](https://tiles.yr.no/data/planet_v1_yr/5/16/10.pbf) | [Flise](https://tiles.yr.no/data/boundary2024/5/16/10.pbf) | [Flise](https://tiles.yr.no/data/stadnamn_overrides/5/16/10.pbf) |
+| `17/9` | [Flise](https://tiles.yr.no/data/hillshade_world_v1_z01-12/5/17/9.pbf) | [Flise](https://tiles.yr.no/data/planet_v1_yr/5/17/9.pbf) | [Flise](https://tiles.yr.no/data/boundary2024/5/17/9.pbf) | [Flise](https://tiles.yr.no/data/stadnamn_overrides/5/17/9.pbf) |
+| `17/10` | [Flise](https://tiles.yr.no/data/hillshade_world_v1_z01-12/5/17/10.pbf) | [Flise](https://tiles.yr.no/data/planet_v1_yr/5/17/10.pbf) | [Flise](https://tiles.yr.no/data/boundary2024/5/17/10.pbf) | [Flise](https://tiles.yr.no/data/stadnamn_overrides/5/17/10.pbf) |
+| `15/9` | [Flise](https://tiles.yr.no/data/hillshade_world_v1_z01-12/5/15/9.pbf) | [Flise](https://tiles.yr.no/data/planet_v1_yr/5/15/9.pbf) | [Flise](https://tiles.yr.no/data/boundary2024/5/15/9.pbf) | [Flise](https://tiles.yr.no/data/stadnamn_overrides/5/15/9.pbf) |
+| `16/8` | [Flise](https://tiles.yr.no/data/hillshade_world_v1_z01-12/5/16/8.pbf) | [Flise](https://tiles.yr.no/data/planet_v1_yr/5/16/8.pbf) | [Flise](https://tiles.yr.no/data/boundary2024/5/16/8.pbf) | [Flise](https://tiles.yr.no/data/stadnamn_overrides/5/16/8.pbf) |
+| `15/10` | [Flise](https://tiles.yr.no/data/hillshade_world_v1_z01-12/5/15/10.pbf) | [Flise](https://tiles.yr.no/data/planet_v1_yr/5/15/10.pbf) | [Flise](https://tiles.yr.no/data/boundary2024/5/15/10.pbf) | [Flise](https://tiles.yr.no/data/stadnamn_overrides/5/15/10.pbf) |
+| `17/8` | [Flise](https://tiles.yr.no/data/hillshade_world_v1_z01-12/5/17/8.pbf) | [Flise](https://tiles.yr.no/data/planet_v1_yr/5/17/8.pbf) | [Flise](https://tiles.yr.no/data/boundary2024/5/17/8.pbf) | [Flise](https://tiles.yr.no/data/stadnamn_overrides/5/17/8.pbf) |
+| `18/9` | [Flise](https://tiles.yr.no/data/hillshade_world_v1_z01-12/5/18/9.pbf) | [Flise](https://tiles.yr.no/data/planet_v1_yr/5/18/9.pbf) | [Flise](https://tiles.yr.no/data/boundary2024/5/18/9.pbf) | [Flise](https://tiles.yr.no/data/stadnamn_overrides/5/18/9.pbf) |
+| `18/10` | [Flise](https://tiles.yr.no/data/hillshade_world_v1_z01-12/5/18/10.pbf) | [Flise](https://tiles.yr.no/data/planet_v1_yr/5/18/10.pbf) | [Flise](https://tiles.yr.no/data/boundary2024/5/18/10.pbf) | [Flise](https://tiles.yr.no/data/stadnamn_overrides/5/18/10.pbf) |
+| `15/8` | [Flise](https://tiles.yr.no/data/hillshade_world_v1_z01-12/5/15/8.pbf) | [Flise](https://tiles.yr.no/data/planet_v1_yr/5/15/8.pbf) | [Flise](https://tiles.yr.no/data/boundary2024/5/15/8.pbf) | [Flise](https://tiles.yr.no/data/stadnamn_overrides/5/15/8.pbf) |
+| `18/8` | [Flise](https://tiles.yr.no/data/hillshade_world_v1_z01-12/5/18/8.pbf) | [Flise](https://tiles.yr.no/data/planet_v1_yr/5/18/8.pbf) | [Flise](https://tiles.yr.no/data/boundary2024/5/18/8.pbf) | [Flise](https://tiles.yr.no/data/stadnamn_overrides/5/18/8.pbf) |
+
+| URL / mønster | Formål | Eksempler |
+| --- | --- | --- |
+| `https://tiles.yr.no/fonts/{skrifttype}/{interval}.pbf` | Skrifttyper til kortet. | [Medium Italic 0–255](https://tiles.yr.no/fonts/NRK%20Sans%20Medium%20Italic/0-255.pbf) · [Medium 0–255](https://tiles.yr.no/fonts/NRK%20Sans%20Medium/0-255.pbf) · [Medium 256–511](https://tiles.yr.no/fonts/NRK%20Sans%20Medium/256-511.pbf) · [Medium 512–767](https://tiles.yr.no/fonts/NRK%20Sans%20Medium/512-767.pbf) |
+
+`{skrifttype}` er det URL-kodede skrifttypenavn, og `{interval}` er det ønskede tegninterval.
 
 ## Europæiske datakilder
 

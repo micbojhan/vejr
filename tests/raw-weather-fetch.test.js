@@ -311,6 +311,77 @@ test('archives complete responses with explicit identities and preserves the res
   assert.equal(records.length, cases.length);
 });
 
+test('preserves the full Viborg DMI response through URL archive, quarter-hour snapshot and archive read', async (t) => {
+  const dir = await mkdtemp(path.resolve('.env.dmi-timeserie-archive-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  let now = Date.parse('2026-12-19T21:01:00Z');
+  const archive = createRawWeatherHistory({ directory: dir, now: () => now });
+  const timeserie = Array.from({ length: 97 }, (_, index) => {
+    const time = new Date(Date.parse('2026-12-19T20:00:00Z') + index * (232 * 3_600_000 / 96));
+    const localTime = new Date(time.getTime() + 3_600_000).toISOString();
+    return {
+      time: localTime.replace(/[-:T]/g, '').replace(/\.\d{3}Z$/, ''),
+      localTimeIso: localTime.replace(/Z$/, '+01:00'),
+      temp: index - 10,
+      symbol: index % 4,
+      precip1: index / 100
+    };
+  });
+  const payload = {
+    id: '2610319',
+    city: 'Viborg',
+    country: 'DK',
+    longitude: 9.40201,
+    latitude: 56.45319,
+    timezone: 'Europe/Copenhagen',
+    lastupdate: '20261219210024',
+    sunrise: '853',
+    sunset: '1544',
+    timeserie,
+    aggData: Array.from({ length: 11 }, (_, index) => ({ time: `202612${19 + index}`, minTemp: index - 10 })),
+    sixHourSymbols: Array.from({ length: 9 }, (_, index) => ({ time: `202612${19 + index}000000`, symbol6: index })),
+    twelveHourSymbols: Array.from({ length: 9 }, (_, index) => ({ time: `202612${20 + index}120000`, symbol12: index }))
+  };
+  let liveCalls = 0;
+  const liveFetch = createArchivedWeatherFetch({
+    archive,
+    now: () => now,
+    fetchImpl: async () => {
+      liveCalls++;
+      return Response.json(payload);
+    }
+  });
+  const url = 'https://www.dmi.dk/NinJo2DmiDk/ninjo2dmidk?cmd=llj&id=2610319';
+  const liveResponse = await runWithLiveWeather(() => liveFetch(url));
+  assert.equal(liveResponse.status, 200);
+  assert.deepEqual(await liveResponse.json(), payload);
+  assert.equal(liveCalls, 1);
+  const saved = await archive.latest({ source: 'dmi-site', resource: 'forecast-2610319' });
+  assert.deepEqual(JSON.parse(saved.payloadJson), payload);
+  assert.equal(JSON.parse(saved.payloadJson).timeserie.length, 97);
+  assert.equal(JSON.parse(saved.payloadJson).timeserie[0].localTimeIso, '2026-12-19T21:00:00.000+01:00');
+  assert.equal(JSON.parse(saved.payloadJson).timeserie.at(-1).localTimeIso, '2026-12-29T13:00:00.000+01:00');
+  assert.equal(JSON.parse(saved.payloadJson).aggData.length, 11);
+  assert.equal(JSON.parse(saved.payloadJson).sixHourSymbols.length, 9);
+  assert.equal(JSON.parse(saved.payloadJson).twelveHourSymbols.length, 9);
+
+  now = Date.parse('2026-12-19T21:15:00Z');
+  assert.deepEqual(await archive.snapshotLatest(), { created: 1 });
+  const snapshot = await archive.latest({ source: 'dmi-site', resource: 'forecast-2610319' });
+  assert.deepEqual(JSON.parse(snapshot.payloadJson), payload);
+  assert.equal(snapshot.fetchedAt, saved.fetchedAt);
+
+  const archiveOnlyFetch = createArchivedWeatherFetch({
+    archive,
+    archiveOnly: () => true,
+    fetchImpl: async () => { throw new Error('live request must not run'); }
+  });
+  const response = await archiveOnlyFetch(url);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), payload);
+  assert.equal(liveCalls, 1);
+});
+
 test('does not archive invalid JSON, HTTP failures, 304s or unrelated resources', async () => {
   let response;
   const records = [];

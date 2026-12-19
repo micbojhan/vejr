@@ -542,6 +542,29 @@ test('rotates all new map locations across restarts, caches each resource and ar
   assert.equal((await history.list({ source: 'dmi-map' })).length, 0);
 });
 
+test('archives the complete DMI map forecast rather than only the plotted period', async () => {
+  const saved = [];
+  const payload = {
+    id: '2610319',
+    timeserie: Array.from({ length: 97 }, (_, index) => ({ time: index, temp: index })),
+    aggData: [{ minTemp: 1 }],
+    sixHourSymbols: [{ symbol: 2 }],
+    twelveHourSymbols: [{ symbol: 3 }]
+  };
+  const client = createDmiMapClient({
+    fetchImpl: async (url) => {
+      assert.equal(new URL(url).searchParams.get('id'), '2610319');
+      return Response.json(payload);
+    },
+    archive: { save: async (record) => saved.push(record) }
+  });
+  await client.forecast('2610319');
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].source, 'dmi-map');
+  assert.equal(saved[0].resource, 'forecast-2610319');
+  assert.deepEqual(saved[0].payload, payload);
+});
+
 test('logs unavailable map services, continues other resources and spreads map requests', async () => {
   const fixture = fixtures();
   fixture.options.places.push({ id: 'silkeborg' }, { id: 'hadsten' });
