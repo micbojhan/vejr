@@ -67,6 +67,21 @@ test('inddrager DMI når tre prognoser har værdier for samme time', () => {
   assert.equal(row.values.dmi.temperature, 9);
 });
 
+test('viser målinger uden at medregne dem i prognosegennemsnittet', () => {
+  const time = '2026-12-19T14:00:00Z';
+  const sources = [
+    { id: 'met', points: [{ time, temperature: 4 }] },
+    { id: 'icon', points: [{ time, temperature: 8 }] },
+    { id: 'station', includeInAverage: false, points: [{ time, temperature: 15 }] },
+    { id: 'municipality', includeInAverage: false, points: [{ time, temperature: 12 }] }
+  ];
+  const [row] = combineForecasts(sources, Date.parse(time));
+  assert.equal(row.average.temperature, 6);
+  assert.equal(row.values.station.temperature, 15);
+  assert.equal(row.values.municipality.temperature, 12);
+  assert.equal(combineForecasts(sources.slice(2), Date.parse(time))[0].average.temperature, null);
+});
+
 test('skjuler kun identiske værdier fra relaterede kilder ved samme tidspunkt og variabel', () => {
   const sources = [
     { id: 'met', points: [{ time: '2026-12-19T14:00:00Z', temperature: 4, precipitation: 0 }] },

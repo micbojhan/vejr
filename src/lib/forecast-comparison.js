@@ -39,6 +39,7 @@ export function combineForecasts(sources, now = Date.now(), end = Math.floor(now
   const sourcePoints = sources.map((source) => ({
     id: source.id,
     duplicateOf: source.duplicateOf ?? [],
+    includeInAverage: source.includeInAverage !== false,
     points: new Map(source.points.flatMap((point) => {
       const time = Date.parse(point.time);
       return Number.isFinite(time) && time % 3_600_000 === 0 && time >= start && time < end
@@ -63,6 +64,7 @@ export function combineForecasts(sources, now = Date.now(), end = Math.floor(now
         }
       }
       const numbers = sourcePoints
+        .filter((source) => source.includeInAverage)
         .map((source) => values[source.id]?.[key])
         .filter((value) => Number.isFinite(value));
       average[key] = numbers.length >= 2 ? numbers.reduce((sum, value) => sum + value, 0) / numbers.length : null;
