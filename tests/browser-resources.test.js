@@ -25,7 +25,6 @@ async function renderComponent(path, dev, props) {
 const city = { id: 'aarhus', name: 'Aarhus', yrId: '2624652', lat: 56, lon: 10 };
 const station = stations['06072'];
 const climate = { date: '2026-12-19', maps: [{ id: '601', name: 'Nedbør', url: 'https://www.dmi.dk/map.png' }] };
-const destination = { name: 'Japan', places: [{ id: '1850147', name: 'Tokyo' }] };
 
 test('forsiden udelader direkte billeder i udvikling, men ikke i produktion', async () => {
   for (const dev of [true, false]) {
@@ -63,29 +62,34 @@ test('stationsvalg viser alle stationer og den tilknyttede by uden at forveksle 
   assert.match(body, /Prognoser og kommuneværdier vises for Silkeborg/);
   assert.match(body, /Stationer måler ikke nødvendigvis alle parametre/);
   for (const city of Object.values(cities)) {
-    assert.ok(load({ url: new URL(`http://localhost/?city=${city.id}`) }).station);
+    assert.equal(Boolean(load({ url: new URL(`http://localhost/?city=${city.id}`) }).station), city.coverage.dmi);
   }
   assert.equal(load({ url: new URL('http://localhost/?city=sparkaer') }).station.id, '06069');
   assert.throws(() => load({ url: new URL('http://localhost/?station=invalid') }), { status: 404 });
   assert.throws(() => load({ url: new URL('http://localhost/?station=06072&station=06039') }), { status: 404 });
 });
 
-test('rejsesiderne viser besked i udvikling og meteogram i produktion', async () => {
-  for (const dev of [true, false]) {
-    const body = await renderComponent('../src/routes/rejser/[destination]/+page.svelte', dev, { data: { destination } });
-    assert.equal(body.includes('meteogram.svg'), !dev);
-    assert.equal(body.includes('meteogram er ikke tilgængeligt i udviklingstilstand'), dev);
-    assert.match(body, /href="https:\/\/www\.yr\.no/);
-  }
+test('Hurghada-siden undgår danske DMI-data og stationsnavigation', async () => {
+  const data = load({ url: new URL('http://localhost/?city=hurghada') });
+  const nav = await renderComponent('../src/lib/Navigation.svelte', false, {
+    city: data.city, station: data.station, selectedStation: data.selectedStation
+  });
+  assert.match(nav, /Hurghada, Egypten/);
+  assert.doesNotMatch(nav, /Vejrstationer|station=06072/);
+
+  const body = await renderComponent('../src/routes/+page.svelte', true, { data });
+  assert.match(body, /DMI’s observationsnet dækker ikke Hurghada, Egypten/);
+  assert.doesNotMatch(body, /Observationer fra Ødum|DMI-station:|Klimakort fra DMI|Lufttrykskort/);
+  assert.equal(data.city.timeZone, 'Africa/Cairo');
 });
 
 test('radaren bevarer den lokale MET-visning og skjuler eksterne kort i udvikling', async () => {
   for (const dev of [true, false]) {
     const body = await renderComponent('../src/lib/RadarOverview.svelte', dev, { city });
-    assert.equal(body.includes('image/gif/Radar/'), !dev);
+    assert.equal(body.includes('image/gif/Radar/'), false);
     assert.equal(body.includes('class="radar-map'), !dev);
     assert.equal(body.includes('radarkort og baggrundskortet er ikke tilgængelige i udviklingstilstand'), dev);
-    assert.equal(body.includes('DMI’s radarbillede er ikke tilgængeligt i udviklingstilstand'), dev);
+    assert.match(body, /Der er endnu ikke arkiveret DMI-radarbilleder/);
     assert.match(body, /src="\/api\/nordic-radar"/);
   }
 });

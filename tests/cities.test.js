@@ -6,6 +6,10 @@ import { GET as weather } from '../src/routes/api/weather/+server.js';
 import { GET as longForecast } from '../src/routes/api/long-forecast/+server.js';
 import { GET as iconForecast } from '../src/routes/api/icon-forecast/+server.js';
 import { GET as dmiForecast } from '../src/routes/api/dmi-forecast/+server.js';
+import { GET as dmiSite } from '../src/routes/api/dmi-site/+server.js';
+import { GET as metModel } from '../src/routes/api/met-model/+server.js';
+import { GET as europeanForecasts } from '../src/routes/api/european-forecasts/+server.js';
+import { GET as rainAlert } from '../src/routes/api/rain-alert/+server.js';
 import { forecastHistory } from '../src/lib/server/forecast-history.js';
 import { rawWeatherHistory } from '../src/lib/server/raw-weather-history.js';
 
@@ -14,12 +18,59 @@ const event = (query = '') => ({ url: new URL(`http://localhost/${query}`) });
 test('byvalg har en standard og afviser ukendte eller gentagne værdier', async () => {
   assert.equal(getCity(new URLSearchParams()), cities.aarhus);
   assert.equal(load(event('?city=langaa')).city, cities.langaa);
+  assert.equal(load(event('?city=hurghada')).city, cities.hurghada);
+  assert.equal(load(event('?city=hurghada')).station, undefined);
+  assert.equal(load(event('?city=hurghada')).climate, null);
+  assert.throws(() => load(event('?city=hurghada&station=06072')), (error) => error.status === 404);
   assert.throws(() => load(event('?city=unknown')), (error) => error.status === 404);
   for (const get of [weather, longForecast, iconForecast, dmiForecast]) {
     for (const query of ['?city=unknown', '?city=', '?city=aarhus&city=hadsten']) {
       assert.equal((await get(event(query))).status, 400);
     }
   }
+});
+
+test('Hurghada afviser regionale kilder og henter kun den globale europæiske model', async (t) => {
+  const previousEnv = process.env.NODE_ENV;
+  process.env.NODE_ENV = 'development';
+  t.after(() => {
+    if (previousEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previousEnv;
+  });
+  const fetch = t.mock.method(globalThis, 'fetch', async () => { throw new Error('Uventet netværkskald'); });
+  const latest = t.mock.method(rawWeatherHistory, 'latest', async () => ({
+    payloadJson: JSON.stringify({
+      hourly: {
+        time: [1797688800], temperature_2m: [25], apparent_temperature: [25],
+        precipitation: [0], wind_speed_10m: [3], cloud_cover: [10],
+        relative_humidity_2m: [30], pressure_msl: [1010]
+      },
+      hourly_units: {
+        time: 'unixtime', temperature_2m: '°C', apparent_temperature: '°C', precipitation: 'mm',
+        wind_speed_10m: 'm/s', cloud_cover: '%', relative_humidity_2m: '%', pressure_msl: 'hPa'
+      }
+    }),
+    fetchedAt: '2026-12-19T12:00:00Z'
+  }));
+  const request = event('?city=hurghada');
+  for (const get of [dmiSite, dmiForecast, metModel, rainAlert]) {
+    const response = await get(request);
+    assert.equal(response.status, 400);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.match((await response.json()).error, /denne by|Aarhus/);
+  }
+  assert.equal(latest.mock.callCount(), 0);
+
+  const response = await europeanForecasts(request);
+  assert.equal(response.status, 200);
+  const data = await response.json();
+  assert.match(data.knmi.unavailable, /dækker ikke/);
+  assert.equal(data.ukmo.data.points[0].temperature, 25);
+  assert.equal(latest.mock.callCount(), 1);
+  assert.deepEqual(latest.mock.calls[0].arguments[0], {
+    source: 'open-meteo', resource: 'forecast-ukmo_global_deterministic_10km', city: 'hurghada'
+  });
+  assert.equal(fetch.mock.callCount(), 0);
 });
 
 test('alle prognoser bruger den valgte by og caches adskilt', async (t) => {
@@ -55,9 +106,10 @@ test('alle prognoser bruger den valgte by og caches adskilt', async (t) => {
     const request = event(`?city=${city.id}`);
     const responses = await Promise.all([
       weather(request), longForecast(request), iconForecast(request), iconForecast(request),
-      dmiForecast(request), dmiForecast(request)
+      ...(city.coverage.dmi ? [dmiForecast(request), dmiForecast(request)] : [])
     ]);
     assert.ok(responses.every((response) => response.status === 200));
+    if (!city.coverage.dmi) assert.equal((await dmiForecast(request)).status, 400);
     const met = requests.filter((url) => url.host === 'api.met.no'
       && url.searchParams.get('lat') === String(city.lat)
       && url.searchParams.get('lon') === String(city.lon));
@@ -65,9 +117,9 @@ test('alle prognoser bruger den valgte by og caches adskilt', async (t) => {
     const models = requests.filter((url) => url.host === 'api.open-meteo.com'
       && url.searchParams.get('latitude') === String(city.lat)
       && url.searchParams.get('longitude') === String(city.lon));
-    assert.equal(models.length, 2, city.name);
+    assert.equal(models.length, city.coverage.dmi ? 2 : 1, city.name);
     assert.deepEqual(models.map((url) => url.searchParams.get('models')).sort(),
-      ['dmi_harmonie_arome_europe', 'dwd_icon_seamless']);
+      city.coverage.dmi ? ['dmi_harmonie_arome_europe', 'dwd_icon_seamless'] : ['dwd_icon_seamless']);
   }
   assert.equal(requests.filter((url) => url.host === 'opendataapi.dmi.dk').length, 0);
   const count = requests.length;

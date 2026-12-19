@@ -6,6 +6,9 @@ import { historyWarning, recordHistory } from '../../../lib/server/history-recor
 export async function GET({ url }) {
   const city = getCity(url.searchParams);
   if (!city) return json({ error: 'Unknown city' }, { status: 400, headers: { 'Cache-Control': 'no-store' } });
+  if (city.coverage?.dmi === false) {
+    return json({ error: 'DMI-data er ikke tilgængelige for denne by.' }, { status: 400, headers: { 'Cache-Control': 'no-store' } });
+  }
   const result = await getDmiSite(city.id);
   const failures = await recordHistory({
     city: city.id,

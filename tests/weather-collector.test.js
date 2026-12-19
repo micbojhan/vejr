@@ -46,6 +46,7 @@ function fixtures() {
       return { observations: { temp_dry: { value: 0, observed: points[0].time } }, updatedAt: forecast.retrievedAt };
     },
     fetchLongForecast: async (place) => { calls.push(['met-long', place.id]); },
+    collectDmiRadarFrame: async () => { calls.push(['dmi-radar-frame']); },
     fetchRadarTimeline: async () => { calls.push(['radar']); },
     collectAdditionalCityFeeds: async (id) => { calls.push(['additional', id]); },
     collectAdditionalGlobalFeeds: async () => { calls.push(['additional-global']); },
@@ -113,6 +114,19 @@ test('collects all active JSON weather resources and municipality observations',
   await collector.runOnce();
   assert.equal(fixture.calls.length, 15);
   assert.equal(fixture.getPruned(), 2);
+});
+
+test('skips DMI, Nordic and unsupported radar collection for cities without coverage', async () => {
+  const fixture = fixtures();
+  fixture.options.places = [{
+    id: 'hurghada',
+    coverage: { dmi: false, metNordic: false, knmi: false, ukmo: true, radar: false }
+  }];
+  fixture.options.stationPlaces = [];
+  fixture.options.mapEnabled = true;
+  await createWeatherCollector(fixture.options).runOnce();
+  assert.deepEqual(fixture.calls.map(([name]) => name).sort(),
+    ['additional-global', 'icon', 'ukmo'].sort());
 });
 
 test('collects each station once independently of cities and persists separate station keys', async () => {
@@ -304,6 +318,32 @@ test('persists the minimum collection interval across restarts', async (t) => {
   assert.equal(fixture.calls.length, 30);
 });
 
+test('collects DMI image frames through the persistent 15-minute collector cooldown', async (t) => {
+  const dir = await mkdtemp(path.resolve('.env.collector-dmi-image-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const fixture = fixtures();
+  let time = Date.parse('2026-12-19T13:00:00Z');
+  let imageCollections = 0;
+  fixture.clients.collectDmiRadarFrame = async () => { imageCollections++; };
+  const create = () => createWeatherCollector({
+    ...fixture.options,
+    mapEnabled: true,
+    mapSpacing: 0,
+    wait: async () => {},
+    mapClient: { area: async () => {}, capabilities: async () => {}, forecast: async () => {} },
+    nextMapLocation: async () => newDmiMapIds[0],
+    cache: createDmiSiteCache({ directory: dir, now: () => time })
+  });
+  await create().runOnce();
+  assert.equal(imageCollections, 1);
+  time += 15 * 60_000 - 1;
+  await create().runOnce();
+  assert.equal(imageCollections, 1);
+  time++;
+  await create().runOnce();
+  assert.equal(imageCollections, 2);
+});
+
 test('rotates all new map locations across restarts, caches each resource and archives only actual responses', async (t) => {
   const dir = await mkdtemp(path.resolve('.env.collector-map-test-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -388,7 +428,7 @@ test('logs unavailable map services, continues other resources and spreads map r
     wait: async (ms) => waits.push(ms), random: () => 0.5
   }).runOnce();
   assert.equal(collected.length, 23);
-  assert.equal(waits.filter((delay) => delay === 10_000).length, 24);
+  assert.equal(waits.filter((delay) => delay === 10_000).length, 25);
   assert.ok(fixture.errors.some(([message]) => message.includes('HTTP 503')));
   assert.ok(fixture.errors.some(([message]) => message.includes('XML unavailable')));
   assert.ok(fixture.errors.some(([message]) => message.includes('forecast offline')));

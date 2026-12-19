@@ -87,7 +87,7 @@ export async function fetchMetForecast(getJson, city) {
   });
 
   const dateFormatter = new Intl.DateTimeFormat('sv-SE', {
-    timeZone: 'Europe/Copenhagen',
+    timeZone: city.timeZone ?? 'Europe/Copenhagen',
     year: 'numeric',
     month: '2-digit',
     day: '2-digit'
@@ -176,10 +176,16 @@ export function createObservationClient(fetchImpl = fetchArchivedWeather, now = 
 export const fetchDmiObservations = createObservationClient(fetchArchivedWeather);
 
 export async function fetchWeather(fetchImpl = fetchArchivedWeather, getMetJson = (url) => fetchJson(url, fetchImpl), getObservations = (stationId) => fetchObservations(fetchImpl, stationId), city = cities.aarhus, stationId = '06072') {
+  const hasDmiCoverage = city.coverage?.dmi !== false;
   const [observationData, forecastData] = await Promise.all([
-    Promise.resolve().then(() => getObservations(stationId)).catch((error) => ({
-      observations: {}, updatedAt: null, observationError: `DMI-observationer kunne ikke hentes: ${error.message}`
-    })),
+    hasDmiCoverage
+      ? Promise.resolve().then(() => getObservations(stationId)).catch((error) => ({
+        observations: {}, updatedAt: null, observationError: `DMI-observationer kunne ikke hentes: ${error.message}`
+      }))
+      : Promise.resolve({
+        observations: {}, updatedAt: null, stationId: null,
+        observationError: 'DMI-stationsmålinger er ikke tilgængelige uden for DMI’s dækningsområde.'
+      }),
     fetchMetForecast(getMetJson, city).catch((error) => ({
       forecast: [], forecastExtended: [], dailyForecast: [], forecastUpdatedAt: null,
       forecastError: `MET-prognosen kunne ikke hentes: ${error.message}`
@@ -189,6 +195,6 @@ export async function fetchWeather(fetchImpl = fetchArchivedWeather, getMetJson 
   return {
     ...observationData,
     ...forecastData,
-    stationId
+    stationId: hasDmiCoverage ? stationId : null
   };
 }

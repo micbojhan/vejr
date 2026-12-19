@@ -22,9 +22,22 @@ npm run build
 npm start
 ```
 
+### Docker på MeLE
+
+Kopiér projektet til serveren, og kør i projektmappen:
+
+```sh
+docker compose up -d --build
+docker compose logs -f weather
+```
+
+Som standard lytter appen kun på serverens `127.0.0.1:3000`. Sæt `VEJR_BIND_ADDRESS` og eventuelt `VEJR_PORT`, hvis den skal nås fra netværket; beskyt adgangen med firewall eller reverse proxy. Ved en offentlig reverse proxy sættes `ORIGIN` til den præcise eksterne adresse. `WEATHER_COLLECTION_ENABLED=0` slår indsamling fra; oprydningen fortsætter. Kør kun én instans, så indsamlingen ikke duplikeres.
+
+Docker-volumenet `weather-data` indeholder historik og persistente cachemapper i `/data` og overlever genoprettelse af containeren og `docker compose down`. Kommandoen `docker compose down -v` sletter derimod volumenet. Tag en SQLite-sikker backup, eller en konsistent backup mens serveren er stoppet. Eksisterende lokale data importeres ikke automatisk; ved flytning skal både databasen og cachemapperne kopieres, og filerne skal ejes af UID/GID 1000. Containeren kører uden root.
+
 Løsningen bruger SvelteKits Node-adapter og kræver en vært, der kan køre Node.js. DMI's radarbillede, satellit, lufttrykskort, dagskort og Yr-meteogrammer vises direkte fra deres respektive udbydere. Dagskortene bruger datoen i dansk tid og er ikke nødvendigvis tilgængelige endnu.
 
-Navigationen vælger Aarhus, Silkeborg, Langå, Laurbjerg, Hadsten eller Sparkær. Siden bruger `?city=aarhus`, `silkeborg`, `langaa`, `laurbjerg`, `hadsten` eller `sparkaer`; uden parameter vælges Aarhus. De samme bynøgler bruges af `/api/weather`, `/api/historical-forecast`, `/api/long-forecast`, `/api/icon-forecast`, `/api/met-model`, `/api/dmi-forecast`, `/api/dmi-site`, `/api/yr-site`, `/api/european-forecasts` og `/api/dmi-climate`; ukendte eller gentagne byparametre afvises. Stederne er defineret i `src/lib/cities.js` med `id`, `name`, koordinaterne `lat` og `lon` samt `yrId`. Prognoser, radarmarkøren og Yr-meteogrammet følger den valgte by. Koordinater og Yr-id'er for de øvrige byer bygger på Open-Meteos stedregister. Tidligere rejsesider findes fortsat på deres gamle adresser, men indgår ikke længere i navigationen. Den daglige temperaturvisning sammenfatter MET Norways tilgængelige prognosetidspunkter, ikke observerede døgnminimum og -maksimum.
+Navigationen vælger Aarhus, Silkeborg, Langå, Laurbjerg, Hadsten, Sparkær eller Hurghada i Egypten. Siden bruger `?city=aarhus`, `silkeborg`, `langaa`, `laurbjerg`, `hadsten`, `sparkaer` eller `hurghada`; uden parameter vælges Aarhus. De samme bynøgler bruges af `/api/weather`, `/api/historical-forecast`, `/api/long-forecast`, `/api/icon-forecast`, `/api/met-model`, `/api/dmi-forecast`, `/api/dmi-site`, `/api/yr-site`, `/api/european-forecasts` og `/api/dmi-climate`; ukendte eller gentagne byparametre afvises, og tjenester uden geografisk dækning afvises særskilt. Stederne er defineret i `src/lib/cities.js` med koordinater, Yr-id, tidszone og geografisk dækning. Hurghada bruger lokal tid og globale prognoser; danske DMI-observationer og regionale kort vises ikke som lokale målinger. De tidligere feriesider er fjernet. Den daglige temperaturvisning sammenfatter MET Norways tilgængelige prognosetidspunkter, ikke observerede døgnminimum og -maksimum.
 
 DMI-målinger vises for den valgte station; tidspunktet vises for hver måling, og manglende parametre vises ikke som nul. Navigationslisten indeholder Ødum (06072), Galten (06039), Isenvad (06068), Grønbæk (05135), Hald Vest (06049), Foulum (06069) og Flyvestation Karup (06060). Stationerne kan vælges med `?station=<id>`. Da der ikke er særskilte byprognoser for stationerne, bruges prognoser og kommuneværdier for en nærliggende by: henholdsvis Hadsten, Aarhus, Silkeborg, Silkeborg, Langå, Sparkær og Sparkær. Den anvendte by vises på siden; dens prognose er ikke en punktprognose for stationen. Ved almindeligt byvalg vises en nærliggende station. Stationerne måler ikke nødvendigvis alle parametre; Grønbæk er bl.a. en nedbørstation.
 
@@ -38,7 +51,7 @@ Det europæiske radarkort bruger [RainViewers Weather Maps API](https://www.rain
 
 DMI's radarbillede og MET Norways nordiske tre-timers radaranimation vises separat til sammenligning. MET-animationen hentes via serveren og caches mindst fem minutter og til `Expires` med betinget genvalidering efter `Last-Modified`. Kilderne har forskellig dækning og kan bygge på overlappende radarer; de er ikke uafhængige prognoser.
 
-Regnadvarslen vises kun for Aarhus og er en vejledende farveanalyse af DMI's kortfremskrivning i et kvadrat ca. 10 km fra Aarhus' centrum i hver retning. Den undersøger de tilgængelige femminutters trin op til 90 minutter frem og viser, hvis kortserien kun delvist kunne hentes. Farverne er ikke numeriske målinger og kan ændres eller overse nedbør; advarslen er ikke et officielt varsel. Siden kontrollerer kun, mens den er synlig, og browserbeskeder kræver brugerens tilladelse. Resultater caches op til fem minutter pr. serverproces; ved ufuldstændige resultater ét minut.
+Regnadvarslen vises kun for Aarhus og er en vejledende farveanalyse af DMI's kortfremskrivning i et kvadrat ca. 10 km fra Aarhus' centrum i hver retning. Den undersøger de tilgængelige femminutters trin op til 90 minutter frem og viser, hvis kortserien kun delvist kunne hentes. Farverne er ikke numeriske målinger og kan ændres eller overse nedbør; advarslen er ikke et officielt varsel. Siden kontrollerer kun, mens den er synlig, og browserbeskeder kræver brugerens tilladelse. Resultater caches op til fem minutter pr. serverproces; ved ufuldstændige resultater ét minut. WMS-lagenes metadata deles med kortindsamlingen og caches persistent i mindst 15 minutter, også ved fejl. Selve radarbillederne følger fortsat femminuttersopdateringen. Bliver de cachede metadata for gamle til en pålidelig advarsel, vises en fejl i stedet for at bruge dem.
 
 MET Norways [brugsvilkår](https://api.met.no/doc/TermsOfService) kræver, at en ansvarlig person læser og accepterer vilkårene. Ved drift med flere processer eller efter genstart kræves en delt, persistent cache for at overholde leverandørens opdateringsintervaller.
 
@@ -93,7 +106,7 @@ De første ni endpoints accepterer valgfrit `?city={by}` med en af bynøglerne o
 - **RainViewer:** `https://tilecache.rainviewer.com/v2/radar/{frame}/512/{z}/{x}/{y}/2/1_0.png` er radarfliserne; `https://tilecache.rainviewer.com/v2/coverage/0/512/{z}/{x}/{y}/0/0_0.png` viser dækningen.
 - **OpenStreetMap:** `https://tile.openstreetmap.org/{z}/{x}/{y}.png` leverer radarkortets baggrundsfliser.
 - **DMI billeder:** `https://www.dmi.dk/dmidk_byvejrWS/rest/image/gif/Radar/`, `https://www.dmi.dk/dmidk_byvejrWS/rest/image/png/polarsat` og `https://www.dmi.dk/dmidk_byvejrWS/rest/image/png/Lufttryk` viser henholdsvis radar, satellit og lufttrykskort. DMI's døgnkort hentes også som billeder efter mønstret under klimadata nedenfor.
-- **Yr meteogram:** `https://www.yr.no/nb/innhold/2-{id}/meteogram.svg` viser meteogrammet for en by, også på de eksisterende rejsesider.
+- **Yr meteogram:** `https://www.yr.no/nb/innhold/2-{id}/meteogram.svg` viser meteogrammet for den valgte by.
 
 Ved normal drift går disse direkte billed- og flisekald ikke gennem vores backend eller dens cache. Under udvikling vises de ikke, fordi billeder og kortfliser ikke findes i JSON-arkivet. Almindelige links til andre vejrsider er ikke automatiske API-kald. Cacheintervaller og leverandørernes vilkår er beskrevet i de relevante afsnit nedenfor.
 
@@ -103,11 +116,11 @@ Serveren indsamler automatisk data for alle seks byer, også når siden ikke er 
 
 De komplette JSON-svar, som faktisk modtages fra tjenesterne, gemmes i tabellen `raw_weather_snapshots` i samme SQLite-database, med kilde, ressource, by hvor relevant og faktisk hentetidspunkt. Både time- og døgnfelter og længere prognoser bevares, når de er med i svaret; manglende data eller ikke-understøttede modelvariable kan ikke genskabes. En gang pr. indsamlingsrunde gemmes også et snapshot af senest kendte data pr. 15-minutters interval, hvis leverandørens cache stadig bruges: det oprindelige hentetidspunkt bevares, så ældre data ikke ser nye ud. Cachede svar fra mere end 30 dage siden kopieres ikke. Billeder og kortfliser gemmes ikke her.
 
-Rå snapshots slettes 30 dage efter arkivering. Da et komplet svar kan indeholde tidligere observationer, kan observationernes egne datoer være ældre end arkivdatoen. En rå kopi ændres ikke efterfølgende; den eksisterende bearbejdede historik nedenfor fjerner derimod gamle observations- og prognosepunkter. Beregn pladsforbruget og overvåg diskpladsen: komplette svar for flere dage og byer fylder væsentligt mere end de bearbejdede snapshots.
+Rå snapshots, herunder vejrkortets JSON og metadata, slettes 30 dage efter arkivering. Da et komplet svar kan indeholde tidligere observationer, kan observationernes egne datoer være ældre end arkivdatoen. En rå kopi ændres ikke efterfølgende; den eksisterende bearbejdede historik nedenfor fjerner derimod gamle observations- og prognosepunkter. Beregn pladsforbruget og overvåg diskpladsen: komplette svar for flere dage og byer fylder væsentligt mere end de bearbejdede snapshots.
 
 Vejrkortets vedhæftede forespørgsler omfatter områdeafgrænsningerne `7/52.9/59.0/3.9/16.6`, `9/55.5/57.0/8.5/11.5` og `9/55.5/57.1/8.2/11.2`, WMS-metadata og 147 forskellige sted-id'er; gentagne URL'er og id'er tælles kun én gang. Tre stedprognoser dækkes allerede af byindsamlingen. De øvrige 144 steder indsamles med højst 20 pr. runde og tilfældige pauser; rækkefølgen huskes ved genstart, så en fuld gennemgang kræver mindst otte runder. Yderligere id'er opdages ikke automatisk.
 
-De komplette svar gemmes med kilde og hentetidspunkt, ikke som fortolkede punktmålinger. De særskilte kortsvar har kilden `dmi-map`; stedprognoser har ressourcen `forecast-{id}`, og WMS-svaret gemmes som XML i JSON-feltet `xml`. Særskilt indsamlede kortdata kopieres ikke blot på grund af et cachehit; et nyt snapshot betyder et faktisk nyt svar. De eksisterende byprognoser følger den almindelige snapshotsregel. Kortbilleder og fliser er ikke omfattet. Ved 20 nye stedprognoser hvert kvarter kan disse svar alene fylde omkring 3 GB på 30 dage, afhængigt af svarstørrelse og indsamlingshastighed.
+De komplette svar gemmes med kilde og hentetidspunkt, ikke som fortolkede punktmålinger. De særskilte kortsvar har kilden `dmi-map`; stedprognoser har ressourcen `forecast-{id}`, og WMS-svaret gemmes som XML i JSON-feltet `xml`. Særskilt indsamlede kortdata kopieres ikke blot på grund af et cachehit; et nyt snapshot betyder et faktisk nyt svar. De eksisterende byprognoser følger den almindelige snapshotsregel. Ved 20 nye stedprognoser hvert kvarter kan disse svar alene fylde omkring 3 GB på 30 dage, afhængigt af svarstørrelse og indsamlingshastighed. Områdesvar, WMS-metadata, indeks og øvrige data kommer oveni. SQLite kan genbruge plads fra slettede data, men databasefilen bliver ikke nødvendigvis mindre ved oprydning.
 
 Historikken gemmes i SQLite-filen `.env.forecast-history/history.sqlite`. Der gemmes normalt første tilgængelige snapshot pr. kilde, by og UTC-time, også når et cachet svar genbruges. Arkiveringstidspunkt samt tilgængeligt oprindeligt hentetidspunkt eller udgivelsestidspunkt bevares, så et gammelt cachesvar ikke forveksles med en ny prognose. Snapshots ældre end 30 dage og ældre prognose- og observationspunkter i øvrige snapshots fjernes automatisk under indsamlingen. Oprydningen kan ligge op til en indsamlingsrunde efter udløbet og kører ikke, mens serveren er stoppet. Eksisterende JSON-historik importeres til databasen; gamle JSON-filer fjernes ved udløb eller, hvis de indeholder udløbne punkter, efter at deres øvrige indhold er sikret i databasen.
 
@@ -174,7 +187,7 @@ Yr henviser udviklere til [MET Norways dokumenterede API](https://developer.yr.n
 - `https://www.yr.no/api/v0/serviceannouncements/web?language=nb`
 - `https://data.nrk.no/nrk/wd6` (observeret på siden; ikke identificeret som en prognosekilde).
 
-Byernes GeoNames-id'er er Aarhus `2624652`, Silkeborg `2614030`, Langå `2617981`, Laurbjerg `2617873`, Hadsten `2620956` og Sparkær `2612829`. Det oplyste Viborg-id `2610319` er ikke en af appens valgbare byer.
+Byernes GeoNames-id'er er Aarhus `2624652`, Silkeborg `2614030`, Langå `2617981`, Laurbjerg `2617873`, Hadsten `2620956`, Sparkær `2612829` og Hurghada `361291`. Det oplyste Viborg-id `2610319` er ikke en af appens valgbare byer.
 
 ## Europæiske datakilder
 

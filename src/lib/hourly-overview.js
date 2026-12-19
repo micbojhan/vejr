@@ -1,12 +1,11 @@
 import { combineForecasts, forecastMetrics } from './forecast-comparison.js';
 import { selectTodayTomorrow } from './today-tomorrow.js';
 
-const dateFormatter = new Intl.DateTimeFormat('sv-SE', {
-  timeZone: 'Europe/Copenhagen', year: 'numeric', month: '2-digit', day: '2-digit'
-});
-
-export function buildHourlyOverview(sources, climate, now = Date.now()) {
-  const forecast = selectTodayTomorrow(combineForecasts(sources, now, Infinity), now).map((row) => {
+export function buildHourlyOverview(sources, climate, now = Date.now(), timeZone = 'Europe/Copenhagen') {
+  const dateFormatter = new Intl.DateTimeFormat('sv-SE', {
+    timeZone, year: 'numeric', month: '2-digit', day: '2-digit'
+  });
+  const forecast = selectTodayTomorrow(combineForecasts(sources, now, Infinity), now, timeZone).map((row) => {
     const contributors = {};
     const metrics = {};
     for (const { key } of forecastMetrics) {

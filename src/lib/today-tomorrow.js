@@ -1,14 +1,7 @@
-const dateFormatter = new Intl.DateTimeFormat('sv-SE', {
-  timeZone: 'Europe/Copenhagen', year: 'numeric', month: '2-digit', day: '2-digit'
-});
-const hourFormatter = new Intl.DateTimeFormat('da-DK', {
-  timeZone: 'Europe/Copenhagen', hour: '2-digit', hourCycle: 'h23'
-});
-const dayFormatter = new Intl.DateTimeFormat('da-DK', {
-  timeZone: 'Europe/Copenhagen', weekday: 'short', day: 'numeric', month: 'short'
-});
-
-export function selectTodayTomorrow(points, now = Date.now()) {
+export function selectTodayTomorrow(points, now = Date.now(), timeZone = 'Europe/Copenhagen') {
+  const dateFormatter = new Intl.DateTimeFormat('sv-SE', {
+    timeZone, year: 'numeric', month: '2-digit', day: '2-digit'
+  });
   const today = dateFormatter.format(now);
   const [year, month, day] = today.split('-').map(Number);
   const tomorrow = new Date(Date.UTC(year, month - 1, day + 1)).toISOString().slice(0, 10);
@@ -23,7 +16,7 @@ export function selectTodayTomorrow(points, now = Date.now()) {
     .sort((a, b) => Date.parse(a.time) - Date.parse(b.time));
 }
 
-export function makeTodayTomorrowChart(points) {
+export function makeTodayTomorrowChart(points, timeZone = 'Europe/Copenhagen') {
   if (!points.length) return null;
   const first = Date.parse(points[0].time);
   const last = Date.parse(points.at(-1).time);
@@ -70,6 +63,13 @@ export function makeTodayTomorrowChart(points) {
 
   const times = [];
   const days = [];
+  const dateFormatter = new Intl.DateTimeFormat('sv-SE', {
+    timeZone, year: 'numeric', month: '2-digit', day: '2-digit'
+  });
+  const hourFormatter = new Intl.DateTimeFormat('da-DK', { timeZone, hour: '2-digit', hourCycle: 'h23' });
+  const dayFormatter = new Intl.DateTimeFormat('da-DK', {
+    timeZone, weekday: 'short', day: 'numeric', month: 'short'
+  });
   let previousDate;
   let previousTick = -Infinity;
   for (const point of points) {

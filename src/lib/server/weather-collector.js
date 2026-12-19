@@ -4,6 +4,7 @@ import { stations } from '../stations.js';
 import { collectAdditionalCityFeeds, collectAdditionalGlobalFeeds } from './additional-weather-feeds.js';
 import { createDmiSiteCache } from './dmi-site-cache.js';
 import { collectDmiClimateDetails, getDmiClimate } from './dmi-climate.js';
+import { collectDmiRadarFrame } from './dmi-radar-frames.js';
 import { dmiMapAreas, dmiMapClient, newDmiMapIds } from './dmi-map.js';
 import { getDmiSite } from './dmi-site.js';
 import { fetchDmiForecast } from './dmi-forecast.js';
@@ -34,6 +35,7 @@ export function createWeatherCollector({
     getDmiClimate, getDmiSite, getYrSite, fetchDmiForecast, fetchKnmiForecast,
     fetchUkmoForecast, fetchIconForecast, fetchMetModel, fetchDmiObservations,
     fetchLongForecast: (city) => fetchLongForecast(undefined, city),
+    collectDmiRadarFrame,
     fetchRadarTimeline,
     fetchMetForecast: (city) => fetchMetForecast(fetchMetJson, city)
   },
@@ -148,9 +150,24 @@ export function createWeatherCollector({
     ['ukmo', async (city) => saveForecast(city, 'ukmo', await clients.fetchUkmoForecast(city))],
     ['climate', collectClimate],
     ['climate-details', async (city) => { await clients.collectDmiClimateDetails(city.id); }],
-    ['additional', async (city) => { await clients.collectAdditionalCityFeeds(city.id); }],
+    ['additional', async (city) => {
+      await clients.collectAdditionalCityFeeds(city.id, {
+        dmi: city.coverage?.dmi !== false,
+        yr: city.coverage?.metNordic !== false
+      });
+    }],
     ['met-long', async (city) => { await clients.fetchLongForecast(city); }]
   ];
+
+  function supportsCityJob(city, name) {
+    const coverage = city.coverage ?? {};
+    if (['dmi', 'dmi-model', 'climate', 'climate-details'].includes(name) && coverage.dmi === false) return false;
+    if (['met', 'yr', 'met-model', 'met-long'].includes(name) && coverage.metNordic === false) return false;
+    if (name === 'knmi' && coverage.knmi === false) return false;
+    if (name === 'ukmo' && coverage.ukmo === false) return false;
+    if (name === 'additional' && coverage.dmi === false && coverage.metNordic === false) return false;
+    return true;
+  }
 
   async function runJob(key, run) {
     try {
@@ -174,18 +191,24 @@ export function createWeatherCollector({
       } catch (error) {
         logger.error('Kunne ikke slette gammel vejrhistorik:', error);
       }
+      const hasDmiPlaces = places.some((city) => city.coverage?.dmi !== false);
+      const hasRadarPlaces = places.some((city) => city.coverage?.radar !== false);
       const scheduled = places.length ? [
-        ...[...new Map(stationPlaces.map((station) => [station.id, station])).values()]
-          .map((station) => [station.id === '06072' ? 'collector-odum' : `collector-station-${station.id}`, () => collectStation(station)]),
-        ['collector-radar', () => clients.fetchRadarTimeline()],
+        ...(hasDmiPlaces
+          ? [...new Map(stationPlaces.map((station) => [station.id, station])).values()]
+            .map((station) => [station.id === '06072' ? 'collector-odum' : `collector-station-${station.id}`, () => collectStation(station)])
+          : []),
+        ...(hasRadarPlaces ? [['collector-radar', () => clients.fetchRadarTimeline()]] : []),
         ['collector-additional', () => clients.collectAdditionalGlobalFeeds()]
       ] : [];
       for (const city of places) {
         for (const [name, collect] of jobs) {
+          if (!supportsCityJob(city, name)) continue;
           scheduled.push([`collector-${city.id}-${name}`, () => collect(city)]);
         }
       }
-      if (places.length && mapEnabled) {
+      if (hasDmiPlaces && mapEnabled) {
+        scheduled.push(['collector-dmi-radar-frame', () => clients.collectDmiRadarFrame(), true]);
         for (const [index, area] of dmiMapAreas.entries()) {
           scheduled.push([`collector-dmi-map-area-${index + 1}`, () => mapClient.area(area), true]);
         }

@@ -7,7 +7,14 @@ export async function GET({ url }) {
   const city = getCity(url.searchParams);
   if (!city) return json({ error: 'Ukendt by.' }, { status: 400, headers: { 'Cache-Control': 'no-store' } });
 
-  const [knmi, ukmo] = await Promise.allSettled([fetchKnmiForecast(city), fetchUkmoForecast(city)]);
+  const [knmi, ukmo] = await Promise.all([
+    city.coverage?.knmi === false
+      ? Promise.resolve({ status: 'unsupported' })
+      : fetchKnmiForecast(city).then((value) => ({ status: 'fulfilled', value }), (reason) => ({ status: 'rejected', reason })),
+    city.coverage?.ukmo === false
+      ? Promise.resolve({ status: 'unsupported' })
+      : fetchUkmoForecast(city).then((value) => ({ status: 'fulfilled', value }), (reason) => ({ status: 'rejected', reason }))
+  ]);
   if (knmi.status === 'rejected') console.error('Kunne ikke hente KNMI-prognosen:', knmi.reason);
   if (ukmo.status === 'rejected') console.error('Kunne ikke hente Met Office-prognosen:', ukmo.reason);
 
@@ -20,8 +27,10 @@ export async function GET({ url }) {
   });
   const failures = await recordHistory({ city: city.id, forecasts });
   return json({
-    knmi: knmi.status === 'fulfilled' ? { data: knmi.value } : { error: 'KNMI-prognosen fra Open-Meteo er ikke tilgængelig.' },
-    ukmo: ukmo.status === 'fulfilled' ? { data: ukmo.value } : { error: 'Met Office-prognosen fra Open-Meteo er ikke tilgængelig.' },
+    knmi: knmi.status === 'fulfilled' ? { data: knmi.value } : knmi.status === 'unsupported'
+      ? { unavailable: 'KNMI-modellen dækker ikke denne by.' } : { error: 'KNMI-prognosen fra Open-Meteo er ikke tilgængelig.' },
+    ukmo: ukmo.status === 'fulfilled' ? { data: ukmo.value } : ukmo.status === 'unsupported'
+      ? { unavailable: 'Met Office-modellen dækker ikke denne by.' } : { error: 'Met Office-prognosen fra Open-Meteo er ikke tilgængelig.' },
     ...historyWarning(failures)
   }, { headers: { 'Cache-Control': 'no-store' } });
 }

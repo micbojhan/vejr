@@ -15,7 +15,13 @@
   let radarTileError = $state(false);
   let coverageError = $state(false);
   let baseMapError = $state(false);
-  let dmiError = $state(false);
+  let dmiFrames = $state([]);
+  let dmiFrameIndex = $state(0);
+  let dmiFramesError = $state(null);
+  let dmiFrameImageError = $state(false);
+  let dmiPlaying = $state(false);
+  let dmiFramesLoading = $state(false);
+  let dmiAnimationTimer;
   let metError = $state(false);
   let animationTimer;
   let pending = false;
@@ -23,6 +29,9 @@
   let destroyed = false;
 
   const displayTime = (seconds) => new Date(seconds * 1000).toLocaleString('da-DK', {
+    timeZone: 'Europe/Copenhagen', weekday: 'short', hour: '2-digit', minute: '2-digit'
+  });
+  const displayDmiFrameTime = (milliseconds) => new Date(milliseconds).toLocaleString('da-DK', {
     timeZone: 'Europe/Copenhagen', weekday: 'short', hour: '2-digit', minute: '2-digit'
   });
 
@@ -49,6 +58,53 @@
     playing = true;
     if (index === timeline.frames.length - 1) showFrame(0);
     animationTimer = setInterval(() => showFrame((index + 1) % timeline.frames.length), 4000);
+  }
+
+  function stopDmiAnimation() {
+    clearInterval(dmiAnimationTimer);
+    dmiAnimationTimer = undefined;
+    dmiPlaying = false;
+  }
+
+  function toggleDmiAnimation() {
+    if (dmiAnimationTimer) {
+      stopDmiAnimation();
+      return;
+    }
+    if (dmiFrames.length < 2) return;
+    dmiPlaying = true;
+    dmiAnimationTimer = setInterval(() => {
+      dmiFrameIndex = (dmiFrameIndex + 1) % dmiFrames.length;
+      dmiFrameImageError = false;
+    }, 1500);
+  }
+
+  async function loadDmiFrames() {
+    if (dmiFramesLoading || document.hidden) return;
+    dmiFramesLoading = true;
+    try {
+      const response = await fetch('/api/dmi-radar-frames');
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
+      if (!Array.isArray(result.frames) || result.frames.some((frame) =>
+        !Number.isSafeInteger(frame?.time) || typeof frame?.capturedAt !== 'string' ||
+        typeof frame?.url !== 'string' || !/^\/api\/dmi-radar-frames\/\d+$/.test(frame.url)
+      )) throw new Error('DMI returnerede en ugyldig radartidslinje');
+      if (destroyed || document.hidden) return;
+      dmiFrames = result.frames;
+      dmiFrameIndex = Math.max(0, dmiFrames.length - 1);
+      dmiFrameImageError = false;
+      dmiFramesError = null;
+      if (dmiFrames.length < 2) stopDmiAnimation();
+    } catch (cause) {
+      if (!destroyed) {
+        stopDmiAnimation();
+        dmiFrames = [];
+        dmiFramesError = cause instanceof Error ? cause.message : 'Ukendt fejl ved DMI’s radarkort.';
+      }
+    } finally {
+      dmiFramesLoading = false;
+    }
   }
 
   async function loadTimeline() {
@@ -119,17 +175,28 @@
     }
 
     function onVisibilityChange() {
-      if (document.hidden) stop();
-      else if (map) loadTimeline();
-      else initialize();
+      if (document.hidden) {
+        stop();
+        stopDmiAnimation();
+      }
+      else {
+        loadDmiFrames();
+        if (map) loadTimeline();
+        else initialize();
+      }
     }
 
     initialize();
-    const timer = setInterval(() => { if (dev || map) loadTimeline(); }, 10 * 60 * 1000);
+    loadDmiFrames();
+    const timer = setInterval(() => {
+      loadDmiFrames();
+      if (dev || map) loadTimeline();
+    }, 10 * 60 * 1000);
     document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
       destroyed = true;
       stop();
+      stopDmiAnimation();
       clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisibilityChange);
       map?.remove();
@@ -164,12 +231,21 @@
   <div class="comparison">
     <article>
       <h4>DMI – dansk radar</h4>
-      {#if dev}
-        <p class="notice" role="status">DMI’s radarbillede er ikke tilgængeligt i udviklingstilstand.</p>
-      {:else if dmiError}
-        <p class="notice">DMI’s radarbillede kunne ikke hentes.</p>
+      {#if dmiFramesError}
+        <p class="notice" role="status">DMI’s historiske radarkort kunne ikke hentes.</p>
+      {:else if dmiFrames.length}
+        <img src={dmiFrames[dmiFrameIndex].url} alt={`DMI-radar ${displayDmiFrameTime(dmiFrames[dmiFrameIndex].time)}`} loading="lazy" onerror={() => dmiFrameImageError = true} />
+        <div class="dmi-controls">
+          <button onclick={toggleDmiAnimation} disabled={dmiFrames.length < 2}>{dmiPlaying ? 'Pause' : 'Afspil'}</button>
+          <label for="dmi-radar-time">Tidspunkt</label>
+          <input id="dmi-radar-time" type="range" min="0" max={dmiFrames.length - 1} step="1" value={dmiFrameIndex} disabled={dmiFrames.length < 2} oninput={(event) => { stopDmiAnimation(); dmiFrameIndex = Number(event.currentTarget.value); dmiFrameImageError = false; }} />
+          <output for="dmi-radar-time">{displayDmiFrameTime(dmiFrames[dmiFrameIndex].time)}</output>
+        </div>
+        {#if dmiFrameImageError}<p class="notice" role="status">DMI-radarbilledet kunne ikke vises.</p>{/if}
+      {:else if dmiFramesLoading}
+        <p class="note" role="status">Henter arkiverede radarbilleder …</p>
       {:else}
-        <img src="https://www.dmi.dk/dmidk_byvejrWS/rest/image/gif/Radar/" alt="DMI’s radarkort" loading="lazy" onerror={() => dmiError = true} />
+        <p class="note" role="status">Der er endnu ikke arkiveret DMI-radarbilleder. Indsamlingen gemmer ét nyt billede cirka hvert 15. minut i 24 timer.</p>
       {/if}
       <a href="https://www.dmi.dk/#radar">Åbn DMI’s interaktive radar</a>
     </article>
@@ -195,6 +271,8 @@
   .radar-map { width: 100%; max-width: 768px; height: 440px; background: #dce5eb; border-radius: 8px; z-index: 0; }
   .controls { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin-top: .75rem; max-width: 768px; }
   .controls input { flex: 1 1 180px; }
+  .dmi-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin-top: .75rem; }
+  .dmi-controls input { flex: 1 1 180px; }
   .legend { display: flex; align-items: center; gap: .5rem; margin-top: .5rem; font-size: .8rem; color: #b7c8dc; }
   .legend i { width: 140px; height: 9px; background: linear-gradient(90deg, #88ddee, #005588, #ffee00, #ff4400, #c10000); }
   button { padding: .5rem .75rem; border: 1px solid #a9d8ff; border-radius: 6px; background: #15273d; color: #edf5ff; cursor: pointer; }

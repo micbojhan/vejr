@@ -97,6 +97,24 @@ test('retains the exact 30-day boundary by archive time without changing forecas
   finally { db.close(); }
 });
 
+test('retains map JSON for 30 days like other raw history', async (t) => {
+  const dir = await directory(t);
+  let time = Date.parse('2026-01-01T00:00:00.000Z');
+  const store = createRawWeatherHistory({ directory: dir, now: () => time });
+  const base = { resource: 'forecast', fetchedAt: '2026-01-01T00:00:00Z', payload: {} };
+  await store.save({ ...base, source: 'dmi-map' });
+  await store.save({ ...base, source: 'dmi-site' });
+  time += 24 * 60 * 60 * 1000;
+  assert.deepEqual(await store.cleanup(), { deleted: 0 });
+  assert.equal((await store.list({ source: 'dmi-map' })).length, 1);
+  time += 29 * 24 * 60 * 60 * 1000;
+  assert.deepEqual(await store.cleanup(), { deleted: 0 });
+  time++;
+  assert.deepEqual(await store.cleanup(), { deleted: 2 });
+  assert.equal((await store.list({ source: 'dmi-map' })).length, 0);
+  assert.equal((await store.list({ source: 'dmi-site' })).length, 0);
+});
+
 test('independent processes preserve every simultaneous snapshot', async (t) => {
   const dir = await directory(t);
   const moduleUrl = new URL('../src/lib/server/raw-weather-history.js', import.meta.url).href;

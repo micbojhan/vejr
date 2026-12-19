@@ -1,0 +1,15 @@
+services:
+  weather:
+    build:
+      context: .
+    restart: unless-stopped
+    environment:
+      - ORIGIN
+      - WEATHER_COLLECTION_ENABLED
+    ports:
+      - "${VEJR_BIND_ADDRESS:-127.0.0.1}:${VEJR_PORT:-3000}:3000"
+    volumes:
+      - weather-data:/data
+
+volumes:
+  weather-data:

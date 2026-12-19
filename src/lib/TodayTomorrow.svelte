@@ -11,16 +11,16 @@
   let chartHeight = $state(0);
   let cardsRegion = $state();
   let positioned = false;
-  let overview = $derived(buildHourlyOverview(sources, climate));
+  let overview = $derived(buildHourlyOverview(sources, climate, Date.now(), city.timeZone));
   let pastPoints = $derived(mergeHistoricalForecasts(overview.actual, historicalForecast));
   let points = $derived([...pastPoints, ...overview.forecast]);
-  let chart = $derived(points.length ? makeTodayTomorrowChart(points) : null);
+  let chart = $derived(points.length ? makeTodayTomorrowChart(points, city.timeZone) : null);
   const number = (value) => Number.isFinite(value) ? value.toFixed(1) : '–';
   const dateTime = (time) => new Date(time).toLocaleString('da-DK', {
-    timeZone: 'Europe/Copenhagen', weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'
+    timeZone: city.timeZone ?? 'Europe/Copenhagen', weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'
   });
   const hour = (time) => new Date(time).toLocaleString('da-DK', {
-    timeZone: 'Europe/Copenhagen', weekday: 'short', hour: '2-digit', minute: '2-digit'
+    timeZone: city.timeZone ?? 'Europe/Copenhagen', weekday: 'short', hour: '2-digit', minute: '2-digit'
   });
   const difference = (forecast, actual) => Number.isFinite(forecast) && Number.isFinite(actual)
     ? `${forecast - actual > 0 ? '+' : ''}${(forecast - actual).toFixed(1)}` : '–';
@@ -64,9 +64,9 @@
     <span>I dag og i morgen</span>
   </div>
   <div class="body">
-    <p>Vejret tidligere i dag og prognosen resten af i dag og i morgen, i dansk tid. Prognosen er et simpelt gennemsnit af de tilgængelige kilder, efter samme regler som sammenligningen nedenfor.</p>
-    <p class="note">Tidligere vejr er DMI's beregnede kommuneværdier{climate?.municipality?.name ? ` for ${climate.municipality.name} Kommune` : ''}: temperatur og vind er timegennemsnit, og nedbøren gælder timen fra det viste tidspunkt. De er ikke punktmålinger og kan blive revideret. Prognosens nedbør gælder også den efterfølgende time.</p>
-    <p class="note">Gemt prognose er den seneste prognose pr. kilde, der var gemt før timen begyndte. Den beregnes med samme gennemsnitsregler som den aktuelle prognose. Tynde linjer viser de enkelte gemte kilder for temperatur og vind. Afvigelsen er prognose minus kommuneværdi; prognosens punktværdi og kommunens arealværdi er ikke direkte sammenlignelige.</p>
+    <p>Vejret tidligere i dag og prognosen resten af i dag og i morgen, i lokal tid. Prognosen er et simpelt gennemsnit af de tilgængelige kilder, efter samme regler som sammenligningen nedenfor.</p>
+    {#if city.coverage?.dmi !== false}<p class="note">Tidligere vejr er DMI's beregnede kommuneværdier{climate?.municipality?.name ? ` for ${climate.municipality.name} Kommune` : ''}: temperatur og vind er timegennemsnit, og nedbøren gælder timen fra det viste tidspunkt. De er ikke punktmålinger og kan blive revideret. Prognosens nedbør gælder også den efterfølgende time.</p>{/if}
+    {#if city.coverage?.dmi !== false}<p class="note">Gemt prognose er den seneste prognose pr. kilde, der var gemt før timen begyndte. Den beregnes med samme gennemsnitsregler som den aktuelle prognose. Tynde linjer viser de enkelte gemte kilder for temperatur og vind. Afvigelsen er prognose minus kommuneværdi; prognosens punktværdi og kommunens arealværdi er ikke direkte sammenlignelige.</p>{/if}
     <p class="note">Hvor kun én kilde har en værdi, vises den som enkeltkilde i stedet for et gennemsnit. Vindstød og nedbørsrisiko kommer kun fra MET Norway. Manglende værdier er ikke nul.</p>
     {#if forecastLoading || climateLoading}
       <p role="status">Henter de resterende vejrdata...</p>
@@ -85,7 +85,7 @@
       <p class="notice" role="status">Tidligere kommuneværdier er ikke tilgængelige: {climateError ?? climate.error}</p>
     {:else if climate?.mean_temp?.error || climate?.acc_precip?.error || climate?.mean_wind_speed?.error}
       <p class="notice" role="status">Nogle tidligere kommuneværdier mangler: {[climate?.mean_temp?.error, climate?.acc_precip?.error, climate?.mean_wind_speed?.error].filter(Boolean).join('; ')}.</p>
-    {:else if !climateLoading && !overview.actual.length}
+    {:else if city.coverage?.dmi !== false && !climateLoading && !overview.actual.length}
       <p class="note">Ingen afsluttede kommuneværdier for tidligere i dag er tilgængelige endnu.</p>
     {/if}
     {#if !overview.forecast.length && !forecastLoading}

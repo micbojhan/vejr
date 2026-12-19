@@ -71,6 +71,8 @@
     europeanForecasts?.ukmo?.error && `Met Office: ${europeanForecasts.ukmo.error}`
   ].filter(Boolean));
   let failedMaps = $state([]);
+  let hasDmiCoverage = $derived(city.coverage?.dmi !== false);
+  let hasMetNordicCoverage = $derived(city.coverage?.metNordic !== false);
 
   const formatNumber = (value, decimals = 1) =>
     value === null || value === undefined ? '--' : Number(value).toFixed(decimals);
@@ -88,7 +90,7 @@
 
   function formatPeriod(value) {
     return new Date(value).toLocaleString('da-DK', {
-      timeZone: 'Europe/Copenhagen',
+      timeZone: city.timeZone ?? 'Europe/Copenhagen',
       weekday: 'short',
       day: 'numeric',
       month: 'short',
@@ -111,7 +113,8 @@
   onMount(() => {
     async function loadWeather() {
       try {
-        const response = await fetch(`/api/weather?city=${encodeURIComponent(city.id)}&station=${encodeURIComponent(station.id)}`);
+        const stationQuery = station ? `&station=${encodeURIComponent(station.id)}` : '';
+        const response = await fetch(`/api/weather?city=${encodeURIComponent(city.id)}${stationQuery}`);
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
         weather = data;
@@ -240,12 +243,20 @@
     loadWeather();
     loadLongForecast();
     loadIconForecast();
-    loadDmiSite();
+    if (hasDmiCoverage) loadDmiSite();
+    else dmiLoading = false;
     loadYrSite();
-    loadDmiModel();
-    loadMetModel();
-    loadEuropeanForecasts();
-    loadClimate();
+    if (hasDmiCoverage) {
+      loadDmiModel();
+      loadClimate();
+    } else {
+      dmiModelLoading = false;
+      climateLoading = false;
+    }
+    if (hasMetNordicCoverage) loadMetModel();
+    else metModelLoading = false;
+    if (city.coverage?.knmi !== false || city.coverage?.ukmo !== false) loadEuropeanForecasts();
+    else europeanLoading = false;
     loadHistoricalForecast();
   });
 </script>
@@ -260,16 +271,18 @@
     <p>Stationsmålinger fra {station.name}. Prognoser og kommuneværdier vises for {city.name}, den valgte nærliggende by, og er ikke punktprognoser for stationen.</p>
   {/if}
   <p id="updated" role="status">
-    {#if error}
+    {#if !hasDmiCoverage}
+      DMI-stationsmålinger er ikke tilgængelige for {city.name}.
+    {:else if error}
       Kunne ikke hente alle vejrdata: {error}
     {:else if weather}
       {#if weather.updatedAt}
-        Stationsdata hentet {new Date(weather.updatedAt).toLocaleString('da-DK', { timeZone: 'Europe/Copenhagen' })}
+        Stationsdata hentet {new Date(weather.updatedAt).toLocaleString('da-DK', { timeZone: city.timeZone ?? 'Europe/Copenhagen' })}
       {:else}
         Intet hentetidspunkt for stationsdata.
       {/if}
     {:else}
-      Henter aktuelle data fra DMI...
+      Henter aktuelle vejrdata...
     {/if}
   </p>
   {#if dev}
@@ -281,11 +294,12 @@
 <main>
   {#if city.id === 'aarhus'}
     <RainAlert />
-  {:else}
+  {:else if hasDmiCoverage}
     <p>Regnadvarslen er kun tilgængelig for <a href="/">Aarhus</a>.</p>
   {/if}
   <div class="grid">
-    <article class="card full">
+    {#if hasDmiCoverage && station}
+      <article class="card full">
       <div class="card-header">
         <h2>Observationer fra {station.name}</h2>
         <small>DMI: {station.name}, station {station.id}</small>
@@ -306,16 +320,24 @@
           <div class="metric"><span>Dugpunkt</span><strong>{formatNumber(weather?.observations.temp_dew?.value)} °C</strong><small>{formatObserved(weather?.observations.temp_dew)}</small></div>
         </div>
       </div>
-    </article>
+      </article>
+    {:else}
+      <article class="card full">
+        <div class="card-header"><h2>DMI-stationsmålinger</h2><small>Ikke tilgængelige for {city.name}</small></div>
+        <div class="card-body"><p>DMI’s observationsnet dækker ikke {city.name}. Der vises derfor ingen danske stationsmålinger som lokale observationer.</p></div>
+      </article>
+    {/if}
 
     <div class="comparison">
       <TodayTomorrow {city} sources={forecastSources} {climate} {climateLoading} {climateError} {forecastLoading} {forecastErrors} {historicalForecast} {historicalLoading} {historicalError} onchartkeydown={scrollHourlyForecast} />
-      <DmiClimate {city} {climate} loading={climateLoading} error={climateError} />
+      {#if hasDmiCoverage}<DmiClimate {city} {climate} loading={climateLoading} error={climateError} />{/if}
     </div>
 
-    <div class="comparison">
-      <DmiOverview {city} site={dmiSite} loading={dmiLoading} error={dmiError} today={data.climate.date} />
-    </div>
+    {#if hasDmiCoverage}
+      <div class="comparison">
+        <DmiOverview {city} site={dmiSite} loading={dmiLoading} error={dmiError} today={data.climate.date} />
+      </div>
+    {/if}
 
     <div class="comparison">
       <YrOverview {city} site={yrSite} loading={yrLoading} error={yrError} />
@@ -347,7 +369,7 @@
     <article class="card full">
       <div class="card-header"><h2>21-dages prognose</h2><small>MET Norway</small></div>
       <div class="card-body">
-        <p>Hver række dækker 24 timer fra det angivne tidspunkt i dansk tid. Langtidsprognoser er usikre; nedbørsrisikoen gælder mere end 0,5 mm.</p>
+        <p>Hver række dækker 24 timer fra det angivne tidspunkt i lokal tid. Langtidsprognoser er usikre; nedbørsrisikoen gælder mere end 0,5 mm.</p>
         {#if longForecastError}
           <div class="error" role="status">{longForecastError}</div>
         {:else if !longForecast}
@@ -387,7 +409,7 @@
           {:else}
             {#each weather.dailyForecast as day (day.date)}
               <article class="forecast-item">
-                <time datetime={day.date}>{new Date(`${day.date}T12:00:00`).toLocaleDateString('da-DK', { weekday: 'short', day: 'numeric', month: 'short' })}</time>
+                <time datetime={day.date}>{new Date(`${day.date}T12:00:00`).toLocaleDateString('da-DK', { timeZone: city.timeZone ?? 'Europe/Copenhagen', weekday: 'short', day: 'numeric', month: 'short' })}</time>
                 <strong>{formatNumber(day.minimum, 0)}–{formatNumber(day.maximum, 0)} °C</strong>
               </article>
             {/each}
@@ -396,8 +418,9 @@
       </div>
     </article>
 
-    <div class="comparison"><RadarOverview {city} /></div>
+    {#if city.coverage?.radar !== false}<div class="comparison"><RadarOverview {city} /></div>{/if}
 
+    {#if hasDmiCoverage}
     <article class="card wide">
       <div class="card-header"><h2>Satellit</h2><small>DMI polar-satellit</small></div>
       {#if dev}
@@ -415,6 +438,7 @@
         <img class="weather-image" src="https://www.dmi.dk/dmidk_byvejrWS/rest/image/png/Lufttryk" alt="DMI lufttrykskort" />
       {/if}
     </article>
+    {/if}
 
     <article class="card full">
       <div class="card-header"><h2>Meteogram</h2><small>Yr / Norsk Meteorologisk Institutt</small></div>
@@ -438,6 +462,7 @@
     </article>
   </div>
 
+  {#if hasDmiCoverage}
   <section class="climate">
     <h2>Klimakort fra DMI</h2>
     <p>Dagskort for <time datetime={data.climate.date}>{data.climate.date}</time>. Et kort kan mangle, hvis DMI endnu ikke har offentliggjort det.</p>
@@ -458,8 +483,9 @@
       </div>
     {/if}
   </section>
+  {/if}
   <footer>
-    <p>Observationer: DMI. Prognoser: Meteorologisk institutt (MET Norway), bearbejdet til time- og døgnvisning.
+    <p>DMI-observationer vises kun for danske steder inden for DMI’s dækning. Prognoser: Meteorologisk institutt (MET Norway), bearbejdet til time- og døgnvisning.
       Data er udgivet under <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>;
       se også <a href="https://api.met.no/doc/License">MET Norways datalicens</a> og
       <a href="https://www.dmi.dk/friedata/dokumentation/terms-of-use">DMI's brugsvilkår</a>.</p>

@@ -58,6 +58,21 @@ test('city collection spaces misses, archives full JSON once and caches only suc
   assert.ok(calls.slice(7).every((url) => url.includes('2617981')));
 });
 
+test('city collection requests only feeds supported by the location', async (t) => {
+  const calls = [];
+  const { client } = await fixture(t, async (url) => {
+    calls.push(url);
+    return Response.json({});
+  });
+  const feeds = client();
+  await feeds.collectAdditionalCityFeeds('aarhus', { dmi: false });
+  assert.equal(calls.length, 6);
+  assert.ok(calls.every((url) => url.startsWith('https://www.yr.no/')));
+  await feeds.collectAdditionalCityFeeds('aarhus', { yr: false });
+  assert.equal(calls.length, 7);
+  assert.equal(calls[6], 'https://www.dmi.dk/dmidk_byvejrWS/rest/texts.json/2624652');
+});
+
 test('global collection aggregates failures and respects persistent retry floors and Yr headers', async (t) => {
   const calls = [];
   const dmi = 'https://www.dmi.dk/dmidk_byvejrWS/rest';

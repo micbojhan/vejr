@@ -1,11 +1,9 @@
 import { combineForecasts, createForecastSources } from '../forecast-comparison.js';
 import { forecastHistory } from './forecast-history.js';
 import { forecastTimestamp as timestamp } from './forecast-timestamp.js';
+import { cities } from '../cities.js';
 
 const HOUR = 3_600_000;
-const dateFormatter = new Intl.DateTimeFormat('sv-SE', {
-  timeZone: 'Europe/Copenhagen', year: 'numeric', month: '2-digit', day: '2-digit'
-});
 const sourceKeys = {
   yr: 'yrForecast', met: 'metForecast', 'met-model': 'metModelForecast',
   icon: 'iconForecast', dmi: 'dmiForecast', 'dmi-model': 'dmiModelForecast',
@@ -14,6 +12,9 @@ const sourceKeys = {
 const metrics = ['temperature', 'precipitation', 'windSpeed'];
 
 export async function getHistoricalForecast(city, { now = Date.now(), history = forecastHistory } = {}) {
+  const dateFormatter = new Intl.DateTimeFormat('sv-SE', {
+    timeZone: cities[city]?.timeZone ?? 'Europe/Copenhagen', year: 'numeric', month: '2-digit', day: '2-digit'
+  });
   const end = Math.floor(now / HOUR) * HOUR;
   const today = dateFormatter.format(now);
   const targets = [];

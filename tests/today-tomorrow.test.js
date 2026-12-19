@@ -29,6 +29,14 @@ test('afgrænser kalenderdage ved skift til sommertid og årsskifte', () => {
   assert.equal(newYear.at(-1).time, '2027-01-01T22:00:00.000Z');
 });
 
+test('afgrænser dage efter den valgte bys tidszone', () => {
+  const points = hours('2026-12-19T20:00:00Z', 28);
+  const selected = selectTodayTomorrow(points, Date.parse('2026-12-19T20:30:00Z'), 'Africa/Cairo');
+  assert.equal(selected.length, 26);
+  assert.equal(selected[0].time, '2026-12-19T20:00:00.000Z');
+  assert.equal(selected.at(-1).time, '2026-12-20T21:00:00.000Z');
+});
+
 test('tegner ikke over manglende timer og forveksler ikke manglende værdier med nul', () => {
   const points = [
     { time: '2026-12-19T16:00:00Z', temperature: 4, precipitation: 0, windSpeed: 2, windGust: null },

@@ -6,6 +6,9 @@ import { historyWarning, recordHistory } from '../../../lib/server/history-recor
 export async function GET({ url } = { url: new URL('http://localhost/') }) {
   const city = getCity(url.searchParams);
   if (!city) return json({ error: 'Ukendt by.' }, { status: 400, headers: { 'Cache-Control': 'no-store' } });
+  if (city.coverage?.dmi === false) {
+    return json({ error: 'DMI HARMONIE dækker ikke denne by.' }, { status: 400, headers: { 'Cache-Control': 'no-store' } });
+  }
   try {
     const forecast = await fetchDmiForecast(city);
     const failures = await recordHistory({ city: city.id, forecasts: [

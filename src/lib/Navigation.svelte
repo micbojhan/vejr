@@ -10,12 +10,14 @@
     <a href={place.id === 'aarhus' ? '/' : `/?city=${place.id}`} aria-current={!selectedStation && city.id === place.id ? 'page' : undefined}>{place.name}</a>
   {/each}
 </nav>
-<nav aria-label="Vejrstationer" data-sveltekit-reload>
-  <span>Vejrstationer:</span>
-  {#each Object.values(stations) as item (item.id)}
-    <a href={`/?station=${item.id}`} aria-current={selectedStation && station?.id === item.id ? 'page' : undefined}>{item.name} <small>{item.id}</small></a>
-  {/each}
-</nav>
+{#if city.coverage?.dmi !== false}
+  <nav aria-label="Vejrstationer" data-sveltekit-reload>
+    <span>Vejrstationer:</span>
+    {#each Object.values(stations) as item (item.id)}
+      <a href={`/?station=${item.id}`} aria-current={selectedStation && station?.id === item.id ? 'page' : undefined}>{item.name} <small>{item.id}</small></a>
+    {/each}
+  </nav>
+{/if}
 
 <style>
   nav { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1rem; }

@@ -70,8 +70,14 @@ test('route validates station and reads observations only from the archive in pr
       assert.match(data.observationError, /anden station eller parameter/);
     }
   }
+  const hurghada = await GET({ url: new URL('http://localhost/api/weather?city=hurghada') });
+  assert.equal(hurghada.status, 200);
+  const hurghadaData = await hurghada.json();
+  assert.equal(hurghadaData.stationId, null);
+  assert.deepEqual(hurghadaData.observations, {});
+  assert.match(hurghadaData.observationError, /ikke tilgængelige uden for DMI’s dækningsområde/);
   assert.equal((await (await GET()).json()).stationId, '06072');
-  for (const query of ['station=', 'station=unknown', 'station=__proto__', 'station=06072&station=06039', 'city=unknown']) {
+  for (const query of ['station=', 'station=unknown', 'station=__proto__', 'station=06072&station=06039', 'city=unknown', 'city=hurghada&station=06072']) {
     assert.equal((await GET({ url: new URL(`http://localhost/api/weather?${query}`) })).status, 400);
   }
   assert.equal(dmiNetwork, 0);

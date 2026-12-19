@@ -6,6 +6,9 @@ import { historyWarning, recordHistory } from '../../../lib/server/history-recor
 export async function GET({ url }) {
   const city = getCity(url.searchParams);
   if (!city) return json({ error: 'Ukendt by.' }, { status: 400, headers: { 'Cache-Control': 'no-store' } });
+  if (city.coverage?.dmi === false) {
+    return json({ error: 'DMI-data er ikke tilgængelige for denne by.' }, { status: 400, headers: { 'Cache-Control': 'no-store' } });
+  }
 
   const climate = await getDmiClimate(city.id);
   const observations = ['mean_temp', 'acc_precip', 'mean_wind_speed'].flatMap((parameter) => {

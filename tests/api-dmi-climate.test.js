@@ -54,3 +54,19 @@ test('klimaruten gemmer kommuneværdier og genbruger cache uden at bruge projekt
   assert.ok(records.every((record) => record.observations.municipalityId === '0751'));
   assert.ok(records.every((record) => record.sourceRetrievedAt === '2026-12-20T12:00:00.000Z'));
 });
+
+test('afviser Hurghada uden at hente DMI-klimadata', async (t) => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => {
+    throw new Error('Uventet netværkskald');
+  });
+  const latest = t.mock.method(rawWeatherHistory, 'latest', async () => {
+    throw new Error('Uventet arkivopslag');
+  });
+  const { GET } = await import('../src/routes/api/dmi-climate/+server.js');
+  const response = await GET({ url: new URL('http://localhost/api/dmi-climate?city=hurghada') });
+  assert.equal(response.status, 400);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await response.json(), { error: 'DMI-data er ikke tilgængelige for denne by.' });
+  assert.equal(fetch.mock.callCount(), 0);
+  assert.equal(latest.mock.callCount(), 0);
+});

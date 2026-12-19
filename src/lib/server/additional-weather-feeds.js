@@ -42,19 +42,21 @@ export function createAdditionalWeatherFeeds({
     if (failures.length) throw new AggregateError(failures, failures.map((error) => error.message).join('; '));
   }
 
-  async function collectAdditionalCityFeeds(cityId) {
+  async function collectAdditionalCityFeeds(cityId, { dmi: includeDmi = true, yr: includeYr = true } = {}) {
     if (typeof cityId !== 'string' || !Object.hasOwn(cities, cityId)) throw new Error('Unknown city');
     const id = cities[cityId].yrId;
     const location = `${yr}/locations/2-${id}`;
-    return collect([
-      [`dmi-texts-${id}`, `${dmi}/texts.json/${id}`],
+    const resources = [];
+    if (includeDmi) resources.push([`dmi-texts-${id}`, `${dmi}/texts.json/${id}`]);
+    if (includeYr) resources.push(
       [`yr-forecast-currenthour-${id}`, `${location}/forecast/currenthour`],
       [`yr-observations-${id}`, `${location}/observations`],
       [`yr-subseasonalforecast-${id}`, `${location}/subseasonalforecast`],
       [`yr-celestial-single-day-${id}`, `${location}/celestialeventssingleday?language=nb`],
       [`yr-warnings-extreme-${id}`, `${location}/warnings/extreme?language=nb`],
       [`yr-cameras-${id}`, `${location}/cameras?language=nb`]
-    ]);
+    );
+    return collect(resources);
   }
 
   function collectAdditionalGlobalFeeds() {

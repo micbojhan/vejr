@@ -9,8 +9,10 @@ export async function GET({ url } = { url: new URL('http://localhost/') }) {
   const city = getCity(url.searchParams);
   if (!city) return json({ error: 'Ukendt by.' }, { status: 400, headers: { 'Cache-Control': 'no-store' } });
   const stationValues = url.searchParams.getAll('station');
-  const stationId = stationValues.length ? stationValues[0] : '06072';
-  if (stationValues.length > 1 || !Object.hasOwn(stations, stationId)) {
+  const hasDmiCoverage = city.coverage?.dmi !== false;
+  const stationId = hasDmiCoverage ? (stationValues.length ? stationValues[0] : '06072') : null;
+  if (stationValues.length > 1 || (hasDmiCoverage && !Object.hasOwn(stations, stationId)) ||
+      (!hasDmiCoverage && stationValues.length > 0)) {
     return json({ error: 'Ukendt station.' }, { status: 400, headers: { 'Cache-Control': 'no-store' } });
   }
   try {

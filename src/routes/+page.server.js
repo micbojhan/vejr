@@ -11,5 +11,11 @@ export function load({ url }) {
     ? cities[station.cityId]
     : getCity(url.searchParams);
   if (!city) error(404, 'Byen findes ikke');
-  return { climate: getClimateMaps(), city, station: station ?? stationForCity(city.id), selectedStation };
+  if (selectedStation && city.coverage?.dmi === false) error(404, 'DMI-stationer dækker ikke denne by');
+  return {
+    climate: city.coverage?.dmi === false ? null : getClimateMaps(),
+    city,
+    station: station ?? (city.coverage?.dmi === false ? undefined : stationForCity(city.id)),
+    selectedStation
+  };
 }

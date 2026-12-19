@@ -17,14 +17,14 @@
 
   const number = (value) => Number.isFinite(value) ? value.toFixed(1) : '–';
   const dateTime = (time) => new Date(time).toLocaleString('da-DK', {
-    timeZone: 'Europe/Copenhagen',
+    timeZone: city.timeZone ?? 'Europe/Copenhagen',
     weekday: 'short',
     day: 'numeric',
     hour: '2-digit',
     minute: '2-digit'
   });
   const hour = (time) => new Date(time).toLocaleString('da-DK', {
-    timeZone: 'Europe/Copenhagen',
+    timeZone: city.timeZone ?? 'Europe/Copenhagen',
     weekday: 'short',
     hour: '2-digit'
   });
