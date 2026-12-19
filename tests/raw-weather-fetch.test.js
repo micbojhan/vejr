@@ -12,9 +12,45 @@ import { createOpenMeteoForecastClient } from '../src/lib/server/open-meteo-fore
 import { createObservationClient, fetchDmiObservations } from '../src/lib/server/weather.js';
 import { recordHistory } from '../src/lib/server/history-recording.js';
 import { cities } from '../src/lib/cities.js';
+import { stations } from '../src/lib/stations.js';
 import { fetchRadarTimeline } from '../src/lib/server/rainviewer.js';
 
 const fetchedAt = '2026-12-19T12:34:56.000Z';
+
+test('archives all station parameters separately and serves them without live requests in production', async (t) => {
+  const dir = await mkdtemp(path.resolve('.env.station-archive-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  let time = Date.parse(fetchedAt);
+  const archive = createRawWeatherHistory({ directory: dir, now: () => time });
+  let calls = 0;
+  const wrapped = createArchivedWeatherFetch({
+    archive, now: () => time,
+    fetchImpl: async (url) => {
+      calls++;
+      return Response.json({ features: [], original: `${url.searchParams.get('stationId')}:${url.searchParams.get('parameterId')}` });
+    }
+  });
+  const client = createObservationClient(wrapped);
+  await runWithLiveWeather(async () => {
+    for (const id of Object.keys(stations)) await client(id);
+  });
+  assert.equal(calls, 56);
+  const saved = await archive.list({ source: 'dmi-observation' });
+  assert.equal(saved.length, 56);
+  assert.equal(new Set(saved.map((record) => record.resource)).size, 56);
+  assert.ok(saved.every((record) => JSON.parse(record.payloadJson).original));
+  for (const id of Object.keys(stations)) {
+    const data = await client(id);
+    assert.equal(data.stationId, id);
+    assert.equal(data.updatedAt, fetchedAt);
+    assert.equal(data.observations.temp_dry, null);
+  }
+  assert.equal(calls, 56);
+  time += 30 * 24 * 60 * 60 * 1000;
+  assert.equal((await archive.cleanup()).deleted, 0);
+  time++;
+  assert.equal((await archive.cleanup()).deleted, 56);
+});
 
 test('development uses exact latest SQLite archives and never calls the network, even on failures', async (t) => {
   const dir = await mkdtemp(path.resolve('.env.raw-weather-fetch-test-'));
@@ -265,7 +301,7 @@ test('archives complete responses with explicit identities and preserves the res
     const request = new Request(`${url}${url.includes('?') ? '&' : '?'}api_key=SECRET`, {
       headers: { authorization: 'SECRET' }
     });
-    const response = await wrapped(request);
+    const response = await runWithLiveWeather(() => wrapped(request));
     assert.equal(response.headers.get('x-upstream'), 'value');
     assert.deepEqual(await response.json(), payload);
     assert.deepEqual(records.at(-1), { source, resource, ...(city ? { city } : {}), fetchedAt, payload });
@@ -399,8 +435,10 @@ test('production in-memory clients archive only actual upstream requests', async
     const url = new URL('https://api.met.no/weatherapi/locationforecast/2.0/complete?lat=56.1572&lon=10.2108');
     await fetchMetJson(url);
     await fetchMetJson(url);
-    await fetchDmiObservations();
-    await fetchDmiObservations();
+    await runWithLiveWeather(async () => {
+      await fetchDmiObservations();
+      await fetchDmiObservations();
+    });
     await fetchRadarTimeline();
     await fetchRadarTimeline();
     assert.equal(requests, 10);

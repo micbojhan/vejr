@@ -1,17 +1,11 @@
 import { cities } from '../cities.js';
-import { collectArchiveTimestamps, fetchArchivedWeather, isWeatherArchiveOnly } from './raw-weather-fetch.js';
+import { collectArchiveTimestamps, fetchArchivedWeather, isObservationArchiveOnly } from './raw-weather-fetch.js';
 
 const userAgent = 'Vejr-lokal-dashboard/1.0 (https://github.com/micbojhan/vejr)';
 const observationCacheDuration = 5 * 60 * 1000;
 const observationParameters = [
-  ['temp_dry', '06072'],
-  ['precip_past1h', '06072'],
-  ['humidity', '06072'],
-  ['pressure_at_sea', '06072'],
-  ['wind_speed', '06072'],
-  ['wind_dir', '06072'],
-  ['temp_dew', '06072'],
-  ['wind_gust_always_past1h', '06072']
+  'temp_dry', 'precip_past1h', 'humidity', 'pressure_at_sea',
+  'wind_speed', 'wind_dir', 'temp_dew', 'wind_gust_always_past1h'
 ];
 
 async function fetchJson(url, fetchImpl) {
@@ -48,6 +42,10 @@ async function fetchObservation(parameterId, stationId, fetchImpl) {
   if (data.features.length === 0) return null;
 
   const properties = data.features[0].properties ?? {};
+  if (properties.stationId !== stationId ||
+      (properties.parameterId != null && properties.parameterId !== parameterId)) {
+    throw new Error('DMI returnerede en observation for en anden station eller parameter');
+  }
   let value = properties.value ?? null;
   if (typeof value === 'string') {
     const normalized = value.trim().replace(',', '.');
@@ -118,57 +116,79 @@ export async function fetchMetForecast(getJson, city) {
   };
 }
 
-async function fetchObservations(fetchImpl) {
-  const load = () => Promise.all(observationParameters.map(([parameterId, stationId]) =>
-    fetchObservation(parameterId, stationId, fetchImpl)
-  ));
-  const archiveOnly = isWeatherArchiveOnly();
-  const { data: values, fetchedAt } = archiveOnly
+async function fetchObservations(fetchImpl, stationId = '06072', { wait, spacing = 0, random = Math.random } = {}) {
+  const load = async () => {
+    const observations = {};
+    const errors = {};
+    for (const [index, parameterId] of observationParameters.entries()) {
+      if (index && wait && spacing > 0) await wait(spacing * (1 + random() * 2));
+      try {
+        observations[parameterId] = await fetchObservation(parameterId, stationId, fetchImpl);
+      } catch (error) {
+        errors[parameterId] = error.message;
+      }
+    }
+    return { observations, errors };
+  };
+  const archiveOnly = isObservationArchiveOnly();
+  const { data, fetchedAt } = archiveOnly
     ? await collectArchiveTimestamps(load)
     : { data: await load(), fetchedAt: null };
+  const errors = Object.entries(data.errors);
   return {
-    observations: Object.fromEntries(observationParameters.map(([parameterId], index) => [parameterId, values[index]])),
-    updatedAt: archiveOnly ? fetchedAt : new Date().toISOString()
+    stationId,
+    observations: data.observations,
+    updatedAt: archiveOnly ? fetchedAt : new Date().toISOString(),
+    ...(errors.length ? {
+      observationError: `DMI-observationer kunne ikke hentes: ${errors.map(([id, message]) => `${id}: ${message}`).join('; ')}`,
+      observationErrors: data.errors
+    } : {})
   };
 }
 
-export function createObservationClient(fetchImpl = fetch, now = () => Date.now()) {
-  let cached;
-  let cachedAt;
-  let pending;
+export function createObservationClient(fetchImpl = fetchArchivedWeather, now = () => Date.now()) {
+  const cache = new Map();
+  const pending = new Map();
 
-  return async function getObservations() {
-    if (isWeatherArchiveOnly()) {
-      return fetchObservations(fetchImpl);
+  return async function getObservations(stationId = '06072', options) {
+    if (isObservationArchiveOnly()) {
+      return fetchObservations(fetchImpl, stationId, options);
     }
-    if (cached && now() - cachedAt < observationCacheDuration) return cached;
-    if (pending) return pending;
+    const cached = cache.get(stationId);
+    if (cached && now() - cached.cachedAt < observationCacheDuration) return cached.data;
+    if (pending.has(stationId)) return pending.get(stationId);
 
-    pending = (async () => {
-      const observations = await fetchObservations(fetchImpl);
-      cached = observations;
-      cachedAt = now();
+    const request = (async () => {
+      const observations = await fetchObservations(fetchImpl, stationId, options);
+      cache.set(stationId, { data: observations, cachedAt: now() });
       return observations;
     })();
+    pending.set(stationId, request);
 
     try {
-      return await pending;
+      return await request;
     } finally {
-      pending = undefined;
+      pending.delete(stationId);
     }
   };
 }
 
 export const fetchDmiObservations = createObservationClient(fetchArchivedWeather);
 
-export async function fetchWeather(fetchImpl = fetchArchivedWeather, getMetJson = (url) => fetchJson(url, fetchImpl), getObservations = () => fetchObservations(fetchImpl), city = cities.aarhus) {
+export async function fetchWeather(fetchImpl = fetchArchivedWeather, getMetJson = (url) => fetchJson(url, fetchImpl), getObservations = (stationId) => fetchObservations(fetchImpl, stationId), city = cities.aarhus, stationId = '06072') {
   const [observationData, forecastData] = await Promise.all([
-    getObservations(),
-    fetchMetForecast(getMetJson, city)
+    Promise.resolve().then(() => getObservations(stationId)).catch((error) => ({
+      observations: {}, updatedAt: null, observationError: `DMI-observationer kunne ikke hentes: ${error.message}`
+    })),
+    fetchMetForecast(getMetJson, city).catch((error) => ({
+      forecast: [], forecastExtended: [], dailyForecast: [], forecastUpdatedAt: null,
+      forecastError: `MET-prognosen kunne ikke hentes: ${error.message}`
+    }))
   ]);
 
   return {
     ...observationData,
     ...forecastData,
+    stationId
   };
 }

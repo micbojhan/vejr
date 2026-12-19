@@ -53,3 +53,19 @@ export function buildHourlyOverview(sources, climate, now = Date.now()) {
   const actual = [...actualByTime.entries()].sort(([a], [b]) => a - b).map(([, point]) => point);
   return { actual, forecast };
 }
+
+export function mergeHistoricalForecasts(actual, historical) {
+  const points = new Map(actual.map((point) => [Date.parse(point.time), { ...point }]));
+  for (const forecast of historical ?? []) {
+    const time = Date.parse(forecast.time);
+    if (!Number.isFinite(time)) continue;
+    const point = points.get(time) ?? {
+      time: new Date(time).toISOString(), temperature: null, precipitation: null,
+      windSpeed: null, windGust: null, precipitationProbability: null, kind: 'actual',
+      actualMissing: true
+    };
+    point.historical = forecast;
+    points.set(time, point);
+  }
+  return [...points.entries()].sort(([a], [b]) => a - b).map(([, point]) => point);
+}

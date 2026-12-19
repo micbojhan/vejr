@@ -14,6 +14,10 @@ export function isWeatherArchiveOnly() {
     liveWeatherContext.getStore() !== true;
 }
 
+export function isObservationArchiveOnly() {
+  return liveWeatherContext.getStore() !== true;
+}
+
 export async function collectArchiveTimestamps(callback) {
   const times = [];
   const parent = archiveTimestamps.getStore();
@@ -169,7 +173,13 @@ function unavailable() {
 
 export function createArchivedWeatherFetch({ fetchImpl = (...args) => fetch(...args), archive = rawWeatherHistory, now = Date.now, archiveOnly = isWeatherArchiveOnly } = {}) {
   return async function fetchArchivedWeather(...args) {
-    if (archiveOnly()) {
+    let observationRequest = false;
+    try {
+      const url = new URL(args[0] instanceof Request ? args[0].url : args[0]);
+      observationRequest = url.hostname === 'opendataapi.dmi.dk' &&
+        url.pathname === '/v2/metObs/collections/observation/items';
+    } catch { /* Invalid URLs are handled below or by fetch. */ }
+    if (archiveOnly() || (observationRequest && isObservationArchiveOnly())) {
       try {
         const method = (args[1]?.method ?? (args[0] instanceof Request ? args[0].method : 'GET')).toUpperCase();
         const details = method === 'GET' ? identity(args[0], true) : undefined;

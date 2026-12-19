@@ -3,10 +3,16 @@ import test from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { PNG } from 'pngjs';
 import { createDmiSiteCache } from '../src/lib/server/dmi-site-cache.js';
 import { createForecastHistory } from '../src/lib/server/forecast-history.js';
+import { createDmiCapabilitiesClient } from '../src/lib/server/dmi-capabilities.js';
+import { createDmiMapClient, dmiMapAreas, dmiMapIds, newDmiMapIds } from '../src/lib/server/dmi-map.js';
 import { recordHistory } from '../src/lib/server/history-recording.js';
+import { createRawWeatherHistory } from '../src/lib/server/raw-weather-history.js';
+import { createRainAlertClient } from '../src/lib/server/rain-alert.js';
 import { createWeatherCollector } from '../src/lib/server/weather-collector.js';
+import { stations } from '../src/lib/stations.js';
 
 const points = [{ time: '2026-12-19T13:00:00Z', temperature: 4 }];
 const city = { id: 'aarhus' };
@@ -35,8 +41,8 @@ function fixtures() {
       });
       return { mean_temp: data('mean_temp'), acc_precip: data('acc_precip'), mean_wind_speed: data('mean_wind_speed') };
     },
-    fetchDmiObservations: async () => {
-      calls.push(['station']);
+    fetchDmiObservations: async (stationId) => {
+      calls.push(['station', stationId]);
       return { observations: { temp_dry: { value: 0, observed: points[0].time } }, updatedAt: forecast.retrievedAt };
     },
     fetchLongForecast: async (place) => { calls.push(['met-long', place.id]); },
@@ -77,7 +83,7 @@ function fixtures() {
   return {
     calls, clients, saved, errors, cache, getPruned: () => pruned,
     options: {
-      places: [city], clients, cache, spacing: 0, random: () => 0.5,
+      places: [city], stationPlaces: [stations['06072']], clients, cache, spacing: 0, mapEnabled: false, random: () => 0.5,
       prune: async () => { pruned++; },
       snapshotCached: async () => {},
       save: async (value) => { saved.push(value); return []; },
@@ -107,6 +113,53 @@ test('collects all active JSON weather resources and municipality observations',
   await collector.runOnce();
   assert.equal(fixture.calls.length, 15);
   assert.equal(fixture.getPruned(), 2);
+});
+
+test('collects each station once independently of cities and persists separate station keys', async () => {
+  const fixture = fixtures();
+  fixture.options.places.push({ id: 'silkeborg' });
+  fixture.options.stationPlaces = [...Object.values(stations), stations['06072']];
+  const collector = createWeatherCollector(fixture.options);
+  await collector.runOnce();
+  assert.deepEqual(fixture.calls.filter(([name]) => name === 'station').map(([, id]) => id).sort(),
+    Object.keys(stations).sort());
+  const records = fixture.saved.filter((entry) => entry.observations?.[0]?.source.startsWith('dmi-') &&
+    !entry.observations[0].source.startsWith('dmi-climate-'));
+  assert.equal(records.length, 7);
+  assert.ok(records.every((entry) => entry.city === undefined));
+  assert.deepEqual(records.map((entry) => entry.observations[0].source).sort(),
+    Object.keys(stations).map((id) => id === '06072' ? 'dmi-odum-06072' : `dmi-station-${id}`).sort());
+  await collector.runOnce();
+  assert.equal(fixture.calls.filter(([name]) => name === 'station').length, 7);
+});
+
+test('persists partial observations and enforces station cooldown after errors across restarts', async (t) => {
+  const dir = await mkdtemp(path.resolve('.env.collector-station-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const fixture = fixtures();
+  let time = Date.parse('2026-12-19T13:00:00Z');
+  let calls = 0;
+  fixture.clients.fetchDmiObservations = async () => {
+    calls++;
+    return {
+      observations: { precip_past1h: { value: 0, observed: points[0].time } },
+      observationError: 'temp_dry: HTTP 503', updatedAt: forecast.retrievedAt
+    };
+  };
+  const create = () => createWeatherCollector({
+    ...fixture.options, cache: createDmiSiteCache({ directory: dir, now: () => time })
+  });
+  await create().runOnce();
+  assert.equal(calls, 1);
+  assert.ok(fixture.saved.some((entry) => entry.observations?.[0]?.source === 'dmi-odum-06072' &&
+    entry.observations[0].observations.precip_past1h.value === 0));
+  assert.ok(fixture.errors.some(([message]) => message.includes('temp_dry: HTTP 503')));
+  time += 15 * 60_000 - 1;
+  await create().runOnce();
+  assert.equal(calls, 1);
+  time++;
+  await create().runOnce();
+  assert.equal(calls, 2);
 });
 
 test('records partial climate data, logs failures and continues collecting other cities', async () => {
@@ -249,4 +302,248 @@ test('persists the minimum collection interval across restarts', async (t) => {
   time++;
   await create().runOnce();
   assert.equal(fixture.calls.length, 30);
+});
+
+test('rotates all new map locations across restarts, caches each resource and archives only actual responses', async (t) => {
+  const dir = await mkdtemp(path.resolve('.env.collector-map-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const fixture = fixtures();
+  let time = Date.parse('2026-12-19T13:00:00Z');
+  const history = createRawWeatherHistory({ directory: dir, now: () => time });
+  const calls = [];
+  const xml = '<?xml version="1.0"?><WMT_MS_Capabilities><Capability/></WMT_MS_Capabilities>';
+  const fetchImpl = async (input) => {
+    const url = String(input);
+    calls.push(url);
+    return new Response(url.includes('GetCapabilities') ? xml : ' { "complete": [1, null, "æ"] } ');
+  };
+  const getCapabilities = createDmiCapabilitiesClient({
+    fetchImpl, archive: history, now: () => time,
+    cache: createDmiSiteCache({ directory: path.join(dir, 'cache'), now: () => time })
+  });
+  const client = createDmiMapClient({
+    archive: history, now: () => time, fetchImpl, getCapabilities
+  });
+  const create = () => createWeatherCollector({
+    ...fixture.options, mapEnabled: true, mapSpacing: 0, mapClient: client,
+    nextMapLocation: () => history.nextDmiMapLocation(newDmiMapIds),
+    cache: createDmiSiteCache({ directory: path.join(dir, 'cache'), now: () => time })
+  });
+  assert.equal(new Set(dmiMapIds).size, 147);
+  assert.equal(newDmiMapIds.length, 144);
+  assert.deepEqual(dmiMapIds.filter((id) => !newDmiMapIds.includes(id)).sort(), ['2614030', '2620956', '2624652']);
+  await create().runOnce();
+  assert.equal(calls.filter((url) => url.includes('cmd=llj')).length, 20);
+  assert.equal(calls.length, 24);
+  let rows = await history.list({ source: 'dmi-map' });
+  assert.equal(rows.length, 24);
+  const capability = rows.find((row) => row.resource === 'wms-capabilities');
+  assert.deepEqual(JSON.parse(capability.payloadJson), { xml });
+  assert.deepEqual(JSON.parse(rows.find((row) => row.resource.startsWith('forecast-')).payloadJson),
+    { complete: [1, null, 'æ'] });
+  assert.deepEqual(JSON.parse(rows.find((row) => row.resource.startsWith('area-')).payloadJson),
+    { complete: [1, null, 'æ'] });
+  assert.deepEqual(rows.filter((row) => row.resource.startsWith('area-')).map((row) => row.resource).sort(),
+    dmiMapAreas.map((area) => `area-${area.replaceAll('/', '-').replaceAll('.', '_')}`).sort());
+
+  // A restart inside the cooldown advances the rotation, but reuses the four fixed resources.
+  await create().runOnce();
+  assert.equal(calls.length, 44);
+  assert.equal(calls.filter((url) => url.includes('GetCapabilities')).length, 1);
+  for (let i = 0; i < 6; i++) {
+    time += 16 * 60_000;
+    const before = calls.length;
+    await create().runOnce();
+    assert.equal(calls.slice(before).filter((url) => url.includes('cmd=llj')).length, 20);
+  }
+  const forecasts = calls.filter((url) => url.includes('cmd=llj')).map((url) => new URL(url).searchParams.get('id'));
+  assert.equal(new Set(forecasts).size, 144);
+  assert.ok(forecasts.every((id) => newDmiMapIds.includes(id)));
+  rows = await history.list({ source: 'dmi-map' });
+  const beforeSnapshot = rows.length;
+  await history.save({ source: 'other', resource: 'forecast', fetchedAt: new Date(time).toISOString(), payload: { ok: true } });
+  time += 16 * 60_000;
+  assert.equal((await history.snapshotLatest()).created, 1);
+  assert.equal((await history.list({ source: 'dmi-map' })).length, beforeSnapshot);
+  assert.equal((await history.list({ source: 'other' })).length, 2);
+  time += 31 * 24 * 60 * 60_000;
+  await history.cleanup();
+  assert.equal((await history.list({ source: 'dmi-map' })).length, 0);
+});
+
+test('logs unavailable map services, continues other resources and spreads map requests', async () => {
+  const fixture = fixtures();
+  fixture.options.places.push({ id: 'silkeborg' }, { id: 'hadsten' });
+  const waits = [];
+  const collected = [];
+  let next = 0;
+  const mapClient = {
+    area: async (area) => { collected.push(area); if (area === dmiMapAreas[0]) throw new Error('HTTP 503'); },
+    capabilities: async () => { throw new Error('XML unavailable'); },
+    forecast: async (id) => { collected.push(id); if (next === 1) throw new Error('forecast offline'); }
+  };
+  await createWeatherCollector({
+    ...fixture.options, mapEnabled: true, mapClient, mapSpacing: 5_000,
+    nextMapLocation: async () => newDmiMapIds[next++],
+    wait: async (ms) => waits.push(ms), random: () => 0.5
+  }).runOnce();
+  assert.equal(collected.length, 23);
+  assert.equal(waits.filter((delay) => delay === 10_000).length, 24);
+  assert.ok(fixture.errors.some(([message]) => message.includes('HTTP 503')));
+  assert.ok(fixture.errors.some(([message]) => message.includes('XML unavailable')));
+  assert.ok(fixture.errors.some(([message]) => message.includes('forecast offline')));
+});
+
+test('rejects failed or malformed map responses without archiving them', async () => {
+  const saved = [];
+  let response = new Response('unavailable', { status: 503 });
+  const fetchImpl = async () => response;
+  const archive = { save: async (value) => saved.push(value) };
+  const getCapabilities = createDmiCapabilitiesClient({
+    fetchImpl, archive,
+    cache: async (_key, load) => {
+      try { return { data: await load({ setMinimumDelay() {} }) }; }
+      catch (error) { return { error: error.message }; }
+    }
+  });
+  const client = createDmiMapClient({ fetchImpl, archive, getCapabilities });
+  await assert.rejects(client.area(dmiMapAreas[0]), /HTTP 503/);
+  response = new Response('not json');
+  await assert.rejects(client.forecast(newDmiMapIds[0]), /invalid JSON/);
+  response = new Response('<ServiceExceptionReport/>');
+  await assert.rejects(client.capabilities(), /invalid WMS capabilities/);
+  assert.deepEqual(saved, []);
+});
+
+async function sharedCapabilitiesFixture(t) {
+  const dir = await mkdtemp(path.resolve('.env.shared-capabilities-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const fixture = fixtures();
+  const state = { time: Date.parse('2026-12-19T13:00:00Z'), calls: 0, images: 0, fail: false };
+  const now = () => state.time;
+  const history = createRawWeatherHistory({ directory: dir, now });
+  const reference = new Date(state.time).toISOString();
+  const times = Array.from({ length: 19 }, (_, i) => new Date(state.time + i * 300_000).toISOString());
+  const xml = `<WMT_MS_Capabilities><Capability><Layer><Layer><Name>nowcast_radar</Name>
+    <Extent name="time">${times.join(',')}</Extent>
+    <Extent name="reference_time" default="${reference}">${reference}</Extent>
+    </Layer></Layer></Capability></WMT_MS_Capabilities>`;
+  const png = new PNG({ width: 512, height: 512 });
+  png.data.fill(255);
+  png.data.set([22, 225, 206, 255], 0);
+  const wet = PNG.sync.write(png);
+  const fetchCapabilities = async (url) => {
+    assert.equal(url.searchParams.get('REQUEST'), 'GetCapabilities');
+    state.calls++;
+    return state.fail ? new Response('unavailable', { status: 503 }) : new Response(xml);
+  };
+  const capabilitiesClient = () => createDmiCapabilitiesClient({
+    fetchImpl: fetchCapabilities, archive: history, now,
+    cache: createDmiSiteCache({ directory: path.join(dir, 'collector-cache'), now })
+  });
+  const rain = () => createRainAlertClient(async (url) => {
+    assert.equal(url.searchParams.get('REQUEST'), 'GetMap');
+    state.images++;
+    return new Response(wet, { headers: { 'content-type': 'image/png' } });
+  }, now, { getCapabilities: capabilitiesClient() });
+  let index = 0;
+  const collector = () => createWeatherCollector({
+    ...fixture.options, mapEnabled: true, mapSpacing: 0,
+    cache: createDmiSiteCache({ directory: path.join(dir, 'collector-cache'), now }),
+    nextMapLocation: async () => newDmiMapIds[index++ % newDmiMapIds.length],
+    mapClient: { area: async () => {}, forecast: async () => {}, capabilities: capabilitiesClient() }
+  });
+  return { state, history, fixture, rain, collector, xml };
+}
+
+test('collector and rain alert share capabilities and cooldown across restarts without duplicate archives', async (t) => {
+  const { state, history, fixture, rain, collector, xml } = await sharedCapabilitiesFixture(t);
+  await collector().runOnce();
+  assert.equal(state.calls, 1);
+  const first = (await history.list({ source: 'dmi-map', resource: 'wms-capabilities' }))[0];
+  assert.deepEqual(JSON.parse(first.payloadJson), { xml });
+  const alert = rain();
+  assert.equal((await alert()).firstRain, new Date(state.time).toISOString());
+  assert.equal(state.calls, 1);
+  assert.equal(state.images, 3);
+
+  state.time += 5 * 60_000;
+  assert.equal((await alert()).firstRain, new Date(state.time).toISOString());
+  assert.equal(state.calls, 1);
+  assert.equal(state.images, 6);
+  await collector().runOnce();
+  assert.equal(state.calls, 1);
+  assert.deepEqual(await history.list({ source: 'dmi-map', resource: 'wms-capabilities' }), [first]);
+
+  state.time += 10 * 60_000 - 1;
+  await rain()();
+  assert.equal(state.calls, 1);
+  state.time++;
+  await Promise.all([collector().runOnce(), rain()()]);
+  assert.equal(state.calls, 2);
+  const rows = await history.list({ source: 'dmi-map', resource: 'wms-capabilities' });
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].fetchedAt, first.fetchedAt);
+  assert.equal(rows[1].fetchedAt, new Date(state.time).toISOString());
+  assert.deepEqual(fixture.errors, []);
+});
+
+test('shared failed capabilities are cached across restarts and do not stop the collector', async (t) => {
+  const { state, history, fixture, rain, collector } = await sharedCapabilitiesFixture(t);
+  state.fail = true;
+  await assert.rejects(rain()(), /HTTP 503/);
+  await collector().runOnce();
+  assert.equal(state.calls, 1);
+  assert.ok(fixture.errors.some(([message]) => message.includes('HTTP 503')));
+  assert.ok(fixture.calls.some(([name]) => name === 'met'));
+  assert.equal((await history.list({ source: 'dmi-map' })).length, 0);
+  state.time += 15 * 60_000 - 1;
+  await assert.rejects(rain()(), /HTTP 503/);
+  assert.equal(state.calls, 1);
+  state.time++;
+  state.fail = false;
+  await collector().runOnce();
+  assert.equal(state.calls, 2);
+  assert.equal((await history.list({ source: 'dmi-map', resource: 'wms-capabilities' })).length, 1);
+  await rain()();
+  assert.equal(state.calls, 2);
+});
+
+test('rain alert can populate the persistent capabilities cache for the collector', async (t) => {
+  const { state, history, rain, collector } = await sharedCapabilitiesFixture(t);
+  await rain()();
+  const [snapshot] = await history.list({ source: 'dmi-map', resource: 'wms-capabilities' });
+  assert.equal(state.calls, 1);
+  state.time += 60_000;
+  await collector().runOnce();
+  assert.equal(state.calls, 1);
+  assert.deepEqual(await history.list({ source: 'dmi-map', resource: 'wms-capabilities' }), [snapshot]);
+});
+
+test('preserves the previous collector capabilities cooldown when upgrading the cache format', async (t) => {
+  const dir = await mkdtemp(path.resolve('.env.legacy-capabilities-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  let time = Date.parse('2026-12-19T13:00:00Z');
+  const now = () => time;
+  const archive = createRawWeatherHistory({ directory: dir, now });
+  const xml = '<WMT_MS_Capabilities><Capability/></WMT_MS_Capabilities>';
+  const fetchedAt = new Date(time).toISOString();
+  await archive.save({ source: 'dmi-map', resource: 'wms-capabilities', fetchedAt, payload: { xml, fetchedAt } });
+  const cache = createDmiSiteCache({ directory: path.join(dir, 'cache'), now });
+  await cache('collector-dmi-map-capabilities', async (policy) => {
+    policy.setMinimumDelay(15 * 60_000);
+    return { saved: true };
+  });
+  let requests = 0;
+  const getCapabilities = createDmiCapabilitiesClient({
+    cache: createDmiSiteCache({ directory: path.join(dir, 'cache'), now }), archive, now,
+    fetchImpl: async () => { requests++; return new Response(xml); }
+  });
+  time += 15 * 60_000 - 1;
+  assert.deepEqual(await getCapabilities(), { xml, fetchedAt });
+  assert.equal(requests, 0);
+  time++;
+  assert.deepEqual(await getCapabilities(), { xml, fetchedAt: new Date(time).toISOString() });
+  assert.equal(requests, 1);
+  assert.equal((await archive.list({ source: 'dmi-map', resource: 'wms-capabilities' })).length, 2);
 });

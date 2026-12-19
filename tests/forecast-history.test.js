@@ -322,12 +322,21 @@ test('removes expired forecast points and station observations but preserves the
       missing: null
     }
   });
+  await store.saveObservations({
+    source: 'dmi-station-05135', observations: {
+      precip_past1h: { observed: points[0].time, value: 1 },
+      humidity: { observed: points[1].time, value: 0 }
+    }
+  });
   time = Date.parse('2026-02-01T04:00:00Z');
   await store.cleanup();
   const records = rows(dir).map((row) => JSON.parse(row.record));
   assert.deepEqual(records.find((record) => record.type === 'forecast').points, [points[1]]);
   assert.deepEqual(records.find((record) => record.type === 'observations').observations, {
     temp_dry: null, humidity: { observed: points[1].time, value: 0 }, missing: null
+  });
+  assert.deepEqual(records.find((record) => record.source === 'dmi-station-05135').observations, {
+    precip_past1h: null, humidity: { observed: points[1].time, value: 0 }
   });
 });
 

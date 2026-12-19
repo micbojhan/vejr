@@ -2,52 +2,126 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { GET } from '../src/routes/api/weather/+server.js';
 import { rawWeatherHistory } from '../src/lib/server/raw-weather-history.js';
+import { stations } from '../src/lib/stations.js';
 
-test('cacher i fem minutter, deler samtidige kald og forsøger igen efter fejl', async (t) => {
+test('route validates station and reads observations only from the archive in production', async (t) => {
   const originalFetch = globalThis.fetch;
-  const originalNow = Date.now;
-  const originalError = console.error;
-  const originalArchiveSave = rawWeatherHistory.save;
+  const originalLatest = rawWeatherHistory.latest;
+  const originalEnv = process.env.NODE_ENV;
   t.after(() => {
     globalThis.fetch = originalFetch;
-    Date.now = originalNow;
-    console.error = originalError;
-    rawWeatherHistory.save = originalArchiveSave;
+    rawWeatherHistory.latest = originalLatest;
+    if (originalEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = originalEnv;
   });
 
-  let now = 1_000_000;
-  let calls = 0;
-  let failing = false;
-  let errorsLogged = 0;
-  Date.now = () => now;
-  console.error = () => { errorsLogged++; };
-  rawWeatherHistory.save = async () => {};
+  process.env.NODE_ENV = 'production';
+  let dmiNetwork = 0;
+  const keys = [];
   globalThis.fetch = async (url) => {
-    calls++;
-    if (failing) return new Response('', { status: 503 });
-    const data = url.host === 'api.met.no'
-      ? { properties: { timeseries: [] } }
-      : { features: [{ properties: { value: 5 } }] };
-    return new Response(JSON.stringify(data));
+    if (url.hostname === 'opendataapi.dmi.dk') {
+      dmiNetwork++;
+      throw new Error('DMI network must not be called');
+    }
+    return Response.json({ properties: { timeseries: [] } });
+  };
+  rawWeatherHistory.latest = async ({ resource }) => {
+    keys.push(resource);
+    if (resource.includes('06039')) return null;
+    if (resource === 'observation-06068-humidity') return null;
+    if (resource === 'observation-06060-temp_dry') {
+      return {
+        payloadJson: JSON.stringify({ features: [{ properties: {
+          value: 9, observed: '2026-12-19T12:00:00Z', stationId: '06072'
+        } }] }),
+        fetchedAt: '2026-12-19T12:00:00Z'
+      };
+    }
+    if (resource.includes('05135') && !resource.endsWith('precip_past1h')) {
+      return { payloadJson: '{"features":[]}', fetchedAt: '2026-12-19T12:00:00Z' };
+    }
+    return {
+      payloadJson: JSON.stringify({ features: [{ properties: {
+        value: 3, observed: '2026-12-19T12:00:00Z', stationId: resource.slice(12, 17)
+      } }] }),
+      fetchedAt: '2026-12-19T12:00:00Z'
+    };
   };
 
-  const [first, concurrent] = await Promise.all([GET(), GET()]);
-  assert.equal(first.status, 200);
-  assert.equal(concurrent.status, 200);
-  assert.equal(first.headers.get('Cache-Control'), 'no-store');
-  assert.equal(calls, 9);
+  for (const id of Object.keys(stations)) {
+    const response = await GET({ url: new URL(`http://localhost/api/weather?city=silkeborg&station=${id}`) });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('Cache-Control'), 'no-store');
+    const data = await response.json();
+    assert.equal(data.stationId, id);
+    assert.deepEqual(data.forecast, []);
+    if (id === '06039') {
+      assert.deepEqual(data.observations, {});
+      assert.match(data.observationError, /kunne ikke hentes/);
+    } else if (id === '05135') {
+      assert.equal(data.observations.precip_past1h.value, 3);
+      assert.equal(data.observations.temp_dry, null);
+    } else if (id === '06068') {
+      assert.equal(data.observations.temp_dry.value, 3);
+      assert.equal(data.observations.humidity, undefined);
+      assert.match(data.observationError, /humidity/);
+    } else if (id === '06060') {
+      assert.equal(data.observations.temp_dry, undefined);
+      assert.match(data.observationError, /anden station eller parameter/);
+    }
+  }
+  assert.equal((await (await GET()).json()).stationId, '06072');
+  for (const query of ['station=', 'station=unknown', 'station=__proto__', 'station=06072&station=06039', 'city=unknown']) {
+    assert.equal((await GET({ url: new URL(`http://localhost/api/weather?${query}`) })).status, 400);
+  }
+  assert.equal(dmiNetwork, 0);
+  assert.ok(keys.includes('observation-05135-precip_past1h'));
+});
 
-  now += 299_999;
-  assert.equal((await GET()).status, 200);
-  assert.equal(calls, 9);
+test('returns archived measurements when MET fails, and separate errors when both fail', async (t) => {
+  const originalFetch = globalThis.fetch;
+  const originalLatest = rawWeatherHistory.latest;
+  const originalEnv = process.env.NODE_ENV;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+    rawWeatherHistory.latest = originalLatest;
+    if (originalEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = originalEnv;
+  });
+  process.env.NODE_ENV = 'production';
+  let dmiNetwork = 0;
+  globalThis.fetch = async (url) => {
+    if (url.hostname === 'opendataapi.dmi.dk') dmiNetwork++;
+    return new Response('', { status: 503 });
+  };
+  let available = true;
+  rawWeatherHistory.latest = async () => available ? {
+    payloadJson: JSON.stringify({ features: [{ properties: {
+      value: 4, observed: '2026-12-19T12:00:00Z', stationId: '06049'
+    } }] }),
+    fetchedAt: '2026-12-19T12:10:00Z'
+  } : null;
+  const url = new URL('http://localhost/api/weather?city=langaa&station=06049');
+  const response = await GET({ url });
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.stationId, '06049');
+  assert.equal(result.observations.temp_dry.value, 4);
+  assert.equal(result.updatedAt, '2026-12-19T12:10:00Z');
+  assert.equal(result.observationError, undefined);
+  assert.match(result.forecastError, /HTTP 503/);
+  assert.deepEqual(result.forecast, []);
+  assert.deepEqual(result.forecastExtended, []);
+  assert.deepEqual(result.dailyForecast, []);
+  assert.equal(result.forecastUpdatedAt, null);
 
-  now++;
-  failing = true;
-  assert.equal((await GET()).status, 502);
-  assert.equal(calls, 17);
-  assert.equal(errorsLogged, 1);
-
-  failing = false;
-  assert.equal((await GET()).status, 200);
-  assert.equal(calls, 25);
+  available = false;
+  const failed = await GET({ url });
+  assert.equal(failed.status, 200);
+  const data = await failed.json();
+  assert.deepEqual(data.observations, {});
+  assert.equal(data.updatedAt, null);
+  assert.match(data.forecastError, /HTTP 503/);
+  assert.match(data.observationError, /kunne ikke hentes/);
+  assert.equal(dmiNetwork, 0);
 });

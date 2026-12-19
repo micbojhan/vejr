@@ -31,7 +31,10 @@ export function makeTodayTomorrowChart(points) {
   const left = 64;
   const right = width - 64;
   const x = (time) => last === first ? (left + right) / 2 : left + (time - first) * (right - left) / (last - first);
-  const finiteValues = (key) => points.map((point) => point[key]).filter(Number.isFinite);
+  const finiteValues = (key) => points.flatMap((point) => [
+    point[key], point.historical?.[key],
+    ...(point.historical?.sourceTimes ?? []).map((source) => source[key])
+  ]).filter(Number.isFinite);
   const temperatures = finiteValues('temperature');
   const rain = finiteValues('precipitation').filter((value) => value >= 0);
   const winds = [...finiteValues('windSpeed'), ...finiteValues('windGust')].filter((value) => value >= 0);
@@ -40,14 +43,16 @@ export function makeTodayTomorrowChart(points) {
   const maxRain = rain.length ? Math.max(1, Math.ceil(Math.max(...rain))) : 1;
   const maxWind = winds.length ? Math.max(1, Math.ceil(Math.max(...winds))) : 1;
 
-  function line(key, top, bottom, min, max, kind) {
+  function line(key, top, bottom, min, max, kind, historical = false, sourceId) {
     let path = '';
     let previous;
     let drawing = false;
     const markers = [];
     for (const point of points) {
       const time = Date.parse(point.time);
-      const value = point[key];
+      const value = sourceId
+        ? point.historical?.sourceTimes?.find((source) => source.source === sourceId)?.[key]
+        : historical ? point.historical?.[key] : point[key];
       if ((kind && point.kind !== kind) || !Number.isFinite(value) ||
           ((key === 'windSpeed' || key === 'windGust') && value < 0)) {
         drawing = false;
@@ -82,22 +87,41 @@ export function makeTodayTomorrowChart(points) {
     }
   }
 
+  const historicalSources = [...new Set(points.flatMap((point) =>
+    (point.historical?.sourceTimes ?? []).map((source) => source.source)
+  ))].map((id) => ({
+    id,
+    temperature: line('temperature', 55, 195, minTemperature, maxTemperature, 'actual', true, id),
+    wind: line('windSpeed', 240, 345, 0, maxWind, 'actual', true, id)
+  })).filter((source) => source.temperature.markers.length || source.wind.markers.length);
+
   return {
-    width, left, right, times, days,
+    width, left, right, times, days, historicalSources,
     temperatureTicks: [maxTemperature, (maxTemperature + minTemperature) / 2, minTemperature],
     rainTicks: rain.length ? [maxRain, maxRain / 2, 0] : [],
     windTicks: winds.length ? [maxWind, maxWind / 2, 0] : [],
     temperature: line('temperature', 55, 195, minTemperature, maxTemperature),
     actualTemperature: line('temperature', 55, 195, minTemperature, maxTemperature, 'actual'),
+    historicalTemperature: line('temperature', 55, 195, minTemperature, maxTemperature, 'actual', true),
     forecastTemperature: line('temperature', 55, 195, minTemperature, maxTemperature, 'forecast'),
     wind: line('windSpeed', 240, 345, 0, maxWind),
     actualWind: line('windSpeed', 240, 345, 0, maxWind, 'actual'),
+    historicalWind: line('windSpeed', 240, 345, 0, maxWind, 'actual', true),
     forecastWind: line('windSpeed', 240, 345, 0, maxWind, 'forecast'),
     gust: line('windGust', 240, 345, 0, maxWind),
-    rain: points.flatMap((point) => Number.isFinite(point.precipitation) && point.precipitation >= 0
-      ? [{ x: x(Date.parse(point.time)), y: 195 - point.precipitation * 140 / maxRain,
-        height: point.precipitation * 140 / maxRain, value: point.precipitation, time: point.time, kind: point.kind }]
-      : []),
+    rain: points.flatMap((point) => {
+      const actual = Number.isFinite(point.precipitation) && point.precipitation >= 0;
+      const historical = Number.isFinite(point.historical?.precipitation) && point.historical.precipitation >= 0;
+      const position = x(Date.parse(point.time));
+      const bar = (value, kind, offset) => ({
+        x: position + offset, y: 195 - value * 140 / maxRain,
+        height: value * 140 / maxRain, value, time: point.time, kind
+      });
+      return [
+        ...(actual ? [bar(point.precipitation, point.kind, historical ? -7 : 0)] : []),
+        ...(historical ? [bar(point.historical.precipitation, 'historical', actual ? 7 : 0)] : [])
+      ];
+    }),
     hasTemperature: temperatures.length > 0,
     hasRain: rain.length > 0,
     hasWind: winds.length > 0

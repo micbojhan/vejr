@@ -3,6 +3,7 @@ import { lstat, mkdir, open, readdir, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { isDeepStrictEqual } from 'node:util';
+import { forecastTimestamp } from './forecast-timestamp.js';
 
 const RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 const DATABASE_NAME = 'history.sqlite';
@@ -64,7 +65,7 @@ function retainRecentSamples(record, cutoff) {
       ? record
       : { ...record, observations: { ...observations, points } };
   }
-  if (record.source === 'dmi-odum-06072' && !Array.isArray(observations)) {
+  if ((record.source === 'dmi-odum-06072' || /^dmi-station-\d{5}$/.test(record.source)) && !Array.isArray(observations)) {
     let changed = false;
     const retained = Object.fromEntries(Object.entries(observations).map(([key, value]) => {
       if (!recent(value?.observed)) {
@@ -104,6 +105,8 @@ export function createForecastHistory({ directory = path.resolve('.env.forecast-
           PRIMARY KEY (kind, source, city, hour)
         );
         CREATE INDEX IF NOT EXISTS snapshots_saved_at ON snapshots(saved_at);
+        CREATE INDEX IF NOT EXISTS snapshots_forecast_lookup
+          ON snapshots(kind, city, source, saved_at DESC);
         CREATE TABLE IF NOT EXISTS snapshot_revisions (
           kind TEXT NOT NULL,
           source TEXT NOT NULL,
@@ -114,6 +117,8 @@ export function createForecastHistory({ directory = path.resolve('.env.forecast-
           PRIMARY KEY (kind, source, city, hour, saved_at)
         );
         CREATE INDEX IF NOT EXISTS snapshot_revisions_saved_at ON snapshot_revisions(saved_at);
+        CREATE INDEX IF NOT EXISTS snapshot_revisions_forecast_lookup
+          ON snapshot_revisions(kind, city, source, saved_at DESC);
       `);
       return callback(db);
     } finally {
@@ -438,7 +443,7 @@ export function createForecastHistory({ directory = path.resolve('.env.forecast-
               AND json_type(record, '$.observations.points') = 'array'
               AND EXISTS (SELECT 1 FROM json_each(record, '$.observations.points')
                 WHERE CASE WHEN json_valid(value) THEN julianday(json_extract(value, '$.from')) <= julianday(?) END))
-            OR (kind = 'observations' AND source = 'dmi-odum-06072'
+            OR (kind = 'observations' AND (source = 'dmi-odum-06072' OR source GLOB 'dmi-station-[0-9][0-9][0-9][0-9][0-9]')
               AND json_type(record, '$.observations') = 'object'
               AND EXISTS (SELECT 1 FROM json_each(record, '$.observations')
                 WHERE CASE WHEN json_valid(value) THEN julianday(json_extract(value, '$.observed')) <= julianday(?) END))
@@ -481,12 +486,71 @@ export function createForecastHistory({ directory = path.resolve('.env.forecast-
     });
   }
 
+  async function listForecasts({ city, targets, sources }) {
+    identifier(city, 'city');
+    if (!Array.isArray(sources) || !sources.length) throw new TypeError('Invalid sources');
+    for (const source of sources) identifier(source, 'source');
+    const current = now();
+    if (!Number.isFinite(current) || !Array.isArray(targets) || targets.length > 26 ||
+        targets.some((target) => !Number.isSafeInteger(target) || target % 3_600_000 !== 0 ||
+          target + 3_600_000 > current)) {
+      throw new TypeError('Invalid forecast query time');
+    }
+    const cutoff = current - RETENTION_MS;
+    if (!targets.length || targets.every((target) => target <= cutoff)) return [];
+    return withDatabase((db) => {
+      const select = (table) => `SELECT source, city, hour, saved_at, record FROM ${table}
+        WHERE kind = 'forecast' AND city = ? AND source = ? AND saved_at >= ? AND saved_at < ?`;
+      const query = db.prepare(`${select('snapshots')} UNION ALL ${select('snapshot_revisions')}
+        ORDER BY saved_at DESC`);
+      const results = [];
+      const recentTargets = [...new Set(targets)].filter((target) => target > cutoff);
+      for (const source of new Set(sources)) {
+        const pending = new Set(recentTargets);
+        const args = [city, source, cutoff, Math.max(...recentTargets)];
+        for (const row of query.iterate(...args, ...args)) {
+          const record = JSON.parse(row.record);
+          validateRecord(record, 'forecast', row.source, row.city, row.hour);
+          const saved = Date.parse(record.savedAt);
+          if (saved !== Number(row.saved_at)) {
+            throw new Error('Invalid forecast history snapshot timestamp');
+          }
+          if (['sourceRetrievedAt', 'sourceIssuedAt'].some((key) => {
+            if (record[key] == null) return false;
+            const time = forecastTimestamp(record[key]);
+            return !Number.isFinite(time) || time > saved;
+          }) || !Array.isArray(record.points)) continue;
+          const matches = new Map();
+          for (const point of record.points) {
+            const target = forecastTimestamp(point?.time);
+            if (pending.has(target) && saved < target) {
+              matches.set(target, matches.has(target) ? null : point);
+            }
+          }
+          for (const [target, point] of matches) {
+            if (point === null) continue;
+            results.push({
+              source: record.source, savedAt: record.savedAt,
+              sourceRetrievedAt: record.sourceRetrievedAt ?? null,
+              sourceIssuedAt: record.sourceIssuedAt ?? null,
+              points: [point]
+            });
+            pending.delete(target);
+          }
+          if (!pending.size) break;
+        }
+      }
+      return results;
+    });
+  }
+
   return {
     saveForecast: (input) => save('forecast', input),
     saveObservations: (input) => save('observations', input),
     cleanup,
     importLegacy,
-    listObservations
+    listObservations,
+    listForecasts
   };
 }
 

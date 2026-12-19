@@ -91,6 +91,10 @@ export function createRawWeatherHistory({ directory = path.resolve('.env.forecas
           ON raw_weather_snapshots(archived_at);
         CREATE INDEX IF NOT EXISTS raw_weather_snapshots_key_latest
           ON raw_weather_snapshots(source, resource, city, archived_at DESC, id DESC, source_fetched_at);
+        CREATE TABLE IF NOT EXISTS weather_collection_rotation (
+          name TEXT PRIMARY KEY,
+          last_id TEXT NOT NULL
+        );
       `);
       return callback(db);
     } finally {
@@ -179,6 +183,27 @@ export function createRawWeatherHistory({ directory = path.resolve('.env.forecas
     }));
   }
 
+  async function nextDmiMapLocation(ids) {
+    if (!Array.isArray(ids) || !ids.length || new Set(ids).size !== ids.length ||
+        ids.some((id) => typeof id !== 'string' || !/^\d{1,20}$/.test(id))) {
+      throw new TypeError('Invalid DMI map locations');
+    }
+    return withDatabase((db) => {
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        const row = db.prepare('SELECT last_id FROM weather_collection_rotation WHERE name = ?').get('dmi-map');
+        const next = ids[(row ? ids.indexOf(row.last_id) + 1 : 0) % ids.length];
+        db.prepare(`INSERT INTO weather_collection_rotation (name, last_id) VALUES (?, ?)
+          ON CONFLICT(name) DO UPDATE SET last_id = excluded.last_id`).run('dmi-map', next);
+        db.exec('COMMIT');
+        return next;
+      } catch (error) {
+        try { db.exec('ROLLBACK'); } catch { /* Preserve the original failure. */ }
+        throw error;
+      }
+    });
+  }
+
   async function snapshotLatest() {
     return withDatabase((db) => {
       db.exec('BEGIN IMMEDIATE');
@@ -191,7 +216,7 @@ export function createRawWeatherHistory({ directory = path.resolve('.env.forecas
             SELECT id, source, resource, city, source_fetched_at, ROW_NUMBER() OVER (
               PARTITION BY source, resource, city ORDER BY archived_at DESC, id DESC
             ) AS position
-            FROM raw_weather_snapshots WHERE archived_at < ?
+            FROM raw_weather_snapshots WHERE archived_at < ? AND source != 'dmi-map'
           ) AS candidate
           WHERE candidate.position = 1 AND NOT EXISTS (
             SELECT 1 FROM raw_weather_snapshots AS current
@@ -222,7 +247,7 @@ export function createRawWeatherHistory({ directory = path.resolve('.env.forecas
     });
   }
 
-  return { save, list, latest, cleanup, snapshotLatest };
+  return { save, list, latest, cleanup, snapshotLatest, nextDmiMapLocation };
 }
 
 export const rawWeatherHistory = createRawWeatherHistory();

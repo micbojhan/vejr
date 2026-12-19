@@ -13,6 +13,8 @@
 
   let { data } = $props();
   let city = $derived(data.city);
+  let station = $derived(data.station);
+  let selectedStation = $derived(data.selectedStation);
   let weather = $state(null);
   let error = $state(null);
   let longForecast = $state(null);
@@ -38,6 +40,9 @@
   let climate = $state(null);
   let climateError = $state(null);
   let climateLoading = $state(true);
+  let historicalForecast = $state([]);
+  let historicalError = $state(null);
+  let historicalLoading = $state(true);
   let historyErrors = $derived([
     weather?.historyError, yrSite?.historyError, dmiSite?.historyError, iconForecast?.historyError,
     metModel?.historyError, dmiModel?.historyError, europeanForecasts?.historyError, climate?.historyError
@@ -106,10 +111,11 @@
   onMount(() => {
     async function loadWeather() {
       try {
-        const response = await fetch(`/api/weather?city=${encodeURIComponent(city.id)}`);
+        const response = await fetch(`/api/weather?city=${encodeURIComponent(city.id)}&station=${encodeURIComponent(station.id)}`);
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
         weather = data;
+        if (data.forecastError) error = data.forecastError;
       } catch (cause) {
         error = cause instanceof Error ? cause.message : 'Ukendt fejl';
       }
@@ -217,6 +223,20 @@
       }
     }
 
+    async function loadHistoricalForecast() {
+      try {
+        const response = await fetch(`/api/historical-forecast?city=${encodeURIComponent(city.id)}`);
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
+        if (!Array.isArray(result.points)) throw new Error('Ugyldigt svar fra prognosehistorikken');
+        historicalForecast = result.points;
+      } catch (cause) {
+        historicalError = cause instanceof Error ? cause.message : 'Ukendt fejl';
+      } finally {
+        historicalLoading = false;
+      }
+    }
+
     loadWeather();
     loadLongForecast();
     loadIconForecast();
@@ -226,20 +246,28 @@
     loadMetModel();
     loadEuropeanForecasts();
     loadClimate();
+    loadHistoricalForecast();
   });
 </script>
 
 <svelte:head>
-  <title>Vejr i {city.name}</title>
+  <title>Vejr {selectedStation ? `ved ${station.name}` : `i ${city.name}`}</title>
 </svelte:head>
 
 <header>
-  <h1>Vejr i {city.name}</h1>
+  <h1>Vejr {selectedStation ? `ved ${station.name}` : `i ${city.name}`}</h1>
+  {#if selectedStation}
+    <p>Stationsmålinger fra {station.name}. Prognoser og kommuneværdier vises for {city.name}, den valgte nærliggende by, og er ikke punktprognoser for stationen.</p>
+  {/if}
   <p id="updated" role="status">
     {#if error}
-      Kunne ikke hente vejrdata: {error}
+      Kunne ikke hente alle vejrdata: {error}
     {:else if weather}
-      Data hentet {new Date(weather.updatedAt).toLocaleString('da-DK', { timeZone: 'Europe/Copenhagen' })}
+      {#if weather.updatedAt}
+        Stationsdata hentet {new Date(weather.updatedAt).toLocaleString('da-DK', { timeZone: 'Europe/Copenhagen' })}
+      {:else}
+        Intet hentetidspunkt for stationsdata.
+      {/if}
     {:else}
       Henter aktuelle data fra DMI...
     {/if}
@@ -247,7 +275,7 @@
   {#if dev}
     <p class="dev-notice" role="status">Udviklingstilstand: Prognoserne kommer fra gemte databasedata og kan være forældede. Automatisk indsamling sker separat.</p>
   {/if}
-  <Navigation {city} />
+  <Navigation {city} {station} {selectedStation} />
 </header>
 
 <main>
@@ -259,14 +287,15 @@
   <div class="grid">
     <article class="card full">
       <div class="card-header">
-        <h2>Observationer fra Ødum</h2>
-        <small>DMI: Ødum, station 06072</small>
+        <h2>Observationer fra {station.name}</h2>
+        <small>DMI: {station.name}, station {station.id}</small>
       </div>
       <div class="card-body observation-layout">
         <div>
           <div class="temperature">{formatNumber(weather?.observations.temp_dry?.value)} °C</div>
           <p class="observation-time">{formatObserved(weather?.observations.temp_dry)}</p>
-          <p class="source-note">Målingerne er fra Ødum nord for Aarhus, ikke fra {city.name}. Observationer er rå målinger og kan afvige fra vejret lokalt.</p>
+          <p class="source-note">Målingerne er fra station {station.name}, ikke nødvendigvis fra {city.name}. Observationer er rå målinger og kan afvige fra vejret lokalt. Stationer måler ikke nødvendigvis alle parametre.</p>
+          {#if weather?.observationError}<p class="source-note" role="status">Stationsmålinger kunne ikke hentes: {weather.observationError}</p>{/if}
         </div>
         <div class="metrics">
           <div class="metric"><span>Nedbør, seneste time</span><strong>{formatNumber(weather?.observations.precip_past1h?.value)} mm</strong><small>{formatObserved(weather?.observations.precip_past1h)}</small></div>
@@ -280,7 +309,7 @@
     </article>
 
     <div class="comparison">
-      <TodayTomorrow {city} sources={forecastSources} {climate} {climateLoading} {climateError} {forecastLoading} {forecastErrors} onchartkeydown={scrollHourlyForecast} />
+      <TodayTomorrow {city} sources={forecastSources} {climate} {climateLoading} {climateError} {forecastLoading} {forecastErrors} {historicalForecast} {historicalLoading} {historicalError} onchartkeydown={scrollHourlyForecast} />
       <DmiClimate {city} {climate} loading={climateLoading} error={climateError} />
     </div>
 

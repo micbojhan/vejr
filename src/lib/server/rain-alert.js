@@ -1,6 +1,7 @@
 import { XMLParser } from 'fast-xml-parser';
 import { PNG } from 'pngjs';
 import proj4 from 'proj4';
+import { createDmiCapabilitiesClient, getDmiCapabilities } from './dmi-capabilities.js';
 
 const serviceUrl = 'https://www.dmi.dk/ZoombareKort/map';
 const interval = 5 * 60 * 1000;
@@ -54,7 +55,9 @@ function forecastTimes(xml, now) {
   return { reference, times: future };
 }
 
-export function createRainAlertClient(fetchImpl = fetch, now = () => Date.now()) {
+export function createRainAlertClient(fetchImpl = fetch, now = () => Date.now(), {
+  getCapabilities = createDmiCapabilitiesClient({ fetchImpl, now })
+} = {}) {
   let cached;
   let cachedAt;
   let pending;
@@ -65,11 +68,8 @@ export function createRainAlertClient(fetchImpl = fetch, now = () => Date.now())
         Date.parse(cached.checkedUntil) >= now()) return cached;
     if (pending) return pending;
     pending = (async () => {
-      const capabilities = new URL(serviceUrl);
-      capabilities.search = new URLSearchParams({ SERVICE: 'WMS', VERSION: '1.1.1', REQUEST: 'GetCapabilities' });
-      const response = await fetchImpl(capabilities, { signal: AbortSignal.timeout(20000) });
-      if (!response.ok) throw new Error(`DMI svarede med HTTP ${response.status}`);
-      const { reference, times } = forecastTimes(await response.text(), now());
+      const { xml } = await getCapabilities();
+      const { reference, times } = forecastTimes(xml, now());
       let firstRain = null;
       let checkedUntil = null;
       let incomplete = false;
@@ -116,4 +116,6 @@ export function createRainAlertClient(fetchImpl = fetch, now = () => Date.now())
   };
 }
 
-export const fetchRainAlert = createRainAlertClient((...args) => fetch(...args));
+export const fetchRainAlert = createRainAlertClient((...args) => fetch(...args), Date.now, {
+  getCapabilities: getDmiCapabilities
+});

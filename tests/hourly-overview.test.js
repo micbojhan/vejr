@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { combineForecasts, createForecastSources } from '../src/lib/forecast-comparison.js';
-import { buildHourlyOverview } from '../src/lib/hourly-overview.js';
+import { buildHourlyOverview, mergeHistoricalForecasts } from '../src/lib/hourly-overview.js';
 
 const hour = 3_600_000;
 const point = (from, value, created, duration = hour) => ({
@@ -148,4 +148,21 @@ test('hourly wind from DMI municipality data is an actual interval value', () =>
   assert.equal(actual.length, 1);
   assert.equal(actual[0].windSpeed, 0);
   assert.equal(actual[0].temperature, null);
+});
+
+test('matches saved forecasts to actual instants and keeps forecast-only past hours', () => {
+  const actual = [{ time: '2026-10-25T00:00:00.000Z', kind: 'actual', temperature: 0 }];
+  const historical = [
+    { time: '2026-10-25T01:00:00.000Z', temperature: 2 },
+    { time: '2026-10-25T00:00:00Z', temperature: 1 }
+  ];
+  const merged = mergeHistoricalForecasts(actual, historical);
+  assert.equal(merged.length, 2);
+  assert.equal(merged[0].temperature, 0);
+  assert.equal(merged[0].historical.temperature, 1);
+  assert.equal(merged[1].actualMissing, true);
+  assert.equal(merged[1].temperature, null);
+  assert.equal(merged[1].historical.temperature, 2);
+  assert.equal(Object.hasOwn(actual[0], 'historical'), false);
+  assert.deepEqual(mergeHistoricalForecasts(actual, []), actual);
 });

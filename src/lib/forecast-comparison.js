@@ -8,19 +8,30 @@ export const forecastMetrics = [
   { key: 'pressure', label: 'Lufttryk ved havniveau', unit: 'hPa' }
 ];
 
+export const forecastSourceStyles = {
+  yr: { label: 'Yr', color: '#f285a7' },
+  met: { label: 'MET Norway', color: '#68c6ff' },
+  'met-model': { label: 'MET Nordic', color: '#6edcb5' },
+  icon: { label: 'DWD ICON', color: '#ffb861' },
+  dmi: { label: 'DMI', color: '#b294ff' },
+  'dmi-model': { label: 'DMI HARMONIE', color: '#e68cff' },
+  knmi: { label: 'KNMI HARMONIE', color: '#f0d264' },
+  ukmo: { label: 'Met Office', color: '#ff806e' }
+};
+
 export function createForecastSources({
   yrForecast, metForecast, metModelForecast, iconForecast,
   dmiForecast, dmiModelForecast, knmiForecast, ukmoForecast
 } = {}) {
   return [
-    ...(yrForecast?.length ? [{ id: 'yr', label: 'Yr', color: '#f285a7', points: yrForecast }] : []),
-    ...(metForecast?.length ? [{ id: 'met', label: 'MET Norway', color: '#68c6ff', points: metForecast, duplicateOf: ['yr'] }] : []),
-    ...(metModelForecast?.length ? [{ id: 'met-model', label: 'MET Nordic', color: '#6edcb5', points: metModelForecast, duplicateOf: ['yr', 'met'] }] : []),
-    ...(iconForecast?.length ? [{ id: 'icon', label: 'DWD ICON', color: '#ffb861', points: iconForecast }] : []),
-    ...(dmiForecast?.length ? [{ id: 'dmi', label: 'DMI', color: '#b294ff', points: dmiForecast }] : []),
-    ...(dmiModelForecast?.length ? [{ id: 'dmi-model', label: 'DMI HARMONIE', color: '#e68cff', points: dmiModelForecast, duplicateOf: ['dmi'] }] : []),
-    ...(knmiForecast?.length ? [{ id: 'knmi', label: 'KNMI HARMONIE', color: '#f0d264', points: knmiForecast }] : []),
-    ...(ukmoForecast?.length ? [{ id: 'ukmo', label: 'Met Office', color: '#ff806e', points: ukmoForecast }] : [])
+    ...(yrForecast?.length ? [{ id: 'yr', ...forecastSourceStyles.yr, points: yrForecast }] : []),
+    ...(metForecast?.length ? [{ id: 'met', ...forecastSourceStyles.met, points: metForecast, duplicateOf: ['yr'] }] : []),
+    ...(metModelForecast?.length ? [{ id: 'met-model', ...forecastSourceStyles['met-model'], points: metModelForecast, duplicateOf: ['yr', 'met'] }] : []),
+    ...(iconForecast?.length ? [{ id: 'icon', ...forecastSourceStyles.icon, points: iconForecast }] : []),
+    ...(dmiForecast?.length ? [{ id: 'dmi', ...forecastSourceStyles.dmi, points: dmiForecast }] : []),
+    ...(dmiModelForecast?.length ? [{ id: 'dmi-model', ...forecastSourceStyles['dmi-model'], points: dmiModelForecast, duplicateOf: ['dmi'] }] : []),
+    ...(knmiForecast?.length ? [{ id: 'knmi', ...forecastSourceStyles.knmi, points: knmiForecast }] : []),
+    ...(ukmoForecast?.length ? [{ id: 'ukmo', ...forecastSourceStyles.ukmo, points: ukmoForecast }] : [])
   ];
 }
 

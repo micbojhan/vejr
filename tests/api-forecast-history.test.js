@@ -5,8 +5,14 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { rawWeatherHistory } from '../src/lib/server/raw-weather-history.js';
 
-test('prognoser og Ødum-observationer arkiveres via eksisterende cachede API-kald', async (t) => {
+test('prognoser arkiveres og stationsmålinger læses fra arkivet uden ekstra DMI-kald', async (t) => {
   const saveRaw = t.mock.method(rawWeatherHistory, 'save', async () => {});
+  t.mock.method(rawWeatherHistory, 'latest', async () => ({
+    payloadJson: JSON.stringify({ features: [{ properties: {
+      value: 0, observed: '2026-12-20T11:50:00Z', stationId: '06072'
+    } }] }),
+    fetchedAt: '2026-12-20T11:55:00Z'
+  }));
   const dir = await mkdtemp(path.resolve('.env.forecast-history-api-test-'));
   const cwd = process.cwd();
   const originalFetch = globalThis.fetch;
@@ -46,25 +52,25 @@ test('prognoser og Ødum-observationer arkiveres via eksisterende cachede API-ka
   const { GET: weather } = await import('../src/routes/api/weather/+server.js');
   const { GET: icon } = await import('../src/routes/api/icon-forecast/+server.js');
   const event = { url: new URL('http://localhost/?city=aarhus') };
-  assert.equal((await weather(event)).status, 200);
+  const weatherResponse = await weather(event);
+  assert.equal(weatherResponse.status, 200);
+  const weatherData = await weatherResponse.json();
+  assert.equal(weatherData.observations.temp_dry.value, 0);
+  assert.equal(weatherData.observations.temp_dry.stationId, '06072');
   assert.equal((await icon(event)).status, 200);
   assert.equal((await icon(event)).status, 200);
   assert.equal(calls.filter((host) => host === 'api.open-meteo.com').length, 1);
   assert.equal(calls.filter((host) => host === 'api.met.no').length, 1);
-  assert.equal(calls.filter((host) => host === 'opendataapi.dmi.dk').length, 8);
-  assert.equal(saveRaw.mock.callCount(), 10);
+  assert.equal(calls.filter((host) => host === 'opendataapi.dmi.dk').length, 0);
+  assert.equal(saveRaw.mock.callCount(), 2);
   const db = new DatabaseSync(path.join(dir, '.env.forecast-history', 'history.sqlite'));
   const records = db.prepare('SELECT record FROM snapshots').all().map(({ record }) => JSON.parse(record));
   db.close();
-  assert.equal(records.length, 3);
+  assert.equal(records.length, 2);
   const met = records.find((record) => record.source === 'met');
   assert.equal(met.city, 'aarhus');
   assert.equal(met.sourceIssuedAt, '2026-12-20T11:00:00Z');
   assert.equal(met.points[0].temperature, 3);
-  const observation = records.find((record) => record.source === 'dmi-odum-06072');
-  assert.equal(observation.city, 'aarhus');
-  assert.equal(observation.observations.temp_dry.value, 0);
-  assert.equal(observation.observations.temp_dry.observed, '2026-12-20T11:50:00Z');
-  assert.equal(observation.observations.temp_dry.stationId, '06072');
+  assert.equal(records.some((record) => record.source === 'dmi-odum-06072'), false);
   assert.equal(records.find((record) => record.source === 'icon').sourceRetrievedAt, '2026-12-20T12:00:00.000Z');
 });

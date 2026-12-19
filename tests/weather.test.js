@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createObservationClient, fetchWeather } from '../src/lib/server/weather.js';
+import { runWithLiveWeather } from '../src/lib/server/raw-weather-fetch.js';
 
 function response(data, status = 200) {
   return new Response(JSON.stringify(data), { status });
@@ -8,7 +9,7 @@ function response(data, status = 200) {
 
 test('samler observationer fra Ødum og op til 24 prognosetidspunkter', async () => {
   const requests = [];
-  const result = await fetchWeather(async (url, options) => {
+  const result = await runWithLiveWeather(() => fetchWeather(async (url, options) => {
     requests.push({ url, options });
     if (url.host === 'api.met.no') {
       return response({
@@ -36,7 +37,7 @@ test('samler observationer fra Ødum og op til 24 prognosetidspunkter', async ()
         }
       }]
     });
-  });
+  }));
 
   assert.equal(requests.length, 9);
   assert.ok(requests.every(({ options }) => options.headers['User-Agent']));
@@ -147,37 +148,43 @@ test('udvider prognosen til 50 punkter uden at ændre de første 24 eller hente 
   assert.deepEqual(result.dailyForecast.at(-1), { date: '2027-03-29', minimum: 46, maximum: 54 });
 });
 
-test('giver en fejl ved et mislykket svar fra en datakilde', async () => {
-  await assert.rejects(
-    fetchWeather(async () => response({}, 503)),
-    /HTTP 503/
-  );
+test('rapporterer fejl separat når begge datakilder fejler', async () => {
+  const result = await fetchWeather(async () => response({}, 503));
+  assert.match(result.forecastError, /HTTP 503/);
+  assert.match(result.observationError, /HTTP 503/);
+  assert.deepEqual(result.observations, {});
+  assert.equal(result.updatedAt, null);
+  assert.deepEqual(result.forecast, []);
+  assert.deepEqual(result.forecastExtended, []);
+  assert.deepEqual(result.dailyForecast, []);
+  assert.equal(result.forecastUpdatedAt, null);
 });
 
 test('giver en fejl ved et ugyldigt observationssvar', async () => {
-  await assert.rejects(
-    fetchWeather(async (url) => url.host === 'api.met.no'
+  const result = await fetchWeather(async (url) => url.host === 'api.met.no'
       ? response({ properties: { timeseries: [] } })
-      : response({})),
-    /ugyldigt observationssvar/
-  );
+      : response({}));
+  assert.match(result.observationError, /ugyldigt observationssvar/);
+  assert.deepEqual(result.observations, {});
+  assert.deepEqual(result.forecast, []);
 });
 
 test('genbruger DMI-observationer når MET fejler og indtil observationernes cache udløber', async () => {
   let now = 0;
   let dmiCalls = 0;
-  const getObservations = createObservationClient(async () => {
+  const getObservations = createObservationClient(async (url) => {
     dmiCalls++;
-    return response({ features: [{ properties: { value: 5 } }] });
+    return response({ features: [{ properties: { value: 5, stationId: url.searchParams.get('stationId') } }] });
   }, () => now);
   const failedForecast = async () => { throw new Error('MET utilgængelig'); };
 
-  const failures = await Promise.allSettled([
+  await runWithLiveWeather(async () => {
+  const failures = await Promise.all([
     fetchWeather(fetch, failedForecast, getObservations),
     fetchWeather(fetch, failedForecast, getObservations)
   ]);
-  assert.ok(failures.every((result) => result.status === 'rejected' && result.reason.message === 'MET utilgængelig'));
-  assert.equal(dmiCalls, 8);
+  assert.ok(failures.every((result) => result.forecastError.includes('MET utilgængelig') &&
+    result.observations.temp_dry.value === 5 && result.observationError === undefined));
 
   const forecast = async () => ({ properties: { timeseries: [] } });
   const first = await fetchWeather(fetch, forecast, getObservations);
@@ -192,4 +199,36 @@ test('genbruger DMI-observationer når MET fejler og indtil observationernes cac
   now++;
   await fetchWeather(fetch, forecast, getObservations);
   assert.equal(dmiCalls, 16);
+  await Promise.all([getObservations('06039'), getObservations('06039'), getObservations('06068')]);
+  assert.equal(dmiCalls, 32);
+  await getObservations('06072');
+  assert.equal(dmiCalls, 32);
+  });
+});
+
+test('henter stationens parametre sekventielt med pauser og bevarer delvis succes', async () => {
+    let active = 0;
+    const calls = [];
+    const waits = [];
+    const client = createObservationClient(async (url) => {
+      assert.equal(active++, 0);
+      await Promise.resolve();
+      const parameter = url.searchParams.get('parameterId');
+      calls.push([url.searchParams.get('stationId'), parameter]);
+      active--;
+      if (parameter === 'temp_dry') return response({}, 503);
+      return response({ features: parameter === 'precip_past1h'
+        ? [{ properties: { value: 0, observed: '2026-12-19T12:00:00Z', stationId: '05135' } }]
+        : [] });
+    });
+    const result = await runWithLiveWeather(() => client('05135', {
+      spacing: 1000, random: () => 0.5, wait: async (delay) => waits.push(delay)
+    }));
+    assert.equal(calls.length, 8);
+    assert.ok(calls.every(([id]) => id === '05135'));
+    assert.deepEqual(waits, Array(7).fill(2000));
+    assert.equal(result.observations.precip_past1h.value, 0);
+    assert.equal(result.observations.humidity, null);
+    assert.equal(result.observations.temp_dry, undefined);
+    assert.match(result.observationErrors.temp_dry, /503/);
 });

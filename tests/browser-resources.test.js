@@ -3,6 +3,9 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { compile } from 'svelte/compiler';
 import { render } from 'svelte/server';
+import { load } from '../src/routes/+page.server.js';
+import { cities } from '../src/lib/cities.js';
+import { stations } from '../src/lib/stations.js';
 
 async function renderComponent(path, dev, props) {
   const source = await readFile(new URL(path, import.meta.url), 'utf8');
@@ -11,7 +14,7 @@ async function renderComponent(path, dev, props) {
   code = code.replace("import { dev } from '$app/environment';", `const dev = ${dev};`);
   code = code.replace(/import 'leaflet\/dist\/leaflet\.css';/, '');
   code = code.replace(/import (\w+) from '[^']+\.svelte';/g, 'const $1 = () => {};');
-  code = code.replace(/from '(\.\.\/[^']+\.js)'/g, (_, specifier) =>
+  code = code.replace(/from '(\.\.?\/[^']+\.js)'/g, (_, specifier) =>
     `from '${new URL(specifier, new URL(path, import.meta.url)).href}'`);
   code = code.replace(/from '(svelte(?:\/[^']+)?)'/g, (_, specifier) =>
     `from '${import.meta.resolve(specifier)}'`);
@@ -20,12 +23,13 @@ async function renderComponent(path, dev, props) {
 }
 
 const city = { id: 'aarhus', name: 'Aarhus', yrId: '2624652', lat: 56, lon: 10 };
+const station = stations['06072'];
 const climate = { date: '2026-12-19', maps: [{ id: '601', name: 'Nedbør', url: 'https://www.dmi.dk/map.png' }] };
 const destination = { name: 'Japan', places: [{ id: '1850147', name: 'Tokyo' }] };
 
 test('forsiden udelader direkte billeder i udvikling, men ikke i produktion', async () => {
   for (const dev of [true, false]) {
-    const body = await renderComponent('../src/routes/+page.svelte', dev, { data: { city, climate } });
+    const body = await renderComponent('../src/routes/+page.svelte', dev, { data: { city, climate, station } });
     for (const resource of ['/image/png/polarsat', '/image/png/Lufttryk', 'meteogram.svg', 'https://www.dmi.dk/map.png']) {
       assert.equal(body.includes(resource), !dev, resource);
     }
@@ -36,6 +40,34 @@ test('forsiden udelader direkte billeder i udvikling, men ikke i produktion', as
     }
     assert.match(body, /href="https:\/\/www\.yr\.no/);
   }
+});
+
+test('stationsvalg viser alle stationer og den tilknyttede by uden at forveksle prognose og måling', async () => {
+  const nav = await renderComponent('../src/lib/Navigation.svelte', false, {
+    city, station: stations['05135'], selectedStation: true
+  });
+  for (const item of Object.values(stations)) {
+    assert.ok(nav.includes(`/?station=${item.id}`));
+    assert.ok(nav.includes(item.name));
+  }
+  assert.match(nav, /station=05135" aria-current="page"/);
+  for (const item of Object.values(stations)) {
+    const data = load({ url: new URL(`http://localhost/?station=${item.id}`) });
+    assert.equal(data.station.id, item.id);
+    assert.equal(data.city.id, item.cityId);
+    assert.equal(data.selectedStation, true);
+  }
+  const data = load({ url: new URL('http://localhost/?station=05135') });
+  const body = await renderComponent('../src/routes/+page.svelte', false, { data });
+  assert.match(body, /Observationer fra Grønbæk/);
+  assert.match(body, /Prognoser og kommuneværdier vises for Silkeborg/);
+  assert.match(body, /Stationer måler ikke nødvendigvis alle parametre/);
+  for (const city of Object.values(cities)) {
+    assert.ok(load({ url: new URL(`http://localhost/?city=${city.id}`) }).station);
+  }
+  assert.equal(load({ url: new URL('http://localhost/?city=sparkaer') }).station.id, '06069');
+  assert.throws(() => load({ url: new URL('http://localhost/?station=invalid') }), { status: 404 });
+  assert.throws(() => load({ url: new URL('http://localhost/?station=06072&station=06039') }), { status: 404 });
 });
 
 test('rejsesiderne viser besked i udvikling og meteogram i produktion', async () => {
@@ -56,4 +88,33 @@ test('radaren bevarer den lokale MET-visning og skjuler eksterne kort i udviklin
     assert.equal(body.includes('DMI’s radarbillede er ikke tilgængeligt i udviklingstilstand'), dev);
     assert.match(body, /src="\/api\/nordic-radar"/);
   }
+});
+
+test('timegrafen viser gemte prognoser, afvigelser og manglende historik', async (t) => {
+  t.mock.method(Date, 'now', () => Date.parse('2026-12-19T14:30:00Z'));
+  const time = '2026-12-19T13:00:00.000Z';
+  const actual = { from: time, to: '2026-12-19T14:00:00.000Z', value: 3 };
+  const props = {
+    city, sources: [{ id: 'met', label: 'MET Norway', points: [{ time: '2026-12-19T14:00:00Z', temperature: 4 }] }],
+    climate: { mean_temp: { data: { points: [actual] } } },
+    historicalForecast: [{
+      time, temperature: 5, precipitation: null, windSpeed: null,
+      contributors: { temperature: { count: 1, source: 'met' } },
+      sourceTimes: [{ source: 'met', savedAt: '2026-12-19T12:15:00Z', temperature: 5, precipitation: null, windSpeed: null }]
+    }],
+    forecastErrors: []
+  };
+  const body = await renderComponent('../src/lib/TodayTomorrow.svelte', false, props);
+  assert.match(body, /Temperatur, gemt prognose/);
+  assert.match(body, /historical-temperature-line/);
+  assert.match(body, /MET Norway, gemt/);
+  assert.match(body, /afvigelse \+2\.0 °C/);
+  assert.match(body, /title="MET Norway:/);
+  assert.match(body, /Kommuneværdi/);
+  const empty = await renderComponent('../src/lib/TodayTomorrow.svelte', false, { ...props, historicalForecast: [] });
+  assert.match(empty, /Ingen gemte prognoser fra før dagens afsluttede timer/);
+  const unavailable = await renderComponent('../src/lib/TodayTomorrow.svelte', false, {
+    ...props, historicalForecast: [], historicalError: 'Historik utilgængelig'
+  });
+  assert.match(unavailable, /Gemte prognoser kunne ikke hentes: Historik utilgængelig/);
 });

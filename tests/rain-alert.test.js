@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { PNG } from 'pngjs';
+import { createDmiCapabilitiesClient } from '../src/lib/server/dmi-capabilities.js';
 import { containsRain, createRainAlertClient } from '../src/lib/server/rain-alert.js';
 
 const start = Date.parse('2026-12-19T14:45:00Z');
@@ -23,6 +24,17 @@ function image(color) {
 const dry = image([225, 237, 240, 255]);
 const wet = image([22, 225, 206, 255]);
 
+function createClient(fetchImpl, now) {
+  const getCapabilities = createDmiCapabilitiesClient({
+    fetchImpl, now, archive: { save: async () => {} },
+    cache: async (_key, load) => {
+      try { return { data: await load({ setMinimumDelay() {} }) }; }
+      catch (error) { return { error: error.message }; }
+    }
+  });
+  return createRainAlertClient(fetchImpl, now, { getCapabilities });
+}
+
 test('genkender DMI-nedbørsfarve uden at forveksle havfarven med nedbør', () => {
   assert.equal(containsRain(dry), false);
   assert.equal(containsRain(wet), true);
@@ -34,7 +46,7 @@ test('genkender DMI-nedbørsfarve uden at forveksle havfarven med nedbør', () =
 
 test('advarer ved det første fremtidige kort med regn og deler cache', async () => {
   let calls = 0;
-  const client = createRainAlertClient(async (url) => {
+  const client = createClient(async (url) => {
     calls++;
     if (url.searchParams.get('REQUEST') === 'GetCapabilities') return new Response(capabilities());
     assert.equal(url.searchParams.get('LAYERS'), 'nowcast_radar');
@@ -55,7 +67,7 @@ test('advarer ved det første fremtidige kort med regn og deler cache', async ()
 
 test('undersøger alle tilgængelige tidspunkter når der ikke registreres nedbør', async () => {
   const inspected = [];
-  const client = createRainAlertClient(async (url) => {
+  const client = createClient(async (url) => {
     if (url.searchParams.get('REQUEST') === 'GetCapabilities') return new Response(capabilities());
     inspected.push(Date.parse(url.searchParams.get('TIME')));
     return new Response(dry, { headers: { 'content-type': 'image/png' } });
@@ -68,7 +80,7 @@ test('undersøger alle tilgængelige tidspunkter når der ikke registreres nedb�
 });
 
 test('giver eksplicit besked når kun en del af fremskrivningen kan undersøges', async () => {
-  const client = createRainAlertClient(async (url) => {
+  const client = createClient(async (url) => {
     if (url.searchParams.get('REQUEST') === 'GetCapabilities') return new Response(capabilities());
     if (Date.parse(url.searchParams.get('TIME')) === start + 600_000) {
       return new Response('unavailable', { status: 503 });
@@ -82,8 +94,35 @@ test('giver eksplicit besked når kun en del af fremskrivningen kan undersøges'
 });
 
 test('afviser gamle eller ufuldstændige prognoser', async () => {
-  const stale = createRainAlertClient(async () => new Response(capabilities(times, '2026-12-19T14:00:00Z')), () => start);
+  const stale = createClient(async () => new Response(capabilities(times, '2026-12-19T14:00:00Z')), () => start);
   await assert.rejects(stale(), /for gammel/);
-  const missing = createRainAlertClient(async () => new Response(capabilities(times.filter((_, i) => i !== 2))), () => start);
+  const missing = createClient(async () => new Response(capabilities(times.filter((_, i) => i !== 2))), () => start);
   await assert.rejects(missing(), /ufuldstændig/);
+});
+
+test('afviser forældede radartider fra capabilities-cache uden at hente dem igen', async () => {
+  let time = start;
+  let requests = 0;
+  const ref = new Date(start - 20 * 60_000).toISOString();
+  const extended = Array.from({ length: 19 }, (_, i) => new Date(start + i * 300_000).toISOString());
+  const fetchImpl = async (url) => {
+    if (url.searchParams.get('REQUEST') === 'GetCapabilities') {
+      requests++;
+      return new Response(capabilities(extended, ref));
+    }
+    return new Response(wet, { headers: { 'content-type': 'image/png' } });
+  };
+  let cached;
+  const getCapabilities = createDmiCapabilitiesClient({
+    fetchImpl, now: () => time, archive: { save: async () => {} },
+    cache: async (_key, load) => {
+      if (!cached) cached = { data: await load({ setMinimumDelay() {} }) };
+      return cached;
+    }
+  });
+  const client = createRainAlertClient(fetchImpl, () => time, { getCapabilities });
+  await client();
+  time += 11 * 60_000;
+  await assert.rejects(client(), /for gammel/);
+  assert.equal(requests, 1);
 });

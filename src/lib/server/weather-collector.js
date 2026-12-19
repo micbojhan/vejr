@@ -1,8 +1,10 @@
 import path from 'node:path';
 import { cities } from '../cities.js';
+import { stations } from '../stations.js';
 import { collectAdditionalCityFeeds, collectAdditionalGlobalFeeds } from './additional-weather-feeds.js';
 import { createDmiSiteCache } from './dmi-site-cache.js';
 import { collectDmiClimateDetails, getDmiClimate } from './dmi-climate.js';
+import { dmiMapAreas, dmiMapClient, newDmiMapIds } from './dmi-map.js';
 import { getDmiSite } from './dmi-site.js';
 import { fetchDmiForecast } from './dmi-forecast.js';
 import { fetchKnmiForecast, fetchUkmoForecast } from './european-forecasts.js';
@@ -25,6 +27,7 @@ const pause = (milliseconds) => new Promise((resolve) => setTimeout(resolve, mil
 
 export function createWeatherCollector({
   places = Object.values(cities),
+  stationPlaces = Object.values(stations),
   cache = createDmiSiteCache({ directory: path.resolve('.env.weather-collector-cache') }),
   clients = {
     collectAdditionalCityFeeds, collectAdditionalGlobalFeeds, collectDmiClimateDetails,
@@ -41,6 +44,10 @@ export function createWeatherCollector({
     if (failures.length) throw new AggregateError(failures, 'Vejrhistorikken kunne ikke ryddes op');
   },
   snapshotCached = () => rawWeatherHistory.snapshotLatest(),
+  mapEnabled = true,
+  mapClient = dmiMapClient,
+  nextMapLocation = () => rawWeatherHistory.nextDmiMapLocation(newDmiMapIds),
+  mapSpacing = 5_000,
   wait = pause,
   spacing = 1_000,
   random = Math.random,
@@ -117,14 +124,17 @@ export function createWeatherCollector({
     if (errors.length) throw new Error(errors.join('; '));
   }
 
-  async function collectStation(city) {
-    const result = await clients.fetchDmiObservations();
+  async function collectStation(station) {
+    const result = await clients.fetchDmiObservations(station.id, { wait, spacing, random });
     const hasObservation = Object.values(result.observations).some((observation) =>
       Number.isFinite(Date.parse(observation?.observed)) && Number.isFinite(observation?.value));
-    if (!hasObservation) throw new Error('DMI Ødum indeholder ingen gyldige observationer');
-    await saveData(city, { observations: [{
-      source: 'dmi-odum-06072', observations: result.observations, sourceRetrievedAt: result.updatedAt
+    if (!hasObservation) throw new Error(`DMI station ${station.id} indeholder ingen gyldige observationer${result.observationError ? `: ${result.observationError}` : ''}`);
+    const failures = await save({ observations: [{
+      source: station.id === '06072' ? 'dmi-odum-06072' : `dmi-station-${station.id}`,
+      observations: result.observations, sourceRetrievedAt: result.updatedAt
     }] });
+    if (failures.length) throw new Error(`Lagring mislykkedes: ${failures.join(', ')}`);
+    if (result.observationError) throw new Error(result.observationError);
   }
 
   const jobs = [
@@ -165,7 +175,8 @@ export function createWeatherCollector({
         logger.error('Kunne ikke slette gammel vejrhistorik:', error);
       }
       const scheduled = places.length ? [
-        ['collector-odum', () => collectStation(places[0])],
+        ...[...new Map(stationPlaces.map((station) => [station.id, station])).values()]
+          .map((station) => [station.id === '06072' ? 'collector-odum' : `collector-station-${station.id}`, () => collectStation(station)]),
         ['collector-radar', () => clients.fetchRadarTimeline()],
         ['collector-additional', () => clients.collectAdditionalGlobalFeeds()]
       ] : [];
@@ -174,15 +185,38 @@ export function createWeatherCollector({
           scheduled.push([`collector-${city.id}-${name}`, () => collect(city)]);
         }
       }
+      if (places.length && mapEnabled) {
+        for (const [index, area] of dmiMapAreas.entries()) {
+          scheduled.push([`collector-dmi-map-area-${index + 1}`, () => mapClient.area(area), true]);
+        }
+        scheduled.push(['collector-dmi-map-capabilities', async () => {
+          try {
+            await mapClient.capabilities();
+          } catch (error) {
+            logger.error(`Vejrindsamling collector-dmi-map-capabilities: ${error instanceof Error ? error.message : String(error)}`);
+          }
+        }, true, true]);
+        for (let i = 0; i < Math.min(20, newDmiMapIds.length); i++) {
+          scheduled.push(['collector-dmi-map-rotation', async () => {
+            try {
+              const id = await nextMapLocation();
+              await runJob(`collector-dmi-map-forecast-${id}`, () => mapClient.forecast(id));
+            } catch (error) {
+              logger.error('Vejrindsamling DMI kortrotation kunne ikke gennemføres:', error);
+            }
+          }, true, true]);
+        }
+      }
       for (let i = scheduled.length - 1; i > 0; i--) {
         const index = Math.floor(random() * (i + 1));
         [scheduled[i], scheduled[index]] = [scheduled[index], scheduled[i]];
       }
-      for (const [key, run] of scheduled) {
+      for (const [key, run, mapJob, direct] of scheduled) {
         if (stopped) return true;
-        if (spacing > 0) await wait(spacing * (1 + random() * 2));
+        const delay = mapJob ? Math.max(spacing, mapSpacing) : spacing;
+        if (delay > 0) await wait(delay * (1 + random() * 2));
         if (stopped) return true;
-        await runWithLiveWeather(() => runJob(key, run));
+        await runWithLiveWeather(() => direct ? run() : runJob(key, run));
       }
       if (!stopped && places.length) {
         try {

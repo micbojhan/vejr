@@ -26,6 +26,9 @@ test('alle prognoser bruger den valgte by og caches adskilt', async (t) => {
   t.mock.method(forecastHistory, 'saveForecast', async () => {});
   t.mock.method(forecastHistory, 'saveObservations', async () => {});
   const saveRaw = t.mock.method(rawWeatherHistory, 'save', async () => {});
+  t.mock.method(rawWeatherHistory, 'latest', async () => ({
+    payloadJson: '{"features":[]}', fetchedAt: '2026-12-19T12:00:00Z'
+  }));
   const originalFetch = globalThis.fetch;
   t.after(() => { globalThis.fetch = originalFetch; });
   const requests = [];
@@ -66,7 +69,7 @@ test('alle prognoser bruger den valgte by og caches adskilt', async (t) => {
     assert.deepEqual(models.map((url) => url.searchParams.get('models')).sort(),
       ['dmi_harmonie_arome_europe', 'dwd_icon_seamless']);
   }
-  assert.equal(requests.filter((url) => url.host === 'opendataapi.dmi.dk').length, 8);
+  assert.equal(requests.filter((url) => url.host === 'opendataapi.dmi.dk').length, 0);
   const count = requests.length;
   assert.equal((await weather(event())).status, 200);
   assert.equal((await longForecast(event())).status, 200);

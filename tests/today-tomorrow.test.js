@@ -61,3 +61,39 @@ test('tegner kommuneværdier og prognoser som separate temperatur- og vindkurver
   assert.equal(chart.actualTemperature.path.match(/L/g).length, 1);
   assert.equal(chart.forecastWind.path.match(/L/g).length, 1);
 });
+
+test('tegner gemte prognoser oven på kommuneværdier uden at skjule afvigelser', () => {
+  const chart = makeTodayTomorrowChart([
+    { time: '2026-12-19T13:00:00Z', kind: 'actual', temperature: 4, precipitation: 0, windSpeed: 3,
+      historical: { temperature: 20, precipitation: 2, windSpeed: 10,
+        sourceTimes: [{ source: 'yr', temperature: 25, windSpeed: 12 }, { source: 'met', temperature: null, windSpeed: null }] } },
+    { time: '2026-12-19T14:00:00Z', kind: 'actual', temperature: 5, precipitation: null, windSpeed: 4,
+      historical: { temperature: null, precipitation: null, windSpeed: 0 } },
+    { time: '2026-12-19T15:00:00Z', kind: 'forecast', temperature: 6, precipitation: 1, windSpeed: 5 }
+  ]);
+  assert.equal(chart.historicalTemperature.markers.length, 1);
+  assert.equal(chart.historicalWind.markers.length, 2);
+  assert.equal(chart.historicalWind.markers[1].value, 0);
+  assert.ok(chart.temperatureTicks[0] > 25);
+  assert.ok(chart.windTicks[0] >= 12);
+  assert.ok(chart.rainTicks[0] >= 2);
+  const actualRain = chart.rain.find((bar) => bar.kind === 'actual');
+  const historicalRain = chart.rain.find((bar) => bar.kind === 'historical');
+  assert.equal(actualRain.value, 0);
+  assert.equal(historicalRain.value, 2);
+  assert.ok(actualRain.x < historicalRain.x);
+  assert.equal(chart.forecastTemperature.markers.length, 1);
+  assert.deepEqual(chart.historicalSources.map(({ id }) => id), ['yr']);
+  assert.equal(chart.historicalSources[0].temperature.markers[0].value, 25);
+});
+
+test('afbryder historiske kurver ved manglende eller adskilte timer', () => {
+  const chart = makeTodayTomorrowChart([
+    { time: '2026-12-19T12:00:00Z', kind: 'actual', historical: { temperature: 1 } },
+    { time: '2026-12-19T13:00:00Z', kind: 'actual' },
+    { time: '2026-12-19T14:00:00Z', kind: 'actual', historical: { temperature: 2 } },
+    { time: '2026-12-19T16:00:00Z', kind: 'actual', historical: { temperature: 3 } }
+  ]);
+  assert.equal(chart.historicalTemperature.path.match(/M/g).length, 3);
+  assert.equal(chart.historicalTemperature.path.includes('L'), false);
+});
