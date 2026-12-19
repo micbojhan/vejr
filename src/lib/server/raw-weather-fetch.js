@@ -99,7 +99,10 @@ function identity(input, strict = false) {
       /^\/v2\/(metObs|oceanObs)\/collections\/station\/items$/.test(pathname)) {
     const type = pathname.split('/')[2];
     if (params.getAll('status').length !== 1 || params.get('status') !== 'Active' ||
-        params.getAll('datetime').length !== 1 || !Number.isFinite(Date.parse(params.get('datetime')))) return undefined;
+        params.getAll('datetime').length !== 1 || !Number.isFinite(Date.parse(params.get('datetime'))) ||
+        params.getAll('limit').length !== 1 || params.get('limit') !== '1000' ||
+        params.getAll('api_key').length > 1 ||
+        [...params.keys()].some((key) => !['status', 'datetime', 'limit', 'offset', 'api_key'].includes(key))) return undefined;
     const offsets = params.getAll('offset');
     if (offsets.length > 1 || (offsets.length && !/^\d+$/.test(offsets[0]))) {
       throw new Error('Invalid DMI station metadata page offset');

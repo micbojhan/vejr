@@ -135,6 +135,9 @@
     {#if selectedPeriod === 'centered' && actualHistoryLoading}<p role="status">Henter gemte målinger...</p>{/if}
     {#if selectedPeriod === 'centered' && actualHistoryError}<p class="notice" role="status">Målehistorik kunne ikke hentes: {actualHistoryError}</p>{/if}
     {#if selectedPeriod === 'centered'}
+      {#if actualHistory && !actualHistory.sources.some((source) => source.points.length)}
+        <p class="notice" role="status">Ingen stationsmålinger eller kommuneværdier i det tilgængelige tidsrum.</p>
+      {/if}
       {#each actualHistory?.errors ?? [] as actualError}
         <p class="notice" role="status">{actualError}</p>
       {/each}
@@ -211,7 +214,7 @@
                     <path d={line.path} class="forecast-line" stroke={line.color} />
                     {#each line.points as point (point.time)}
                       <circle cx={point.x} cy={point.y} r={line.id === 'average' ? 3 : line.id === 'yr' || line.id === 'dmi' ? 2.5 : 1.8} fill={line.color}>
-                        <title>{line.label}: {dateTime(point.time)} – {number(point.value)} {chart.unit}{point.savedAt ? ` · gemt ${dateTime(point.savedAt)}` : ''}</title>
+                        <title>{line.label}: {dateTime(point.time)} – {number(point.value)} {chart.unit}{point.detail ? ` · ${point.detail}` : ''}{point.savedAt ? ` · gemt ${dateTime(point.savedAt)}` : ''}</title>
                       </circle>
                     {/each}
                   </g>
