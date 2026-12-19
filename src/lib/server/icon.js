@@ -1,0 +1,58 @@
+import { cities } from '../cities.js';
+import { parseOpenMeteoPoints } from './open-meteo-points.js';
+import { openMeteoHourlyVariables, openMeteoDailyVariables } from './open-meteo-forecast.js';
+import { fetchArchivedWeather } from './raw-weather-fetch.js';
+
+const cacheDuration = 30 * 60 * 1000;
+
+export function createIconClient(fetchImpl = fetchArchivedWeather, now = () => Date.now()) {
+  const cache = new Map();
+  const pending = new Map();
+
+  return async function fetchIconForecast(city = cities.aarhus) {
+    const key = `${city.lat},${city.lon}`;
+    const cached = cache.get(key);
+    if (cached && now() - cached.cachedAt < cacheDuration) return cached.data;
+    if (pending.has(key)) return pending.get(key);
+
+    const request = (async () => {
+      const url = new URL('https://api.open-meteo.com/v1/forecast');
+      url.search = new URLSearchParams({
+        latitude: String(city.lat),
+        longitude: String(city.lon),
+        hourly: openMeteoHourlyVariables,
+        daily: openMeteoDailyVariables,
+        models: 'dwd_icon_seamless',
+        temperature_unit: 'celsius',
+        precipitation_unit: 'mm',
+        wind_speed_unit: 'ms',
+        timeformat: 'unixtime',
+        timezone: 'UTC',
+        forecast_days: '16'
+      });
+
+      const response = await fetchImpl(url, {
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(20_000)
+      });
+      if (!response.ok) {
+        throw new Error(`Open-Meteo svarede med HTTP ${response.status}`);
+      }
+
+      const data = await response.json();
+      const points = parseOpenMeteoPoints(data);
+      const result = { points, retrievedAt: new Date(now()).toISOString() };
+      cache.set(key, { data: result, cachedAt: now() });
+      return result;
+    })();
+
+    pending.set(key, request);
+    try {
+      return await request;
+    } finally {
+      pending.delete(key);
+    }
+  };
+}
+
+export const fetchIconForecast = createIconClient();

@@ -1,0 +1,117 @@
+export const forecastMetrics = [
+  { key: 'temperature', label: 'Temperatur', unit: '°C' },
+  { key: 'apparentTemperature', label: 'Føles som', unit: '°C' },
+  { key: 'precipitation', label: 'Nedbør næste time', unit: 'mm' },
+  { key: 'windSpeed', label: 'Vindhastighed', unit: 'm/s' },
+  { key: 'cloudCover', label: 'Skydække', unit: '%' },
+  { key: 'humidity', label: 'Luftfugtighed', unit: '%' },
+  { key: 'pressure', label: 'Lufttryk ved havniveau', unit: 'hPa' }
+];
+
+export function createForecastSources({
+  yrForecast, metForecast, metModelForecast, iconForecast,
+  dmiForecast, dmiModelForecast, knmiForecast, ukmoForecast
+} = {}) {
+  return [
+    ...(yrForecast?.length ? [{ id: 'yr', label: 'Yr', color: '#f285a7', points: yrForecast }] : []),
+    ...(metForecast?.length ? [{ id: 'met', label: 'MET Norway', color: '#68c6ff', points: metForecast, duplicateOf: ['yr'] }] : []),
+    ...(metModelForecast?.length ? [{ id: 'met-model', label: 'MET Nordic', color: '#6edcb5', points: metModelForecast, duplicateOf: ['yr', 'met'] }] : []),
+    ...(iconForecast?.length ? [{ id: 'icon', label: 'DWD ICON', color: '#ffb861', points: iconForecast }] : []),
+    ...(dmiForecast?.length ? [{ id: 'dmi', label: 'DMI', color: '#b294ff', points: dmiForecast }] : []),
+    ...(dmiModelForecast?.length ? [{ id: 'dmi-model', label: 'DMI HARMONIE', color: '#e68cff', points: dmiModelForecast, duplicateOf: ['dmi'] }] : []),
+    ...(knmiForecast?.length ? [{ id: 'knmi', label: 'KNMI HARMONIE', color: '#f0d264', points: knmiForecast }] : []),
+    ...(ukmoForecast?.length ? [{ id: 'ukmo', label: 'Met Office', color: '#ff806e', points: ukmoForecast }] : [])
+  ];
+}
+
+export function combineForecasts(sources, now = Date.now(), end = Math.floor(now / 3_600_000) * 3_600_000 + 24 * 3_600_000) {
+  const start = Math.floor(now / 3_600_000) * 3_600_000;
+  const sourcePoints = sources.map((source) => ({
+    id: source.id,
+    duplicateOf: source.duplicateOf ?? [],
+    points: new Map(source.points.flatMap((point) => {
+      const time = Date.parse(point.time);
+      return Number.isFinite(time) && time % 3_600_000 === 0 && time >= start && time < end
+        ? [[time, point]]
+        : [];
+    }))
+  }));
+  const times = [...new Set(sourcePoints.flatMap((source) => [...source.points.keys()]))].sort((a, b) => a - b);
+
+  return times.map((time) => {
+    const values = Object.fromEntries(sourcePoints.map((source) => {
+      const point = source.points.get(time);
+      return [source.id, point ? { ...point } : null];
+    }));
+    const average = {};
+    for (const { key } of forecastMetrics) {
+      for (const source of sourcePoints) {
+        const value = values[source.id]?.[key];
+        if (!Number.isFinite(value)) continue;
+        if (source.duplicateOf.some((id) => sourcePoints.find((other) => other.id === id)?.points.get(time)?.[key] === value)) {
+          values[source.id][key] = null;
+        }
+      }
+      const numbers = sourcePoints
+        .map((source) => values[source.id]?.[key])
+        .filter((value) => Number.isFinite(value));
+      average[key] = numbers.length >= 2 ? numbers.reduce((sum, value) => sum + value, 0) / numbers.length : null;
+    }
+    return { time: new Date(time).toISOString(), values, average };
+  });
+}
+
+export function makeForecastGraph(rows, sources, metric) {
+  const series = [
+    ...sources.map((source) => ({ id: source.id, label: source.label, color: source.color })),
+    { id: 'average', label: 'Gennemsnit', color: '#ffffff' }
+  ];
+  const values = rows.flatMap((row) => series.map((source) =>
+    source.id === 'average' ? row.average[metric] : row.values[source.id]?.[metric]
+  )).filter((value) => Number.isFinite(value));
+  if (values.length === 0) return null;
+
+  let minimum = ['cloudCover', 'humidity', 'precipitation', 'windSpeed'].includes(metric) ? 0 : Math.min(...values);
+  let maximum = ['cloudCover', 'humidity'].includes(metric) ? 100 : Math.max(...values);
+  if (minimum === maximum) maximum = minimum + 1;
+  if (['temperature', 'apparentTemperature', 'pressure'].includes(metric)) {
+    const padding = Math.max((maximum - minimum) * 0.1, 0.5);
+    minimum -= padding;
+    maximum += padding;
+  }
+
+  const ticks = Array.from({ length: 5 }, (_, index) => {
+    const value = maximum - (maximum - minimum) * index / 4;
+    return { value, y: 15 + index * 35 };
+  });
+  const firstTime = Date.parse(rows[0].time);
+  const lastTime = Date.parse(rows[rows.length - 1].time);
+  const xForTime = (time) => lastTime === firstTime ? 60 : 60 + (Date.parse(time) - firstTime) * 900 / (lastTime - firstTime);
+  const timeTicks = rows
+    .filter((row, index) => index % 4 === 0 || index === rows.length - 1)
+    .map((row) => ({ time: row.time, x: xForTime(row.time) }));
+  const lines = series.map((source) => {
+    let path = '';
+    let drawing = false;
+    let previousTime;
+    const points = [];
+    rows.forEach((row) => {
+      const value = source.id === 'average' ? row.average[metric] : row.values[source.id]?.[metric];
+      if (!Number.isFinite(value)) {
+        drawing = false;
+        return;
+      }
+      const time = Date.parse(row.time);
+      if (previousTime !== undefined && time - previousTime > 3_600_000) drawing = false;
+      const x = xForTime(row.time);
+      const y = 15 + (maximum - value) * 140 / (maximum - minimum);
+      path += `${drawing ? ' L' : ' M'}${x.toFixed(2)},${y.toFixed(2)}`;
+      drawing = true;
+      previousTime = time;
+      points.push({ x, y, value, time: row.time });
+    });
+    return { ...source, path: path.trim(), points };
+  });
+
+  return { ticks, timeTicks, lines };
+}

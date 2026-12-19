@@ -1,0 +1,463 @@
+<script>
+  import { onMount } from 'svelte';
+  import DmiOverview from '../lib/DmiOverview.svelte';
+  import DmiClimate from '../lib/DmiClimate.svelte';
+  import ForecastCharts from '../lib/ForecastCharts.svelte';
+  import Navigation from '../lib/Navigation.svelte';
+  import RadarOverview from '../lib/RadarOverview.svelte';
+  import RainAlert from '../lib/RainAlert.svelte';
+  import TodayTomorrow from '../lib/TodayTomorrow.svelte';
+  import YrOverview from '../lib/YrOverview.svelte';
+  import { createForecastSources } from '../lib/forecast-comparison.js';
+
+  let { data } = $props();
+  let city = $derived(data.city);
+  let weather = $state(null);
+  let error = $state(null);
+  let longForecast = $state(null);
+  let longForecastError = $state(null);
+  let iconForecast = $state(null);
+  let iconError = $state(null);
+  let iconLoading = $state(true);
+  let dmiSite = $state(null);
+  let dmiError = $state(null);
+  let dmiLoading = $state(true);
+  let yrSite = $state(null);
+  let yrError = $state(null);
+  let yrLoading = $state(true);
+  let dmiModel = $state(null);
+  let dmiModelError = $state(null);
+  let dmiModelLoading = $state(true);
+  let metModel = $state(null);
+  let metModelError = $state(null);
+  let metModelLoading = $state(true);
+  let europeanForecasts = $state(null);
+  let europeanError = $state(null);
+  let europeanLoading = $state(true);
+  let climate = $state(null);
+  let climateError = $state(null);
+  let climateLoading = $state(true);
+  let historyErrors = $derived([
+    weather?.historyError, yrSite?.historyError, dmiSite?.historyError, iconForecast?.historyError,
+    metModel?.historyError, dmiModel?.historyError, europeanForecasts?.historyError, climate?.historyError
+  ].filter(Boolean));
+  let forecastSources = $derived(createForecastSources({
+    yrForecast: yrSite?.forecast?.data?.points,
+    metForecast: weather?.forecastExtended ?? weather?.forecast,
+    metModelForecast: metModel?.points,
+    iconForecast: iconForecast?.points,
+    dmiForecast: dmiSite?.forecast?.data?.points,
+    dmiModelForecast: dmiModel?.points,
+    knmiForecast: europeanForecasts?.knmi?.data?.points,
+    ukmoForecast: europeanForecasts?.ukmo?.data?.points
+  }));
+  let forecastLoading = $derived((!weather && !error) || yrLoading || dmiLoading || iconLoading ||
+    dmiModelLoading || metModelLoading || europeanLoading);
+  let forecastErrors = $derived([
+    error && `MET Norway: ${error}`,
+    (yrError || yrSite?.forecast?.error) && `Yr: ${yrError || yrSite.forecast.error}`,
+    (dmiError || dmiSite?.forecast?.error) && `DMI: ${dmiError || dmiSite.forecast.error}`,
+    iconError && `DWD ICON: ${iconError}`,
+    metModelError && `MET Nordic: ${metModelError}`,
+    dmiModelError && `DMI HARMONIE: ${dmiModelError}`,
+    europeanError && `Europæiske modeller: ${europeanError}`,
+    europeanForecasts?.knmi?.error && `KNMI: ${europeanForecasts.knmi.error}`,
+    europeanForecasts?.ukmo?.error && `Met Office: ${europeanForecasts.ukmo.error}`
+  ].filter(Boolean));
+  let failedMaps = $state([]);
+
+  const formatNumber = (value, decimals = 1) =>
+    value === null || value === undefined ? '--' : Number(value).toFixed(decimals);
+
+  function formatObserved(observation) {
+    if (!observation?.observed) return 'Ingen aktuel måling';
+    return `Målt ${new Date(observation.observed).toLocaleString('da-DK', {
+      timeZone: 'Europe/Copenhagen',
+      day: 'numeric',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit'
+    })}`;
+  }
+
+  function formatPeriod(value) {
+    return new Date(value).toLocaleString('da-DK', {
+      timeZone: 'Europe/Copenhagen',
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit'
+    });
+  }
+
+  function scrollHourlyForecast(event) {
+    const region = event.currentTarget;
+    if (region.scrollWidth <= region.clientWidth) return;
+    if (event.key === 'ArrowRight') region.scrollLeft += 120;
+    else if (event.key === 'ArrowLeft') region.scrollLeft -= 120;
+    else if (event.key === 'Home') region.scrollLeft = 0;
+    else if (event.key === 'End') region.scrollLeft = region.scrollWidth;
+    else return;
+    event.preventDefault();
+  }
+
+  onMount(() => {
+    async function loadWeather() {
+      try {
+        const response = await fetch(`/api/weather?city=${encodeURIComponent(city.id)}`);
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+        weather = data;
+      } catch (cause) {
+        error = cause instanceof Error ? cause.message : 'Ukendt fejl';
+      }
+    }
+
+    async function loadLongForecast() {
+      try {
+        const response = await fetch(`/api/long-forecast?city=${encodeURIComponent(city.id)}`);
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
+        longForecast = result;
+      } catch (cause) {
+        longForecastError = cause instanceof Error ? cause.message : 'Ukendt fejl';
+      }
+    }
+
+    async function loadIconForecast() {
+      try {
+        const response = await fetch(`/api/icon-forecast?city=${encodeURIComponent(city.id)}`);
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
+        iconForecast = result;
+      } catch (cause) {
+        iconError = cause instanceof Error ? cause.message : 'Ukendt fejl';
+      } finally {
+        iconLoading = false;
+      }
+    }
+
+    async function loadDmiSite() {
+      try {
+        const response = await fetch(`/api/dmi-site?city=${encodeURIComponent(city.id)}`);
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
+        dmiSite = result;
+      } catch (cause) {
+        dmiError = cause instanceof Error ? cause.message : 'Ukendt fejl';
+      } finally {
+        dmiLoading = false;
+      }
+    }
+
+    async function loadDmiModel() {
+      try {
+        const response = await fetch(`/api/dmi-forecast?city=${encodeURIComponent(city.id)}`);
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
+        dmiModel = result;
+      } catch (cause) {
+        dmiModelError = cause instanceof Error ? cause.message : 'Ukendt fejl';
+      } finally {
+        dmiModelLoading = false;
+      }
+    }
+
+    async function loadYrSite() {
+      try {
+        const response = await fetch(`/api/yr-site?city=${encodeURIComponent(city.id)}`);
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
+        yrSite = result;
+      } catch (cause) {
+        yrError = cause instanceof Error ? cause.message : 'Ukendt fejl';
+      } finally {
+        yrLoading = false;
+      }
+    }
+
+    async function loadMetModel() {
+      try {
+        const response = await fetch(`/api/met-model?city=${encodeURIComponent(city.id)}`);
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
+        metModel = result;
+      } catch (cause) {
+        metModelError = cause instanceof Error ? cause.message : 'Ukendt fejl';
+      } finally {
+        metModelLoading = false;
+      }
+    }
+
+    async function loadEuropeanForecasts() {
+      try {
+        const response = await fetch(`/api/european-forecasts?city=${encodeURIComponent(city.id)}`);
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
+        europeanForecasts = result;
+      } catch (cause) {
+        europeanError = cause instanceof Error ? cause.message : 'Ukendt fejl';
+      } finally {
+        europeanLoading = false;
+      }
+    }
+
+    async function loadClimate() {
+      try {
+        const response = await fetch(`/api/dmi-climate?city=${encodeURIComponent(city.id)}`);
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
+        climate = result;
+      } catch (cause) {
+        climateError = cause instanceof Error ? cause.message : 'Ukendt fejl';
+      } finally {
+        climateLoading = false;
+      }
+    }
+
+    loadWeather();
+    loadLongForecast();
+    loadIconForecast();
+    loadDmiSite();
+    loadYrSite();
+    loadDmiModel();
+    loadMetModel();
+    loadEuropeanForecasts();
+    loadClimate();
+  });
+</script>
+
+<svelte:head>
+  <title>Vejr i {city.name}</title>
+</svelte:head>
+
+<header>
+  <h1>Vejr i {city.name}</h1>
+  <p id="updated" role="status">
+    {#if error}
+      Kunne ikke hente vejrdata: {error}
+    {:else if weather}
+      Data hentet {new Date(weather.updatedAt).toLocaleString('da-DK', { timeZone: 'Europe/Copenhagen' })}
+    {:else}
+      Henter aktuelle data fra DMI...
+    {/if}
+  </p>
+  <Navigation {city} />
+</header>
+
+<main>
+  {#if city.id === 'aarhus'}
+    <RainAlert />
+  {:else}
+    <p>Regnadvarslen er kun tilgængelig for <a href="/">Aarhus</a>.</p>
+  {/if}
+  <div class="grid">
+    <article class="card full">
+      <div class="card-header">
+        <h2>Observationer fra Ødum</h2>
+        <small>DMI: Ødum, station 06072</small>
+      </div>
+      <div class="card-body observation-layout">
+        <div>
+          <div class="temperature">{formatNumber(weather?.observations.temp_dry?.value)} °C</div>
+          <p class="observation-time">{formatObserved(weather?.observations.temp_dry)}</p>
+          <p class="source-note">Målingerne er fra Ødum nord for Aarhus, ikke fra {city.name}. Observationer er rå målinger og kan afvige fra vejret lokalt.</p>
+        </div>
+        <div class="metrics">
+          <div class="metric"><span>Nedbør, seneste time</span><strong>{formatNumber(weather?.observations.precip_past1h?.value)} mm</strong><small>{formatObserved(weather?.observations.precip_past1h)}</small></div>
+          <div class="metric"><span>Vind</span><strong>{formatNumber(weather?.observations.wind_speed?.value)} m/s{weather?.observations.wind_dir?.value != null ? ` · ${formatNumber(weather.observations.wind_dir.value, 0)}°` : ''}</strong><small>{formatObserved(weather?.observations.wind_speed)}</small></div>
+          <div class="metric"><span>Vindstød, seneste time</span><strong>{formatNumber(weather?.observations.wind_gust_always_past1h?.value)} m/s</strong><small>{formatObserved(weather?.observations.wind_gust_always_past1h)}</small></div>
+          <div class="metric"><span>Luftfugtighed</span><strong>{formatNumber(weather?.observations.humidity?.value)} %</strong><small>{formatObserved(weather?.observations.humidity)}</small></div>
+          <div class="metric"><span>Lufttryk ved havniveau</span><strong>{formatNumber(weather?.observations.pressure_at_sea?.value)} hPa</strong><small>{formatObserved(weather?.observations.pressure_at_sea)}</small></div>
+          <div class="metric"><span>Dugpunkt</span><strong>{formatNumber(weather?.observations.temp_dew?.value)} °C</strong><small>{formatObserved(weather?.observations.temp_dew)}</small></div>
+        </div>
+      </div>
+    </article>
+
+    <div class="comparison">
+      <TodayTomorrow {city} sources={forecastSources} {climate} {climateLoading} {climateError} {forecastLoading} {forecastErrors} onchartkeydown={scrollHourlyForecast} />
+      <DmiClimate {city} {climate} loading={climateLoading} error={climateError} />
+    </div>
+
+    <div class="comparison">
+      <DmiOverview {city} site={dmiSite} loading={dmiLoading} error={dmiError} today={data.climate.date} />
+    </div>
+
+    <div class="comparison">
+      <YrOverview {city} site={yrSite} loading={yrLoading} error={yrError} />
+    </div>
+
+    <div class="comparison">
+      <ForecastCharts
+        {historyErrors}
+        {city}
+        sources={forecastSources}
+        metError={error}
+        yrError={yrError || yrSite?.forecast?.error}
+        {yrLoading}
+        {iconError}
+        {iconLoading}
+        dmiError={dmiError || dmiSite?.forecast?.error}
+        {dmiLoading}
+        {dmiModelError}
+        {dmiModelLoading}
+        {metModelError}
+        {metModelLoading}
+        knmiError={europeanForecasts?.knmi?.error}
+        ukmoError={europeanForecasts?.ukmo?.error}
+        {europeanError}
+        {europeanLoading}
+      />
+    </div>
+
+    <article class="card full">
+      <div class="card-header"><h2>21-dages prognose</h2><small>MET Norway</small></div>
+      <div class="card-body">
+        <p>Hver række dækker 24 timer fra det angivne tidspunkt i dansk tid. Langtidsprognoser er usikre; nedbørsrisikoen gælder mere end 0,5 mm.</p>
+        {#if longForecastError}
+          <div class="error" role="status">{longForecastError}</div>
+        {:else if !longForecast}
+          <div class="error">Henter langtidsprognose...</div>
+        {:else if longForecast.periods.length === 0}
+          <div class="error">Ingen langtidsprognose tilgængelig.</div>
+        {:else}
+          {#if longForecast.updatedAt}
+            <p>Prognose opdateret {formatPeriod(longForecast.updatedAt)}</p>
+          {/if}
+          <div class="forecast long-forecast">
+            {#each longForecast.periods as period (period.start)}
+              <article class="forecast-item">
+                <time datetime={period.start}>Fra {formatPeriod(period.start)}</time>
+                <strong>{formatNumber(period.minimum, 0)}–{formatNumber(period.maximum, 0)} °C</strong>
+                <span>Nedbør {formatNumber(period.precipitation)} mm</span>
+                <span>Nedbørsrisiko {formatNumber(period.precipitationProbability, 0)} %</span>
+                <span>Risiko for frost {formatNumber(period.frostProbability, 0)} %</span>
+              </article>
+            {/each}
+          </div>
+        {/if}
+      </div>
+    </article>
+
+    <article class="card full">
+      <div class="card-header"><h2>Vejrudsigt de kommende dage</h2><small>MET Norway</small></div>
+      <div class="card-body">
+        <p>Laveste og højeste temperatur blandt prognosens tidspunkter.</p>
+        <div class="forecast">
+          {#if error}
+            <div class="error">Prognosen kunne ikke hentes.</div>
+          {:else if !weather}
+            <div class="error">Henter prognose...</div>
+          {:else if weather.dailyForecast.length === 0}
+            <div class="error">Ingen prognose tilgængelig.</div>
+          {:else}
+            {#each weather.dailyForecast as day (day.date)}
+              <article class="forecast-item">
+                <time datetime={day.date}>{new Date(`${day.date}T12:00:00`).toLocaleDateString('da-DK', { weekday: 'short', day: 'numeric', month: 'short' })}</time>
+                <strong>{formatNumber(day.minimum, 0)}–{formatNumber(day.maximum, 0)} °C</strong>
+              </article>
+            {/each}
+          {/if}
+        </div>
+      </div>
+    </article>
+
+    <div class="comparison"><RadarOverview {city} /></div>
+
+    <article class="card wide">
+      <div class="card-header"><h2>Satellit</h2><small>DMI polar-satellit</small></div>
+      <img class="weather-image" src="https://www.dmi.dk/dmidk_byvejrWS/rest/image/png/polarsat" alt="DMI satellit" />
+    </article>
+
+    <article class="card">
+      <div class="card-header"><h2>Lufttrykskort</h2><small>DMI</small></div>
+      <img class="weather-image" src="https://www.dmi.dk/dmidk_byvejrWS/rest/image/png/Lufttryk" alt="DMI lufttrykskort" />
+    </article>
+
+    <article class="card full">
+      <div class="card-header"><h2>Meteogram</h2><small>Yr / Norsk Meteorologisk Institutt</small></div>
+      <img class="weather-image" src={`https://www.yr.no/nb/innhold/2-${city.yrId}/meteogram.svg`} alt={`Meteogram for ${city.name}`} />
+      <div class="card-body links">
+        <a href={`https://www.yr.no/nb/v%C3%A6rvarsel/daglig-tabell/2-${city.yrId}`}>Se hele vejrudsigten for {city.name} hos Yr</a>
+        {#if city.id === 'aarhus'}
+        <a href="https://www.yr.no/nb/v%C3%A6rvarsel/graf/2-2624652/Danmark/Region%20Midtjylland/Aarhus%20Kommune/%C3%85rhus">Vejrudsigt som graf hos Yr</a>
+        <a href="https://www.yr.no/nb/21-dagersvarsel/2-2624652/Danmark/Region%20Midtjylland/Aarhus%20Kommune/%C3%85rhus">21-dages prognose hos Yr</a>
+        <a href="https://www.yr.no/nb/detaljer/graf/2-2624652/Danmark/Region%20Midtjylland/Aarhus%20Kommune/%C3%85rhus">Detaljeret graf hos Yr</a>
+        <a href="https://www.yr.no/nb/utskrift/v%C3%A6rvarsel/2-2624652/Danmark/Region%20Midtjylland/%C3%85rhus/%C3%85rhus">Udskriv prognosen fra Yr (PDF)</a>
+        <a href="https://www.dmi.dk/lokation/show/DK/2624652/Aarhus/">DMI's vejrudsigt for Aarhus</a>
+        <a href="https://www.dmi.dk/lokationarkiv/show/DK/2624652/Aarhus/#arkiv">DMI's vejrarkiv for Aarhus</a>
+        <a href="https://vejr.tv2.dk/vejr/aarhus-2624652">TV 2 Vejrs prognose for Aarhus</a>
+        {/if}
+      </div>
+    </article>
+  </div>
+
+  <section class="climate">
+    <h2>Klimakort fra DMI</h2>
+    <p>Dagskort for <time datetime={data.climate.date}>{data.climate.date}</time>. Et kort kan mangle, hvis DMI endnu ikke har offentliggjort det.</p>
+    <div class="grid">
+      {#each data.climate.maps as map (map.id)}
+        <article class="card">
+          <div class="card-header"><h3>{map.name}</h3></div>
+          {#if failedMaps.includes(map.id)}
+            <div class="error" role="status">Kortet er ikke tilgængeligt fra DMI.</div>
+          {:else}
+            <img class="weather-image" src={map.url} alt={`${map.name} kort`} loading="lazy" onerror={() => failedMaps = [...failedMaps, map.id]} />
+          {/if}
+        </article>
+      {/each}
+    </div>
+  </section>
+  <footer>
+    <p>Observationer: DMI. Prognoser: Meteorologisk institutt (MET Norway), bearbejdet til time- og døgnvisning.
+      Data er udgivet under <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>;
+      se også <a href="https://api.met.no/doc/License">MET Norways datalicens</a> og
+      <a href="https://www.dmi.dk/friedata/dokumentation/terms-of-use">DMI's brugsvilkår</a>.</p>
+  </footer>
+</main>
+
+<style>
+  :global(:root) { color-scheme: dark; --bg: #07111f; --panel: #101d2f; --panel-2: #15273d; --border: #253a55; --text: #edf5ff; --muted: #9fb0c7; }
+  :global(*) { box-sizing: border-box; }
+  :global(body) { margin: 0; min-height: 100vh; font: 16px/1.45 Segoe UI, Arial, sans-serif; color: var(--text); background: linear-gradient(145deg, var(--bg), #0c2540); }
+  header { max-width: 1160px; margin: 0 auto; padding: 1.25rem 1.25rem .75rem; }
+  h1, h2, h3, p { margin-top: 0; }
+  h1 { margin-bottom: .25rem; }
+  header p { color: var(--muted); }
+  main { max-width: 1160px; margin: 0 auto; padding: 0 1.25rem 3rem; }
+  .grid { display: grid; grid-template-columns: repeat(12, 1fr); gap: 1rem; }
+  .card { grid-column: span 4; min-width: 0; overflow: hidden; border: 1px solid var(--border); border-radius: 14px; background: rgba(16, 29, 47, .96); box-shadow: 0 14px 38px rgba(0, 0, 0, .18); }
+  .card.wide { grid-column: span 8; }
+  .card.full { grid-column: 1 / -1; }
+  .comparison { grid-column: 1 / -1; min-width: 0; }
+  .card h2, .card h3 { margin: 0; }
+  .card-header { display: flex; align-items: center; justify-content: space-between; padding: .9rem 1rem; border-bottom: 1px solid var(--border); }
+  .card-header small { color: var(--muted); }
+  .card-body { padding: 1rem; }
+  .temperature { font-size: 4.5rem; line-height: 1; font-weight: 700; }
+  .observation-layout { display: grid; grid-template-columns: minmax(180px, 1fr) 3fr; gap: 1rem; }
+  .metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .75rem; }
+  .metric { padding: .75rem; border-radius: 10px; background: var(--panel-2); }
+  .metric span { display: block; color: var(--muted); font-size: .85rem; }
+  .metric strong { display: block; margin-top: .15rem; font-size: 1.25rem; }
+  .metric small, .observation-time, .source-note { color: var(--muted); font-size: .8rem; }
+  .observation-time { margin: .4rem 0 1rem; }
+  .source-note { margin: 1rem 0 0; }
+  .forecast { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(145px, 1fr); gap: .75rem; overflow-x: auto; padding-bottom: .25rem; }
+  .forecast-item { min-width: 110px; padding: .75rem; border-radius: 10px; background: var(--panel-2); text-align: center; }
+  .forecast-item time { display: block; color: var(--muted); font-size: .8rem; }
+  .forecast-item strong { display: block; margin: .3rem 0; font-size: 1.25rem; }
+  .forecast-item span { display: block; color: var(--muted); font-size: .8rem; }
+  .forecast:focus-visible { outline: 2px solid #a9d8ff; outline-offset: 3px; }
+  .weather-image { display: block; width: 100%; min-height: 240px; object-fit: contain; background: #edf4f7; }
+  .error { min-height: 120px; display: grid; place-items: center; color: var(--muted); text-align: center; }
+  .climate { margin-top: 2rem; }
+  .climate > p, .card-body > p { color: var(--muted); }
+  .links { display: flex; flex-wrap: wrap; gap: 1rem; }
+  .links a { color: #a9d8ff; }
+  footer { margin-top: 2rem; color: var(--muted); font-size: .85rem; }
+  footer a { color: #a9d8ff; }
+  @media (max-width: 900px) { .card, .card.wide { grid-column: span 6; } .card.full { grid-column: 1 / -1; } .observation-layout { grid-template-columns: 1fr; } .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 620px) { .card, .card.wide, .card.full { grid-column: 1 / -1; } .temperature { font-size: 3.5rem; } }
+</style>

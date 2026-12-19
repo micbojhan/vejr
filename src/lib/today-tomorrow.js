@@ -1,0 +1,105 @@
+const dateFormatter = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Europe/Copenhagen', year: 'numeric', month: '2-digit', day: '2-digit'
+});
+const hourFormatter = new Intl.DateTimeFormat('da-DK', {
+  timeZone: 'Europe/Copenhagen', hour: '2-digit', hourCycle: 'h23'
+});
+const dayFormatter = new Intl.DateTimeFormat('da-DK', {
+  timeZone: 'Europe/Copenhagen', weekday: 'short', day: 'numeric', month: 'short'
+});
+
+export function selectTodayTomorrow(points, now = Date.now()) {
+  const today = dateFormatter.format(now);
+  const [year, month, day] = today.split('-').map(Number);
+  const tomorrow = new Date(Date.UTC(year, month - 1, day + 1)).toISOString().slice(0, 10);
+  const start = Math.floor(now / 3_600_000) * 3_600_000;
+  return (points ?? [])
+    .filter((point) => {
+      const time = Date.parse(point.time);
+      if (!Number.isFinite(time) || time < start) return false;
+      const date = dateFormatter.format(time);
+      return date === today || date === tomorrow;
+    })
+    .sort((a, b) => Date.parse(a.time) - Date.parse(b.time));
+}
+
+export function makeTodayTomorrowChart(points) {
+  if (!points.length) return null;
+  const first = Date.parse(points[0].time);
+  const last = Date.parse(points.at(-1).time);
+  const width = Math.max(900, Math.ceil((last - first) / 3_600_000) * 38 + 128);
+  const left = 64;
+  const right = width - 64;
+  const x = (time) => last === first ? (left + right) / 2 : left + (time - first) * (right - left) / (last - first);
+  const finiteValues = (key) => points.map((point) => point[key]).filter(Number.isFinite);
+  const temperatures = finiteValues('temperature');
+  const rain = finiteValues('precipitation').filter((value) => value >= 0);
+  const winds = [...finiteValues('windSpeed'), ...finiteValues('windGust')].filter((value) => value >= 0);
+  const minTemperature = temperatures.length ? Math.floor(Math.min(...temperatures) - 1) : 0;
+  const maxTemperature = temperatures.length ? Math.ceil(Math.max(...temperatures) + 1) : 1;
+  const maxRain = rain.length ? Math.max(1, Math.ceil(Math.max(...rain))) : 1;
+  const maxWind = winds.length ? Math.max(1, Math.ceil(Math.max(...winds))) : 1;
+
+  function line(key, top, bottom, min, max, kind) {
+    let path = '';
+    let previous;
+    let drawing = false;
+    const markers = [];
+    for (const point of points) {
+      const time = Date.parse(point.time);
+      const value = point[key];
+      if ((kind && point.kind !== kind) || !Number.isFinite(value) ||
+          ((key === 'windSpeed' || key === 'windGust') && value < 0)) {
+        drawing = false;
+        continue;
+      }
+      if (previous !== undefined && time - previous !== 3_600_000) drawing = false;
+      const marker = { x: x(time), y: bottom - (value - min) * (bottom - top) / (max - min), value, time: point.time };
+      path += `${drawing ? ' L' : ' M'}${marker.x.toFixed(2)},${marker.y.toFixed(2)}`;
+      markers.push(marker);
+      previous = time;
+      drawing = true;
+    }
+    return { path: path.trim(), markers };
+  }
+
+  const times = [];
+  const days = [];
+  let previousDate;
+  let previousTick = -Infinity;
+  for (const point of points) {
+    const time = Date.parse(point.time);
+    const position = x(time);
+    const date = dateFormatter.format(time);
+    if (date !== previousDate) {
+      days.push({ x: position, label: dayFormatter.format(time) });
+      previousDate = date;
+    }
+    const hour = Number(hourFormatter.format(time));
+    if ((times.length === 0 || hour % 3 === 0) && position - previousTick >= 40) {
+      times.push({ x: position, label: hourFormatter.format(time), time: point.time });
+      previousTick = position;
+    }
+  }
+
+  return {
+    width, left, right, times, days,
+    temperatureTicks: [maxTemperature, (maxTemperature + minTemperature) / 2, minTemperature],
+    rainTicks: rain.length ? [maxRain, maxRain / 2, 0] : [],
+    windTicks: winds.length ? [maxWind, maxWind / 2, 0] : [],
+    temperature: line('temperature', 55, 195, minTemperature, maxTemperature),
+    actualTemperature: line('temperature', 55, 195, minTemperature, maxTemperature, 'actual'),
+    forecastTemperature: line('temperature', 55, 195, minTemperature, maxTemperature, 'forecast'),
+    wind: line('windSpeed', 240, 345, 0, maxWind),
+    actualWind: line('windSpeed', 240, 345, 0, maxWind, 'actual'),
+    forecastWind: line('windSpeed', 240, 345, 0, maxWind, 'forecast'),
+    gust: line('windGust', 240, 345, 0, maxWind),
+    rain: points.flatMap((point) => Number.isFinite(point.precipitation) && point.precipitation >= 0
+      ? [{ x: x(Date.parse(point.time)), y: 195 - point.precipitation * 140 / maxRain,
+        height: point.precipitation * 140 / maxRain, value: point.precipitation, time: point.time, kind: point.kind }]
+      : []),
+    hasTemperature: temperatures.length > 0,
+    hasRain: rain.length > 0,
+    hasWind: winds.length > 0
+  };
+}

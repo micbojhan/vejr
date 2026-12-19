@@ -1,0 +1,209 @@
+import { mkdir, open } from 'node:fs/promises';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+
+const RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+
+function identifier(value, name) {
+  if (typeof value !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(value)) {
+    throw new TypeError(`Invalid ${name}`);
+  }
+}
+
+function timestamp(value, name) {
+  if (typeof value !== 'string') throw new TypeError(`Invalid ${name}`);
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(Z|[+-]\d{2}:\d{2})$/.exec(value);
+  if (!match) throw new TypeError(`Invalid ${name}`);
+  const [, year, month, day, hour, minute, second, zone] = match;
+  const calendar = new Date(0);
+  calendar.setUTCFullYear(Number(year), Number(month), 0);
+  const maxDay = calendar.getUTCDate();
+  if (Number(month) < 1 || Number(month) > 12 || Number(day) < 1 || Number(day) > maxDay ||
+      Number(hour) > 23 || Number(minute) > 59 || Number(second) > 59 ||
+      (zone !== 'Z' && (Number(zone.slice(1, 3)) > 23 || Number(zone.slice(4, 6)) > 59)) ||
+      !Number.isFinite(Date.parse(value))) {
+    throw new TypeError(`Invalid ${name}`);
+  }
+  return value;
+}
+
+function validateJson(value, seen = new Set()) {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return;
+  if (typeof value === 'number' && Number.isFinite(value)) return;
+  if (typeof value !== 'object' || seen.has(value)) throw new TypeError('Payload must be JSON-compatible');
+  if (!Array.isArray(value) && Object.getPrototypeOf(value) !== Object.prototype &&
+      Object.getPrototypeOf(value) !== null) throw new TypeError('Payload must be JSON-compatible');
+  if (Object.getOwnPropertySymbols(value).length) throw new TypeError('Payload must be JSON-compatible');
+  seen.add(value);
+  const keys = Object.getOwnPropertyNames(value);
+  if (Array.isArray(value)) {
+    if (keys.length !== value.length + 1) throw new TypeError('Payload must be JSON-compatible');
+    for (let i = 0; i < value.length; i++) {
+      if (!Object.hasOwn(value, i)) throw new TypeError('Payload must be JSON-compatible');
+    }
+  }
+  for (const key of keys) {
+    if (Array.isArray(value) && key === 'length') continue;
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    if (!descriptor.enumerable || !Object.hasOwn(descriptor, 'value')) {
+      throw new TypeError('Payload must be JSON-compatible');
+    }
+    validateJson(descriptor.value, seen);
+  }
+  seen.delete(value);
+}
+
+function stringifyJson(value) {
+  if (typeof value === 'number' && Object.is(value, -0)) return '-0';
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) {
+    return `[${Array.from({ length: value.length }, (_, i) => stringifyJson(value[i])).join(',')}]`;
+  }
+  return `{${Object.keys(value).map((key) => `${JSON.stringify(key)}:${stringifyJson(value[key])}`).join(',')}}`;
+}
+
+export function createRawWeatherHistory({ directory = path.resolve('.env.forecast-history'), now = Date.now } = {}) {
+  if (typeof directory !== 'string' || !directory || directory.includes('\0')) {
+    throw new TypeError('Invalid directory');
+  }
+  if (typeof now !== 'function') throw new TypeError('Invalid clock');
+  const root = path.resolve(directory);
+
+  async function withDatabase(callback) {
+    await mkdir(root, { recursive: true, mode: 0o700 });
+    const databasePath = path.join(root, 'history.sqlite');
+    const file = await open(databasePath, 'a', 0o600);
+    await file.close();
+    const db = new DatabaseSync(databasePath);
+    try {
+      db.exec(`
+        PRAGMA busy_timeout = 10000;
+        CREATE TABLE IF NOT EXISTS raw_weather_snapshots (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          source TEXT NOT NULL,
+          resource TEXT NOT NULL,
+          city TEXT,
+          source_fetched_at TEXT NOT NULL,
+          archived_at INTEGER NOT NULL,
+          payload_json TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS raw_weather_snapshots_archived_at
+          ON raw_weather_snapshots(archived_at);
+        CREATE INDEX IF NOT EXISTS raw_weather_snapshots_key_latest
+          ON raw_weather_snapshots(source, resource, city, archived_at DESC, id DESC, source_fetched_at);
+      `);
+      return callback(db);
+    } finally {
+      db.close();
+    }
+  }
+
+  function archiveTime() {
+    const date = new Date(now());
+    const value = date.toISOString();
+    if (!/^\d{4}-\d{2}-\d{2}T/.test(value)) throw new RangeError('Invalid archive date');
+    return date;
+  }
+
+  async function save(input) {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) throw new TypeError('Invalid snapshot');
+    const { source, resource, city = null, fetchedAt, payload } = input;
+    identifier(source, 'source');
+    identifier(resource, 'resource');
+    if (city !== null) identifier(city, 'city');
+    timestamp(fetchedAt, 'fetchedAt');
+    validateJson(payload);
+    const payloadJson = stringifyJson(payload);
+    const archivedAt = archiveTime();
+    return withDatabase((db) => {
+      const result = db.prepare(`INSERT INTO raw_weather_snapshots
+        (source, resource, city, source_fetched_at, archived_at, payload_json)
+        VALUES (?, ?, ?, ?, ?, ?)`).run(source, resource, city, fetchedAt, archivedAt.getTime(), payloadJson);
+      return {
+        id: Number(result.lastInsertRowid), source, resource, city, fetchedAt,
+        archivedAt: archivedAt.toISOString(), payloadJson
+      };
+    });
+  }
+
+  async function list(filters = {}) {
+    if (!filters || typeof filters !== 'object' || Array.isArray(filters)) throw new TypeError('Invalid filters');
+    const clauses = [];
+    const args = [];
+    for (const key of ['source', 'resource', 'city']) {
+      if (!Object.hasOwn(filters, key)) continue;
+      if (key === 'city' && filters[key] === null) {
+        clauses.push('city IS NULL');
+      } else {
+        identifier(filters[key], key);
+        clauses.push(`${key} = ?`);
+        args.push(filters[key]);
+      }
+    }
+    return withDatabase((db) => {
+      const where = clauses.length ? ` WHERE ${clauses.join(' AND ')}` : '';
+      return db.prepare(`SELECT * FROM raw_weather_snapshots${where} ORDER BY id`).all(...args).map((row) => {
+        JSON.parse(row.payload_json);
+        return {
+          id: row.id, source: row.source, resource: row.resource, city: row.city,
+          fetchedAt: row.source_fetched_at, archivedAt: new Date(row.archived_at).toISOString(),
+          payloadJson: row.payload_json
+        };
+      });
+    });
+  }
+
+  async function cleanup() {
+    const cutoff = archiveTime().getTime() - RETENTION_MS;
+    return withDatabase((db) => ({
+      deleted: Number(db.prepare('DELETE FROM raw_weather_snapshots WHERE archived_at < ?').run(cutoff).changes)
+    }));
+  }
+
+  async function snapshotLatest() {
+    return withDatabase((db) => {
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        const archivedAt = archiveTime().getTime();
+        const hour = Math.floor(archivedAt / 3600000) * 3600000;
+        const cutoff = archivedAt - RETENTION_MS;
+        const candidates = db.prepare(`
+          SELECT candidate.id, candidate.source_fetched_at FROM (
+            SELECT id, source, resource, city, source_fetched_at, ROW_NUMBER() OVER (
+              PARTITION BY source, resource, city ORDER BY archived_at DESC, id DESC
+            ) AS position
+            FROM raw_weather_snapshots WHERE archived_at < ?
+          ) AS candidate
+          WHERE candidate.position = 1 AND NOT EXISTS (
+            SELECT 1 FROM raw_weather_snapshots AS current
+            WHERE current.source = candidate.source AND current.resource = candidate.resource
+              AND current.city IS candidate.city
+              AND current.archived_at >= ? AND current.archived_at < ?
+          )
+        `).all(hour, hour, hour + 3600000);
+        const getPayload = db.prepare('SELECT payload_json FROM raw_weather_snapshots WHERE id = ?');
+        const insert = db.prepare(`INSERT INTO raw_weather_snapshots
+          (source, resource, city, source_fetched_at, archived_at, payload_json)
+          SELECT source, resource, city, source_fetched_at, ?, payload_json
+          FROM raw_weather_snapshots WHERE id = ?`);
+        let created = 0;
+        for (const row of candidates) {
+          timestamp(row.source_fetched_at, 'fetchedAt');
+          JSON.parse(getPayload.get(row.id).payload_json);
+          if (Date.parse(row.source_fetched_at) < cutoff) continue;
+          insert.run(archivedAt, row.id);
+          created++;
+        }
+        db.exec('COMMIT');
+        return { created };
+      } catch (error) {
+        try { db.exec('ROLLBACK'); } catch { /* Preserve the original failure. */ }
+        throw error;
+      }
+    });
+  }
+
+  return { save, list, cleanup, snapshotLatest };
+}
+
+export const rawWeatherHistory = createRawWeatherHistory();

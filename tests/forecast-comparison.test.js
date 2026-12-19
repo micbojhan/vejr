@@ -1,0 +1,140 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { combineForecasts, createForecastSources, makeForecastGraph } from '../src/lib/forecast-comparison.js';
+
+test('kilderne matcher sammenligningsdiagrammet og udelader tomme kilder', () => {
+  const points = [{ time: '2026-12-19T14:00:00Z' }];
+  assert.deepEqual(createForecastSources(), []);
+  assert.deepEqual(createForecastSources({
+    yrForecast: points, metForecast: points, metModelForecast: points, iconForecast: points,
+    dmiForecast: points, dmiModelForecast: points, knmiForecast: points, ukmoForecast: points
+  }), [
+    { id: 'yr', label: 'Yr', color: '#f285a7', points },
+    { id: 'met', label: 'MET Norway', color: '#68c6ff', points, duplicateOf: ['yr'] },
+    { id: 'met-model', label: 'MET Nordic', color: '#6edcb5', points, duplicateOf: ['yr', 'met'] },
+    { id: 'icon', label: 'DWD ICON', color: '#ffb861', points },
+    { id: 'dmi', label: 'DMI', color: '#b294ff', points },
+    { id: 'dmi-model', label: 'DMI HARMONIE', color: '#e68cff', points, duplicateOf: ['dmi'] },
+    { id: 'knmi', label: 'KNMI HARMONIE', color: '#f0d264', points },
+    { id: 'ukmo', label: 'Met Office', color: '#ff806e', points }
+  ]);
+  assert.deepEqual(createForecastSources({ metForecast: [], iconForecast: points }).map(({ id }) => id), ['icon']);
+});
+
+test('valgfri slutning er eksklusiv og standardvinduet er stadig 24 timer', () => {
+  const now = Date.parse('2026-12-19T14:30:00Z');
+  const sources = [{ id: 'met', points: [
+    { time: '2026-12-19T14:00:00Z' }, { time: '2026-12-20T13:00:00Z' },
+    { time: '2026-12-20T14:00:00Z' }, { time: '2026-12-21T14:00:00Z' }
+  ] }];
+  assert.equal(combineForecasts(sources, now).length, 2);
+  assert.equal(combineForecasts(sources, now, Date.parse('2026-12-20T14:00:00Z')).length, 2);
+  assert.equal(combineForecasts(sources, now, Infinity).length, 4);
+});
+
+test('sammenligner samme time og beregner kun gennemsnit af mindst to værdier', () => {
+  const now = Date.parse('2026-12-19T14:30:00Z');
+  const sources = [
+    { id: 'met', label: 'MET', color: '#fff', points: [
+      { time: '2026-12-19T14:00:00Z', temperature: 4, precipitation: 0, windSpeed: 3 },
+      { time: '2026-12-19T15:00:00Z', temperature: 6, precipitation: null }
+    ] },
+    { id: 'icon', label: 'ICON', color: '#f00', points: [
+      { time: '2026-12-19T14:00:00.000Z', temperature: 6, precipitation: 2, windSpeed: null },
+      { time: '2026-12-19T15:00:00Z', temperature: null, precipitation: 1 },
+      { time: '2026-12-19T15:30:00Z', temperature: 100 },
+      { time: '2026-12-20T14:00:00Z', temperature: 100 }
+    ] }
+  ];
+  const rows = combineForecasts(sources, now);
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].average.temperature, 5);
+  assert.equal(rows[0].average.precipitation, 1);
+  assert.equal(rows[0].average.windSpeed, null);
+  assert.equal(rows[1].average.temperature, null);
+  assert.equal(rows[1].average.precipitation, null);
+});
+
+test('inddrager DMI når tre prognoser har værdier for samme time', () => {
+  const sources = [
+    { id: 'met', points: [{ time: '2026-12-19T14:00:00Z', temperature: 3, precipitation: 0 }] },
+    { id: 'icon', points: [{ time: '2026-12-19T14:00:00Z', temperature: 6, precipitation: 1 }] },
+    { id: 'dmi', points: [{ time: '2026-12-19T14:00:00Z', temperature: 9, precipitation: null }] }
+  ];
+  const [row] = combineForecasts(sources, Date.parse('2026-12-19T14:30:00Z'));
+  assert.equal(row.average.temperature, 6);
+  assert.equal(row.average.precipitation, 0.5);
+  assert.equal(row.values.dmi.temperature, 9);
+});
+
+test('skjuler kun identiske værdier fra relaterede kilder ved samme tidspunkt og variabel', () => {
+  const sources = [
+    { id: 'met', points: [{ time: '2026-12-19T14:00:00Z', temperature: 4, precipitation: 0 }] },
+    { id: 'icon', points: [{ time: '2026-12-19T14:00:00Z', temperature: 10 }] },
+    { id: 'dmi', points: [{ time: '2026-12-19T14:00:00Z', temperature: 4, precipitation: 1 }] },
+    { id: 'dmi-open', duplicateOf: ['dmi'], points: [
+      { time: '2026-12-19T14:00:00Z', temperature: 4, precipitation: 2 },
+      { time: '2026-12-19T15:00:00Z', temperature: 7 }
+    ] }
+  ];
+  const [first, second] = combineForecasts(sources, Date.parse('2026-12-19T14:30:00Z'));
+  assert.equal(first.values['dmi-open'].temperature, null);
+  assert.equal(first.values['dmi-open'].precipitation, 2);
+  assert.equal(first.average.temperature, 6);
+  assert.equal(first.average.precipitation, 1);
+  assert.equal(second.values['dmi-open'].temperature, 7);
+  assert.equal(second.average.temperature, null);
+});
+
+test('inddrager fallback når den tilhørende primære kilde mangler', () => {
+  const sources = [
+    { id: 'met', points: [{ time: '2026-12-19T14:00:00Z', temperature: 3 }] },
+    { id: 'dmi-open', duplicateOf: ['dmi'], points: [{ time: '2026-12-19T14:00:00Z', temperature: 9 }] }
+  ];
+  const [row] = combineForecasts(sources, Date.parse('2026-12-19T14:00:00Z'));
+  assert.equal(row.values['dmi-open'].temperature, 9);
+  assert.equal(row.average.temperature, 6);
+});
+
+test('undgår gentagelser mellem Yr, MET Norway og MET Nordic', () => {
+  const time = '2026-12-19T14:00:00Z';
+  const sources = [
+    { id: 'yr', points: [{ time, temperature: 5, precipitation: 2 }] },
+    { id: 'met', duplicateOf: ['yr'], points: [{ time, temperature: 5, precipitation: 3 }] },
+    { id: 'met-model', duplicateOf: ['yr', 'met'], points: [{ time, temperature: 5, precipitation: 3 }] },
+    { id: 'icon', points: [{ time, temperature: 8, precipitation: 4 }] }
+  ];
+  const [row] = combineForecasts(sources, Date.parse(time));
+  assert.equal(row.values.met.temperature, null);
+  assert.equal(row.values['met-model'].temperature, null);
+  assert.equal(row.values.met.precipitation, 3);
+  assert.equal(row.values['met-model'].precipitation, null);
+  assert.equal(row.average.temperature, 6.5);
+  assert.equal(row.average.precipitation, 3);
+});
+
+test('tegner ikke linjer hen over manglende prognosepunkter', () => {
+  const sources = [{ id: 'met', label: 'MET', color: '#fff', points: [
+    { time: '2026-12-19T14:00:00Z', temperature: 1 },
+    { time: '2026-12-19T15:00:00Z', temperature: null },
+    { time: '2026-12-19T16:00:00Z', temperature: 3 }
+  ] }];
+  const rows = combineForecasts(sources, Date.parse('2026-12-19T14:15:00Z'));
+  const graph = makeForecastGraph(rows, sources, 'temperature');
+  assert.equal(graph.lines[0].points.length, 2);
+  assert.match(graph.lines[0].path, /^M[^M]+ M/);
+  assert.equal(graph.lines[1].points.length, 0);
+  assert.equal(makeForecastGraph(rows, sources, 'cloudCover'), null);
+});
+
+test('placerer tidspunkter efter den faktiske tidsafstand', () => {
+  const sources = [{ id: 'met', label: 'MET', color: '#fff', points: [
+    { time: '2026-12-19T14:00:00Z', temperature: 1 },
+    { time: '2026-12-19T15:00:00Z', temperature: 2 },
+    { time: '2026-12-19T18:00:00Z', temperature: 3 }
+  ] }];
+  const rows = combineForecasts(sources, Date.parse('2026-12-19T14:00:00Z'));
+  const graph = makeForecastGraph(rows, sources, 'temperature');
+  assert.equal(graph.lines[0].points[1].x, 285);
+  assert.match(graph.lines[0].path, /^M[^M]+ M/);
+});

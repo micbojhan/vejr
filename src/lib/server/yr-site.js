@@ -1,0 +1,159 @@
+import { cities } from '../cities.js';
+import { createDmiSiteCache } from './dmi-site-cache.js';
+import { fetchArchivedWeather } from './raw-weather-fetch.js';
+import { applyYrCacheHeaders } from './yr-cache-headers.js';
+import path from 'node:path';
+
+const origin = 'https://www.yr.no';
+// Endpoints were probed around 16:55 Copenhagen time on 19 December 2026.
+const initialHoldUntil = Date.parse('2026-12-19T16:10:00Z');
+const aarhusProbeExpiry = {
+  forecast: Date.parse('2026-12-19T16:11:24Z'),
+  warnings: Date.parse('2026-12-19T16:23:26Z'),
+  location: Date.parse('2026-12-19T17:13:14Z'),
+  celestial: Date.parse('2026-12-19T23:29:23Z')
+};
+const object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+function validDate(value) {
+  if (typeof value !== 'string') return false;
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,3})?(Z|[+-]\d{2}:\d{2})$/.exec(value);
+  if (!m) return false;
+  const [, year, month, day, hour, minute, second, zone] = m;
+  const date = new Date(Date.UTC(+year, +month - 1, +day));
+  return date.getUTCFullYear() === +year && date.getUTCMonth() === +month - 1 &&
+    date.getUTCDate() === +day && +hour <= 23 && +minute <= 59 && +second <= 59 &&
+    (zone === 'Z' || (+zone.slice(1, 3) <= 14 && +zone.slice(4, 6) <= 59 &&
+      (+zone.slice(1, 3) !== 14 || +zone.slice(4, 6) === 0))) && Number.isFinite(Date.parse(value));
+}
+
+export function parseYrSiteWarnings(payload) {
+  if (!object(payload) || !object(payload.status) || payload.status.code !== 'Ok' ||
+      !Array.isArray(payload.warnings) || payload.warnings.length !== 0) {
+    throw new Error('Yr warnings schema is not verified for this response');
+  }
+  return { warnings: [] };
+}
+
+export function parseYrSiteLocation(payload, id) {
+  if (!object(payload) || payload.id !== `2-${id}` || typeof payload.name !== 'string' ||
+      !object(payload.position) || !Number.isFinite(payload.position.lat) ||
+      !Number.isFinite(payload.position.lon) || Math.abs(payload.position.lat) > 90 ||
+      Math.abs(payload.position.lon) > 180 || typeof payload.timeZone !== 'string') {
+    throw new Error('Invalid Yr location schema');
+  }
+  try { new Intl.DateTimeFormat('en', { timeZone: payload.timeZone }); }
+  catch { throw new Error('Invalid Yr location timezone'); }
+  return { id: payload.id, name: payload.name,
+    position: { lat: payload.position.lat, lon: payload.position.lon }, timeZone: payload.timeZone };
+}
+
+export function parseYrSiteCelestial(payload) {
+  if (!object(payload) || !Array.isArray(payload.days) ||
+      !payload.days.every((day) => object(day) && validDate(day.date))) {
+    throw new Error('Invalid Yr celestial events schema');
+  }
+  return { days: payload.days.map((day) => ({ date: day.date, sun: null, moon: null })) };
+}
+
+export function parseYrSiteForecast(payload) {
+  if (!object(payload) || !object(payload.status) || payload.status.code !== 'Ok' ||
+      !Array.isArray(payload.shortIntervals) || !Array.isArray(payload.longIntervals) ||
+      !Array.isArray(payload.dayIntervals) ||
+      ![...payload.shortIntervals, ...payload.longIntervals, ...payload.dayIntervals]
+        .every((entry) => entry && typeof entry === 'object' && !Array.isArray(entry))) {
+    throw new Error('Yr forecast schema is not verified for this response');
+  }
+  return payload;
+}
+
+// Yr's site API does not officially document these units or precipitation intervals.
+export function projectYrSiteForecast(payload) {
+  parseYrSiteForecast(payload);
+  const points = [];
+  let previous = -Infinity;
+  for (const interval of payload.shortIntervals) {
+    if (!validDate(interval.start) || !validDate(interval.end)) continue;
+    const time = Date.parse(interval.start);
+    if (time % 3_600_000 !== 0 || Date.parse(interval.end) - time !== 3_600_000) continue;
+    const temperature = object(interval.temperature) && Number.isFinite(interval.temperature.value)
+      ? interval.temperature.value : null;
+    const precipitation = object(interval.precipitation) && Number.isFinite(interval.precipitation.value) &&
+      interval.precipitation.value >= 0 ? interval.precipitation.value : null;
+    const windSpeed = object(interval.wind) && Number.isFinite(interval.wind.speed) && interval.wind.speed >= 0
+      ? interval.wind.speed : null;
+    if (temperature === null && precipitation === null && windSpeed === null) continue;
+    if (time <= previous) throw new Error('Invalid Yr forecast time order');
+    previous = time;
+    points.push({ time: interval.start, temperature, precipitation, windSpeed });
+  }
+  if (!points.length) throw new Error('Yr forecast contains no valid hourly points');
+  return {
+    points,
+    units: { temperature: '°C', precipitation: 'mm', windSpeed: 'm/s' },
+    precipitationInterval: 'following-hour',
+    caveat: 'Enheder og nedbørens tidsinterval er ikke officielt dokumenteret for Yr-endpointet.'
+  };
+}
+
+export function createYrSiteClient({
+  fetchImpl = (...args) => fetch(...args),
+  cache = createDmiSiteCache({ directory: path.resolve('.env.yr-site-cache') }),
+  now = Date.now
+} = {}) {
+  async function resource(id, name, suffix, parse) {
+    const holdUntil = Math.max(initialHoldUntil, id === '2624652' ? (aarhusProbeExpiry[name] ?? 0) : 0);
+    if (now() < holdUntil) return { error: 'Yr afventer udløbet af en tidligere cachefrist' };
+    try {
+      return await cache(`${name}-${id}`, async (policy) => {
+        let response;
+        try {
+          response = await fetchImpl(`${origin}/api/v0/locations/2-${id}${suffix}`, {
+            headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(20_000)
+          });
+        } catch {
+          throw new Error('Yr upstream request failed');
+        }
+        applyYrCacheHeaders(response.headers, policy);
+        if (!response.ok) throw new Error(`Yr upstream HTTP ${response.status}`);
+        let payload;
+        try { payload = await response.json(); } catch { throw new Error('Yr upstream returned invalid JSON'); }
+        return parse(payload);
+      });
+    } catch (error) {
+      console.error('Yr site cache failure:', error);
+      return { error: 'Yr cache unavailable; upstream request refused' };
+    }
+  }
+
+  return async function getYrSite(cityId, { forecastOnly = false } = {}) {
+    if (typeof cityId !== 'string' || !Object.hasOwn(cities, cityId)) throw new Error('Unknown city');
+    const id = cities[cityId].yrId;
+    const forecastRequest = resource(id, 'forecast', '/forecast', parseYrSiteForecast);
+    const [forecast, location, warnings, celestial] = await Promise.all(forecastOnly
+      ? [forecastRequest]
+      : [
+        forecastRequest,
+        resource(id, 'location', '?language=nb', (payload) => parseYrSiteLocation(payload, id)),
+        resource(id, 'warnings', '/warnings?language=nb', parseYrSiteWarnings),
+        resource(id, 'celestial', '/celestialeventsmultipledays', parseYrSiteCelestial)
+      ]);
+    let projected = forecast;
+    if (Object.hasOwn(forecast, 'data')) {
+      try {
+        projected = { data: projectYrSiteForecast(forecast.data), retrievedAt: forecast.retrievedAt };
+      } catch (error) {
+        projected = { error: error instanceof Error ? error.message : 'Invalid Yr forecast' };
+      }
+    }
+    if (forecastOnly) return { forecast: projected };
+    return {
+      forecast: projected,
+      location,
+      warnings,
+      celestial
+    };
+  };
+}
+
+export const getYrSite = createYrSiteClient({ fetchImpl: fetchArchivedWeather });
