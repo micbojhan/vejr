@@ -1,5 +1,5 @@
-import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, open, readFile, rename, rm, stat } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdir, open, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
@@ -17,16 +17,6 @@ function retryAfterAt(value, currentTime) {
   }
   const date = Date.parse(retryAfter);
   return Number.isNaN(date) ? 0 : date;
-}
-
-async function syncDirectory(directory) {
-  if (process.platform === 'win32') return;
-  const handle = await open(directory, 'r');
-  try {
-    await handle.sync();
-  } finally {
-    await handle.close();
-  }
 }
 
 export function createMetCacheStore({
@@ -70,30 +60,38 @@ export function createMetCacheStore({
       throw error;
     }
 
-    async function write(record) {
-      const temporary = path.join(directory, `${key}.${randomUUID()}.new`);
-      let handle;
-      try {
-        handle = await open(temporary, 'wx', 0o600);
-        await handle.writeFile(JSON.stringify(record));
-        await handle.sync();
-        await handle.close();
-        handle = undefined;
-        await rename(temporary, file);
-        await syncDirectory(directory);
-      } finally {
-        if (handle) await handle.close();
-        await rm(temporary, { force: true });
-      }
-    }
-
+    let db;
     try {
+      const databasePath = path.join(directory, 'met-cache.sqlite');
+      const handle = await open(databasePath, 'a', 0o600);
+      await handle.close();
+      db = new DatabaseSync(databasePath);
+      db.exec(`
+        PRAGMA busy_timeout = 10000;
+        CREATE TABLE IF NOT EXISTS met_cache (
+          cache_key TEXT PRIMARY KEY,
+          record TEXT NOT NULL
+        );
+      `);
+      function write(record) {
+        db.prepare(`INSERT INTO met_cache (cache_key, record) VALUES (?, ?)
+          ON CONFLICT(cache_key) DO UPDATE SET record = excluded.record`)
+          .run(key, JSON.stringify(record));
+      }
+
       let previous;
       try {
-        previous = JSON.parse(await readFile(file, 'utf8'));
+        const row = db.prepare('SELECT record FROM met_cache WHERE cache_key = ?').get(key);
+        if (row) {
+          previous = JSON.parse(row.record);
+        } else {
+          const legacy = await readFile(file, 'utf8');
+          previous = JSON.parse(legacy);
+          write(previous);
+        }
       } catch (error) {
         if (error.code !== 'ENOENT') {
-          throw new Error('MET cache is unreadable; refusing an upstream request');
+          throw new Error('MET cache is unreadable; refusing an upstream request', { cause: error });
         }
       }
 
@@ -133,7 +131,7 @@ export function createMetCacheStore({
       }
 
       const startedAt = now();
-      await write({ version: 1, url, state: 'in-progress', startedAt });
+      write({ version: 1, url, state: 'in-progress', startedAt });
 
       let failureDeadline = 0;
       const policy = {
@@ -142,7 +140,7 @@ export function createMetCacheStore({
           const retryAfter = retryAfterAt(headers.get('Retry-After'), now());
           if (!Number.isNaN(expires)) failureDeadline = Math.max(failureDeadline, expires);
           failureDeadline = Math.max(failureDeadline, retryAfter);
-          await write({ version: 1, url, state: 'in-progress', startedAt, notBefore: failureDeadline });
+          write({ version: 1, url, state: 'in-progress', startedAt, notBefore: failureDeadline });
         }
       };
 
@@ -154,12 +152,12 @@ export function createMetCacheStore({
           throw new Error('MET cache update is invalid');
         }
         const record = { ...updated, version: 1, url, state: 'success' };
-        await write(record);
+        write(record);
         return record;
       } catch (error) {
         const retryAt = Math.max(now() + failureCooldown, failureDeadline);
         try {
-          await write({ version: 1, url, state: 'cooldown', retryAt });
+          write({ version: 1, url, state: 'cooldown', retryAt });
         } catch (cacheError) {
           throw new Error('MET failure cooldown could not be persisted; refusing further upstream requests', { cause: cacheError });
         }
@@ -167,9 +165,13 @@ export function createMetCacheStore({
       }
     } finally {
       try {
-        lock.exec('ROLLBACK');
+        if (db) db.close();
       } finally {
-        lock.close();
+        try {
+          lock.exec('ROLLBACK');
+        } finally {
+          lock.close();
+        }
       }
     }
   }

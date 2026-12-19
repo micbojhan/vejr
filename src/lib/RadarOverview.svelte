@@ -58,7 +58,8 @@
     if (!timeline || !radarLayer) return;
     index = nextIndex;
     radarTileError = false;
-    radarLayer.setUrl(`${timeline.host}${timeline.frames[index].path}/512/{z}/{x}/{y}/2/1_0.png`);
+    const frame = timeline.frames[index].path.split('/').at(-1);
+    radarLayer.setUrl(`/api/rainviewer-tile/radar/${frame}/{z}/{x}/{y}`);
     if (!map.hasLayer(radarLayer)) radarLayer.addTo(map);
   }
 
@@ -162,7 +163,7 @@
           maxZoom: 7
         }).addTo(map);
         baseLayer.on('tileerror', () => baseMapError = true);
-        const coverage = leaflet.tileLayer('https://tilecache.rainviewer.com/v2/coverage/0/512/{z}/{x}/{y}/0/0_0.png', {
+        const coverage = leaflet.tileLayer('/api/rainviewer-tile/coverage/0/{z}/{x}/{y}', {
           opacity: 0.3, tileSize: 512, zoomOffset: -1, maxZoom: 7
         }).addTo(map);
         coverage.on('tileerror', () => coverageError = true);

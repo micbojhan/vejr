@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
+import { PNG } from 'pngjs';
 import { createRainviewerClient } from '../src/lib/server/rainviewer.js';
+import { createRainviewerTileClient } from '../src/lib/server/rainviewer-tiles.js';
 import { createNordicRadarClient } from '../src/lib/server/nordic-radar.js';
+import { createArchivedWeatherFetch } from '../src/lib/server/raw-weather-fetch.js';
+import { createRawWeatherHistory } from '../src/lib/server/raw-weather-history.js';
 
 const now = Date.parse('2026-12-19T15:00:00Z');
 const frames = Array.from({ length: 5 }, (_, i) => ({
@@ -42,6 +47,106 @@ test('afviser gamle, fejlformede eller usikre radartidslinjer', async () => {
     host: 'https://tilecache.rainviewer.com', radar: { past: frames.slice(0, 2) }
   }), () => now + 60_000);
   await assert.rejects(stale(), /for gammel/);
+});
+
+test('genbruger RainViewer-tidslinjen fra SQLite efter genstart indtil den udløber', async (t) => {
+  const directory = await createCacheDirectory(t);
+  let time = now;
+  let calls = 0;
+  const archive = createRawWeatherHistory({ directory, now: () => time });
+  const fetcher = createArchivedWeatherFetch({
+    archive,
+    now: () => time,
+    archiveOnly: () => false,
+    fetchImpl: async () => {
+      calls++;
+      return response({ host: 'https://tilecache.rainviewer.com', radar: { past: frames } });
+    }
+  });
+  const first = createRainviewerClient(fetcher, () => time, { archive });
+  await first();
+  const restarted = createRainviewerClient(fetcher, () => time, { archive });
+  time += 299_999;
+  assert.deepEqual((await restarted()).frames, [frames[0], frames[2], frames[4]]);
+  assert.equal(calls, 1);
+  time++;
+  await restarted();
+  assert.equal(calls, 2);
+});
+
+test('cacher efterspurgte RainViewer-fliser i SQLite og respekterer udløbstiden', async (t) => {
+  const directory = await createCacheDirectory(t);
+  const png = PNG.sync.write(new PNG({ width: 512, height: 512 }));
+  let time = now;
+  let calls = 0;
+  const options = {
+    directory,
+    now: () => time,
+    getTimeline: async () => ({ frames }),
+    fetchImpl: async (url) => {
+      calls++;
+      assert.equal(url, 'https://tilecache.rainviewer.com/v2/radar/frame4/512/5/16/9/2/1_0.png');
+      return new Response(png, { headers: { 'Content-Type': 'image/png', 'Cache-Control': 'max-age=120' } });
+    }
+  };
+  const first = createRainviewerTileClient(options);
+  const [tile, sameTile] = await Promise.all([first('radar/frame4/5/16/9'), first('radar/frame4/5/16/9')]);
+  assert.deepEqual(tile.image, png);
+  assert.deepEqual(sameTile.image, png);
+  assert.equal(calls, 1);
+  const db = new DatabaseSync(path.join(directory, 'tiles.sqlite'), { readOnly: true });
+  try {
+    assert.equal(db.prepare('SELECT count(*) AS count FROM rainviewer_tiles').get().count, 1);
+  } finally {
+    db.close();
+  }
+  const restarted = createRainviewerTileClient(options);
+  time += 119_999;
+  assert.deepEqual((await restarted('radar/frame4/5/16/9')).image, png);
+  assert.equal(calls, 1);
+  time++;
+  await restarted('radar/frame4/5/16/9');
+  assert.equal(calls, 2);
+});
+
+test('gemmer ikke RainViewer-fliser med no-store og afviser ugyldige forespørgsler', async (t) => {
+  const directory = await createCacheDirectory(t);
+  const png = PNG.sync.write(new PNG({ width: 512, height: 512 }));
+  let calls = 0;
+  const client = createRainviewerTileClient({
+    directory,
+    now: () => now,
+    getTimeline: async () => ({ frames }),
+    fetchImpl: async () => {
+      calls++;
+      return new Response(png, { headers: { 'Content-Type': 'image/png', 'Cache-Control': 'no-store' } });
+    }
+  });
+  assert.throws(() => client('coverage/0/8/1/1'), /Ugyldig/);
+  assert.throws(() => client('coverage/0/5/32/1'), /Ugyldig/);
+  await assert.rejects(client('radar/unknown/5/16/9'), /ikke tilgængeligt/);
+  assert.equal(calls, 0);
+  await client('coverage/0/5/16/9');
+  await client('coverage/0/5/16/9');
+  assert.equal(calls, 2);
+});
+
+test('afviser ugyldige RainViewer-billeder uden at cache dem', async (t) => {
+  const directory = await createCacheDirectory(t);
+  const png = PNG.sync.write(new PNG({ width: 512, height: 512 }));
+  let calls = 0;
+  const client = createRainviewerTileClient({
+    directory,
+    now: () => now,
+    fetchImpl: async () => {
+      calls++;
+      const body = calls === 1 ? Buffer.from('not a PNG') : png;
+      return new Response(body, { headers: { 'Content-Type': 'image/png' } });
+    }
+  });
+  await assert.rejects(client('coverage/0/5/16/9'), /ugyldig PNG/);
+  assert.deepEqual((await client('coverage/0/5/16/9')).image, png);
+  assert.equal(calls, 2);
 });
 
 test('cacher og genvaliderer MET Norways GIF efter udløb', async (t) => {

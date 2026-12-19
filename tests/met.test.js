@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { createMetClient } from '../src/lib/server/met.js';
 import { createMetCacheStore } from '../src/lib/server/met-cache-store.js';
@@ -107,6 +108,13 @@ test('genbruger diskcachen efter genstart og respekterer Expires ved genvalideri
   const url = new URL('https://api.met.no/weatherapi/subseasonal/1.0/complete?lat=56.1572&lon=10.2108');
   const firstClient = createMetClient(fetchImpl, () => now, { directory });
   assert.deepEqual(await firstClient(url), { value: 42 });
+  const db = new DatabaseSync(path.join(directory, 'met-cache.sqlite'), { readOnly: true });
+  try {
+    const row = db.prepare('SELECT record FROM met_cache').get();
+    assert.deepEqual(JSON.parse(row.record).payload, { value: 42 });
+  } finally {
+    db.close();
+  }
 
   const restartedClient = createMetClient(fetchImpl, () => now, { directory });
   now += 3_599_999;
@@ -122,6 +130,30 @@ test('genbruger diskcachen efter genstart og respekterer Expires ved genvalideri
   now++;
   await restartedClient(url);
   assert.equal(requests.length, 3);
+});
+
+test('importerer eksisterende JSON-cache til SQLite uden ekstra leverandørkald', async (t) => {
+  const directory = await createCacheDirectory(t);
+  const url = new URL('https://api.met.no/weatherapi/locationforecast/2.0/complete?lat=55.0&lon=12.0');
+  const key = createHash('sha256').update(url.toString()).digest('hex');
+  await writeFile(path.join(directory, `${key}.json`), JSON.stringify({
+    version: 1, url: url.toString(), state: 'success',
+    payload: { value: 42 }, expiresAt: 2_000_000, lastModified: null
+  }));
+  let calls = 0;
+  const client = createMetClient(async () => {
+    calls++;
+    return Response.json({ value: 7 });
+  }, () => 1_000_000, { directory });
+  assert.deepEqual(await client(url), { value: 42 });
+  const db = new DatabaseSync(path.join(directory, 'met-cache.sqlite'), { readOnly: true });
+  try {
+    const row = db.prepare('SELECT record FROM met_cache WHERE cache_key = ?').get(key);
+    assert.deepEqual(JSON.parse(row.record).payload, { value: 42 });
+  } finally {
+    db.close();
+  }
+  assert.equal(calls, 0);
 });
 
 test('koordinerer forskellige klienter via den delte cache under samtidige kald', async (t) => {
