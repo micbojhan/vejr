@@ -120,7 +120,8 @@ export function makeForecastGraph(rows, sources, metric, domain) {
       path += `${drawing ? ' L' : ' M'}${x.toFixed(2)},${y.toFixed(2)}`;
       drawing = true;
       previousTime = time;
-      points.push({ x, y, value, time: row.time, savedAt: row.values[source.id]?.savedAt });
+      points.push({ x, y, value, time: row.time, savedAt: row.values[source.id]?.savedAt,
+        detail: row.values[source.id]?.details?.[metric] });
     });
     return { ...source, path: path.trim(), points };
   });

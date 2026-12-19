@@ -89,6 +89,7 @@ export function createDmiStationMetadataCollector({
         let payload;
         try { payload = await response.json(); }
         catch { throw new Error('Invalid DMI station metadata JSON'); }
+        if (now() >= start + timeout) throw new Error('DMI station metadata time limit exceeded');
         if (!object(payload) || payload.type !== 'FeatureCollection' || !Array.isArray(payload.features) ||
             payload.features.length > limit ||
             payload.features.some((feature) => !object(feature) || feature.type !== 'Feature' || !object(feature.properties)) ||
