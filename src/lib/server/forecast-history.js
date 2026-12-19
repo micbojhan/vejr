@@ -4,6 +4,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { isDeepStrictEqual } from 'node:util';
 import { forecastTimestamp } from './forecast-timestamp.js';
+import { EXTENDED_GRAPH_HISTORY_HOURS } from '../graph-history-range.js';
 
 const RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 const DATABASE_NAME = 'history.sqlite';
@@ -494,7 +495,7 @@ export function createForecastHistory({ directory = path.resolve('.env.forecast-
     for (const source of sources) identifier(source, 'source');
     const current = now();
     if (!Number.isFinite(current) || typeof includeCurrentHour !== 'boolean' ||
-        !Array.isArray(targets) || targets.length > 26 ||
+        !Array.isArray(targets) || targets.length > EXTENDED_GRAPH_HISTORY_HOURS + 1 ||
         targets.some((target) => !Number.isSafeInteger(target) || target % 3_600_000 !== 0 ||
           (includeCurrentHour
             ? target > Math.floor(current / 3_600_000) * 3_600_000

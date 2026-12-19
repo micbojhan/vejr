@@ -38,12 +38,13 @@
   let periods = $derived(buildForecastPeriods({ sources: futureSources, now, timeZone: city.timeZone }));
   let buckets = $derived(selectedPeriod === 'threeDays' ? periods.threeDays
     : ['7', '14', '21'].includes(selectedPeriod) ? periods.daily[selectedPeriod] : null);
-  let currentPeriod = $derived(selectedPeriod === 'tomorrow' ? periods.tomorrow
-    : selectedPeriod === 'dayAfterTomorrow' ? periods.dayAfterTomorrow : periods.centered);
+  let hasHistory = $derived(['yesterday', 'today', 'centered3', 'centered', 'centered18', 'centered24'].includes(selectedPeriod));
+  let currentPeriod = $derived(periods[selectedPeriod] ?? periods.centered);
   let domain = $derived(buckets
     ? { start: Date.parse(buckets[0].start), end: Date.parse(buckets.at(-1).end),
       maxGap: (selectedPeriod === 'threeDays' ? 7 : 25) * 3_600_000 }
-    : { start: Date.parse(currentPeriod.start), end: Date.parse(currentPeriod.end) });
+    : { start: Date.parse(currentPeriod.start), end: Date.parse(currentPeriod.end), hourlyTicks: true });
+  let nowX = $derived(60 + (now - domain.start) * 900 / (domain.end - domain.start));
   let selectedSources = $derived(buckets
     ? futureSources.map((source) => ({
       ...source, duplicateOf: [],
@@ -56,7 +57,7 @@
         }
       }))
     }))
-    : selectedPeriod === 'centered' ? graphSources : futureSources);
+    : hasHistory ? graphSources : futureSources);
   let rows = $derived.by(() => {
     const combined = combineForecasts(selectedSources, now, domain.end, domain.start);
     if (buckets) {
@@ -69,7 +70,7 @@
   let sources = $derived(selectedSources.filter((source) => rows.some((row) =>
     forecastMetrics.some(({ key }) => Number.isFinite(row.values[source.id]?.[key]))
   )));
-  let comparisonRows = $derived(selectedPeriod === 'centered'
+  let comparisonRows = $derived(hasHistory
     ? combineForecasts(selectedSources.map((source) => ({ ...source, duplicateOf: [] })), now, domain.end, domain.start)
     : []);
   const isActual = (id) => id === 'dmi-observation' || id === 'dmi-municipality';
@@ -77,16 +78,20 @@
   let charts = $derived(forecastMetrics.map((metric) => {
     const graph = makeForecastGraph(rows, sources, metric.key, domain);
     if (graph) graph.lines.sort((a, b) => linePriority(a.id) - linePriority(b.id));
-    const comparison = selectedPeriod === 'centered'
+    const comparison = hasHistory
       ? compareHistoricalForecasts(comparisonRows, selectedSources, metric.key, now) : null;
     const highlights = makeAccuracyHighlights(graph, comparison, comparisonRows, metric.key);
     return { ...metric, label: buckets && metric.key === 'precipitation' ? 'Samlet nedbør i perioden' : metric.label, graph, comparison, highlights };
   }));
   let hasAverage = $derived(rows.some((row) => forecastMetrics.some(({ key }) => row.average[key] !== null)));
   const periodLabels = {
-    centered: '12 timer før og efter nu', tomorrow: 'I morgen', dayAfterTomorrow: 'I overmorgen',
+    yesterday: 'I går', today: 'I dag', centered3: '3 timer før og efter nu', centered: '12 timer før og efter nu',
+    centered18: '18 timer før og efter nu', centered24: '24 timer før og efter nu',
+    tomorrow: 'I morgen', dayAfterTomorrow: 'I overmorgen',
     threeDays: 'Tre dage i dagdele', '7': '7 dage', '14': '14 dage', '21': '21 dage'
   };
+  const periodOrder = ['yesterday', 'today', 'centered3', 'centered', 'centered18', 'centered24',
+    'tomorrow', 'dayAfterTomorrow', 'threeDays', '7', '14', '21'];
   const partLabels = { night: 'nat', morning: 'morgen', noon: 'middag', afternoon: 'eftermiddag', evening: 'aften' };
   let showDaily = $derived(['7', '14', '21'].includes(selectedPeriod));
 
@@ -103,7 +108,13 @@
   const hour = (time) => new Date(time).toLocaleString('da-DK', buckets && selectedPeriod !== 'threeDays'
     ? { timeZone: city.timeZone, day: 'numeric', month: 'short' }
     : { timeZone: city.timeZone ?? 'Europe/Copenhagen', weekday: 'short', hour: '2-digit' });
-  const tickLabel = (time) => selectedPeriod === 'threeDays'
+  const tickHour = (time) => new Date(time).toLocaleString('da-DK', {
+    timeZone: city.timeZone ?? 'Europe/Copenhagen', hour: '2-digit', hourCycle: 'h23'
+  });
+  const tickDay = (time) => new Date(time).toLocaleString('da-DK', {
+    timeZone: city.timeZone ?? 'Europe/Copenhagen', weekday: 'short'
+  });
+  const tickLabel = (time) => !buckets ? tickHour(time) : selectedPeriod === 'threeDays'
     ? `${hour(time)} ${partLabels[buckets.find((bucket) => bucket.start === time)?.part] ?? ''}`
     : hour(time);
 
@@ -124,12 +135,12 @@
   <div class="body">
     <label for="forecast-period">Vis periode</label>
     <select id="forecast-period" bind:value={selectedPeriod}>
-      {#each Object.entries(periodLabels) as [value, label]}
-        <option {value}>{label}</option>
+      {#each periodOrder as value}
+        <option {value}>{periodLabels[value]}</option>
       {/each}
     </select>
     <p>Kurverne viser prognoser for {city.name}. Den stiplede linje er et simpelt gennemsnit, kun hvor mindst to kilder har en værdi.</p>
-    {#if selectedPeriod === 'centered'}
+    {#if hasHistory}
       <p class="note">Før nu vises tidligere gemte prognoser sammen med særskilt markerede DMI-stationsmålinger og kommuneværdier, når de er tilgængelige. Stationsmålinger er rå punktmålinger; kommuneværdier er arealværdier og ikke målinger på stationen. De indgår ikke i prognosegennemsnittet. Efter nu vises aktuelle prognoser. Manglende data efterlades tomme.</p>
     {:else if buckets}
       <p class="note">Hvert punkt er et simpelt gennemsnit af de tilgængelige prognosepunkter fra samme kilde i perioden. Kildernes antal og tidsafstand kan variere; det er ikke nødvendigvis et repræsentativt tidsvægtet gennemsnit. Der beregnes ikke gennemsnit på tværs af kilder for disse perioder. Nedbør summeres kun, når alle timer i perioden har en gyldig værdi. I dag vises kun fremtidige punkter.</p>
@@ -138,9 +149,9 @@
     {/if}
     {#if graphHistoryLoading}<p role="status">Henter gemt grafhistorik...</p>{/if}
     {#if graphHistoryError}<p class="notice" role="status">Gemt grafhistorik kunne ikke hentes: {graphHistoryError}</p>{/if}
-    {#if selectedPeriod === 'centered' && actualHistoryLoading}<p role="status">Henter gemte målinger...</p>{/if}
-    {#if selectedPeriod === 'centered' && actualHistoryError}<p class="notice" role="status">Målehistorik kunne ikke hentes: {actualHistoryError}</p>{/if}
-    {#if selectedPeriod === 'centered'}
+    {#if hasHistory && actualHistoryLoading}<p role="status">Henter gemte målinger...</p>{/if}
+    {#if hasHistory && actualHistoryError}<p class="notice" role="status">Målehistorik kunne ikke hentes: {actualHistoryError}</p>{/if}
+    {#if hasHistory}
       {#if actualHistory && !actualHistory.sources.some((source) => source.points.length)}
         <p class="notice" role="status">Ingen stationsmålinger eller kommuneværdier i det tilgængelige tidsrum.</p>
       {/if}
@@ -153,7 +164,7 @@
     {/if}
     <p class="note">Præcist identiske værdier fra beslægtede kilder skjules og tælles kun én gang for samme tidspunkt og måling. Værdier fra andre kilder bevares, også når de tilfældigvis er ens.</p>
     <p class="note">Modellerne er ikke nødvendigvis statistisk uafhængige. “Føles som” kan være beregnet forskelligt. Perioder og enheder for Yr og DMI's hjemmeside-data bygger på undersøgelser af brugen, ikke officiel dokumentation af disse endpoints. Yr bidrager kun med temperatur, vind og nedbør; DMI's tryk, skydække og “føles som” indgår ikke, da felterne ikke er tilstrækkeligt verificeret. DMI's stationsmålinger er observationer og indgår ikke i prognosegennemsnittet. TV 2 og AccuWeather indgår ikke som selvstændige prognoser.</p>
-    <p class="note">I 12-timersvisningen fremhæves de historiske punkter for den prognose, der i gennemsnit lå nærmest de faktiske værdier. Sammenligningen er vejledende: station og kommune repræsenterer ikke nødvendigvis prognosens sted eller tidsinterval. Gennemsnittets vægte ændres ikke.</p>
+    <p class="note">I visninger med historik fremhæves de historiske punkter for den prognose, der i gennemsnit lå nærmest de faktiske værdier. Sammenligningen er vejledende: station og kommune repræsenterer ikke nødvendigvis prognosens sted eller tidsinterval. Gennemsnittets vægte ændres ikke.</p>
     {#each historyErrors as historyError}
       <p class="notice" role="status">{historyError}</p>
     {/each}
@@ -204,25 +215,28 @@
               <p class="accuracy">★ Tættest på {chart.comparison.reference.label}: {chart.comparison.winners.map(({ source }) => source.label).join(', ')}.
                 Gennemsnitlig absolut afvigelse {chart.comparison.winners[0].error.toFixed(2)} {chart.unit} over {chart.comparison.count} fælles timer.
                 Gul markering viser de sammenlignede punkter; overlappende kilder kan dele en linje.</p>
-            {:else if selectedPeriod === 'centered'}
+            {:else if hasHistory}
               <p class="note">Ikke nok sammenlignelige historiske data til at fremhæve en prognose.</p>
             {/if}
             <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions Enable keyboard scrolling in the chart region. -->
             <div class="chart-scroll" tabindex="0" role="region" onkeydown={scrollChart} aria-label={`${chart.label}: rul vandret for at se alle tidspunkter`}>
-              <svg viewBox="0 0 980 195" role="img" aria-label={`${chart.label}, ${periodLabels[selectedPeriod]}`}>
+              <svg viewBox="0 0 980 195" role="img" aria-label={`${chart.label}, ${periodLabels[selectedPeriod]}`} style={!buckets ? `min-width: ${Math.max(760, chart.graph.timeTicks.length * 32 + 80)}px` : undefined}>
                 {#each chart.graph.ticks as tick}
                   <line x1="60" y1={tick.y} x2="960" y2={tick.y} class="gridline" />
                   <text x="50" y={tick.y + 4} text-anchor="end">{number(tick.value)}</text>
                 {/each}
-                {#each chart.graph.timeTicks as tick}
+                {#each chart.graph.timeTicks as tick, index}
                   <line x1={tick.x} y1="15" x2={tick.x} y2="155" class="gridline vertical" />
                   <text x={tick.x} y="178" text-anchor="middle">{tickLabel(tick.time)}</text>
+                  {#if !buckets && (index === 0 || tickHour(tick.time) === '00')}
+                    <text x={tick.x} y="192" text-anchor="middle">{tickDay(tick.time)}</text>
+                  {/if}
                 {/each}
-                {#if selectedPeriod === 'centered'}
-                  <line x1="510" y1="15" x2="510" y2="155" class="now-line" />
-                  <text x="510" y="12" text-anchor="middle" class="now-label">Nu</text>
+                {#if hasHistory && now >= domain.start && now < domain.end}
+                  <line x1={nowX} y1="15" x2={nowX} y2="155" class="now-line" />
+                  <text x={nowX} y="12" text-anchor="middle" class="now-label">Nu</text>
                 {/if}
-                {#each chart.graph.lines as line (line.id)}
+                {#snippet graphLine(line)}
                   <g class={{ 'average-line': line.id === 'average', 'highlight-line': line.id === 'yr' || line.id === 'dmi', 'actual-line': isActual(line.id) }}>
                     {#if line.id === 'average'}
                       <path d={line.path} class="average-outline" />
@@ -234,6 +248,9 @@
                       </circle>
                     {/each}
                   </g>
+                {/snippet}
+                {#each chart.graph.lines.filter((line) => !isActual(line.id)) as line (line.id)}
+                  {@render graphLine(line)}
                 {/each}
                 {#each chart.highlights as highlight (highlight.id)}
                   <g class="accuracy-highlight">
@@ -243,6 +260,9 @@
                       <circle cx={point.x} cy={point.y} r="4" fill={highlight.color} />
                     {/each}
                   </g>
+                {/each}
+                {#each chart.graph.lines.filter((line) => isActual(line.id)) as line (line.id)}
+                  {@render graphLine(line)}
                 {/each}
               </svg>
             </div>

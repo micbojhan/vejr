@@ -90,7 +90,8 @@ test('maps archived station and municipal metrics, merges pages and preserves re
   assert.equal(station.includeInAverage, false);
   assert.equal(municipality.includeInAverage, false);
   assert.deepEqual(station.points.map((point) => point.time), [
-    '2026-12-20T01:00:00.000Z', '2026-12-20T10:00:00.000Z', '2026-12-20T11:00:00.000Z', '2026-12-20T12:00:00.000Z'
+    '2026-12-20T01:00:00.000Z', '2026-12-20T10:00:00.000Z',
+    '2026-12-20T11:00:00.000Z', '2026-12-20T11:10:00.000Z', '2026-12-20T12:00:00.000Z'
   ]);
   assert.equal(station.points[0].temperature, 0);
   assert.equal(station.points[1].precipitation, 7);
@@ -99,7 +100,8 @@ test('maps archived station and municipal metrics, merges pages and preserves re
   assert.equal(station.points[2].humidity, 80);
   assert.equal(station.points[2].pressure, 1012);
   assert.equal(station.points[2].metadata.temperature.observed, '2026-12-20T11:00:00Z');
-  assert.equal(station.points[3].humidity, null);
+  assert.equal(station.points[3].temperature, 99);
+  assert.equal(station.points[4].humidity, null);
   assert.equal(municipality.points.length, 1);
   const point = municipality.points[0];
   assert.equal(point.time, '2026-12-20T09:00:00.000Z');
@@ -183,11 +185,16 @@ test('route matches page defaults and explicit station selection; municipality n
   }
   read.mock.resetCalls();
   for (const query of ['?city=missing', '?city=__proto__', '?city=aarhus&city=aarhus',
-    '?station=missing', '?station=06072&station=06072', '?city=hurghada&station=06072']) {
+    '?station=missing', '?station=06072&station=06072', '?city=hurghada&station=06072',
+    '?hours=49', '?hours=50&hours=12']) {
     const response = await GET({ url: new URL(`http://localhost/api/actual-graph-history${query}`) });
     assert.equal(response.status, 400);
   }
   assert.equal(read.mock.callCount(), 0);
+  const extended = await GET({ url: new URL('http://localhost/api/actual-graph-history?hours=50') });
+  assert.equal(extended.status, 200);
+  assert.equal(queries.at(-1).start, Math.ceil((now - 50 * 3_600_000) / 600_000) * 600_000);
+  read.mock.resetCalls();
   const outside = await GET({ url: new URL('http://localhost/api/actual-graph-history?city=hurghada') });
   assert.equal(outside.status, 200);
   assert.deepEqual((await outside.json()).sources, []);
@@ -195,10 +202,10 @@ test('route matches page defaults and explicit station selection; municipality n
   assert.equal(fetch.mock.callCount(), 0);
 });
 
-test('uses exact twelve-hour UTC window across midnight and DST, including exact boundaries only', async () => {
+test('uses the exact twelve-hour UTC window at ten-minute precision across midnight and DST', async () => {
   for (const clock of ['2026-03-29T04:00:00Z', '2026-10-25T04:30:00Z', '2026-12-20T00:30:00Z']) {
     const end = Date.parse(clock);
-    const start = Math.ceil((end - 12 * 3_600_000) / 3_600_000) * 3_600_000;
+    const start = Math.ceil((end - 12 * 3_600_000) / 600_000) * 600_000;
     const history = { listActualSnapshots: async (query) => {
       assert.equal(query.start, start);
       assert.equal(query.end, end);
@@ -212,6 +219,36 @@ test('uses exact twelve-hour UTC window across midnight and DST, including exact
     assert.equal(Date.parse(result.sources[0].points[0].time), start);
     assert.equal(Date.parse(result.sources[0].points[1].time), Math.floor(end / 3_600_000) * 3_600_000);
   }
+});
+
+test('extended actual history includes available measurements from yesterday without future values', async () => {
+  const target = now - 40 * 3_600_000 - 30 * 60_000;
+  const history = { listActualSnapshots: async (query) => {
+    assert.equal(query.start, Math.ceil((now - 50 * 3_600_000) / 600_000) * 600_000);
+    if (query.source !== 'dmi-observation') return [];
+    return [{ resource: 'observation-06072-temp_dry', fetchedAt: new Date(now).toISOString(),
+      payloadJson: JSON.stringify(collection([
+        stationFeature('temp_dry', new Date(target).toISOString(), 7),
+        stationFeature('temp_dry', new Date(now + 3_600_000).toISOString(), 99)
+      ])) }];
+  } };
+  const result = await getActualGraphHistory('aarhus', undefined, { now, history, hours: 50 });
+  assert.deepEqual(result.sources[0].points.map((point) => point.temperature), [7]);
+  await assert.rejects(getActualGraphHistory('aarhus', undefined, { now, history, hours: 51 }), /request/);
+});
+
+test('backfilled observation pages are available without replacing live archive snapshots', async (t) => {
+  const { history, save } = await setup(t, 'backfill');
+  await save('dmi-observation', 'observation-06072-temp_dry', [
+    stationFeature('temp_dry', '2026-12-20T11:00:00Z', 2)
+  ]);
+  await save('dmi-observation-backfill', 'observation-06072-temp_dry', [
+    stationFeature('temp_dry', '2026-12-20T11:10:00Z', 3)
+  ]);
+  const result = await getActualGraphHistory('aarhus', undefined, { now, history });
+  assert.deepEqual(result.sources[0].points.map((point) => point.temperature), [2, 3]);
+  const latest = await history.latest({ source: 'dmi-observation', resource: 'observation-06072-temp_dry' });
+  assert.equal(JSON.parse(latest.payloadJson).features[0].properties.value, 2);
 });
 
 test('hourly precipitation matches the preceding completed hour, with transparent intervals and no sea-level assumption', async (t) => {
@@ -234,7 +271,7 @@ test('hourly precipitation matches the preceding completed hour, with transparen
   const result = await getActualGraphHistory('aarhus', undefined, { now, history });
   const [station, municipality] = result.sources;
   assert.deepEqual(station.points.map((point) => [point.time, point.precipitation]), [
-    ['2026-12-20T10:00:00.000Z', 0], ['2026-12-20T11:00:00.000Z', 2]
+    ['2026-12-20T10:00:00.000Z', 0], ['2026-12-20T11:00:00.000Z', 2], ['2026-12-20T11:10:00.000Z', 999]
   ]);
   assert.equal(station.points[1].metadata.precipitation.observed, '2026-12-20T12:00:00Z');
   assert.equal(station.points[1].metadata.precipitation.from, '2026-12-20T11:00:00.000Z');

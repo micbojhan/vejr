@@ -3,6 +3,7 @@ import { stations, stationForCity } from '../stations.js';
 import { municipalityForCity } from './dmi-climate.js';
 import { forecastTimestamp } from './forecast-timestamp.js';
 import { rawWeatherHistory } from './raw-weather-history.js';
+import { isGraphHistoryHours } from '../graph-history-range.js';
 
 const HOUR = 3_600_000;
 const metrics = ['temperature', 'precipitation', 'windSpeed', 'humidity', 'pressure'];
@@ -75,6 +76,7 @@ function checkPagination(entry, entries, source, errors, visited = new Set()) {
     // when the archived response has no self link.
     const page = compactOffset && entries.find((candidate) =>
       (candidate.row.resource === basePage || candidate.row.resource === compactPage) &&
+      candidate.row.source === entry.row.source &&
       (entry.query !== undefined ? candidate.query === entry.query && candidate.fetched >= entry.fetched
         : candidate.query === undefined && candidate.fetched === entry.fetched));
     if (!page) errors.add(warning);
@@ -84,7 +86,7 @@ function checkPagination(entry, entries, source, errors, visited = new Set()) {
   visited.delete(entry);
 }
 
-async function readSource(source, id, parameters, municipality, { now, start, history, errors }) {
+async function readSource(source, id, parameters, municipality, { now, start, hours, history, errors }) {
   const resources = resourcesFor(id, parameters, municipality);
   let rows;
   try {
@@ -137,8 +139,8 @@ async function readSource(source, id, parameters, municipality, { now, start, hi
         errors.add(`${source.label}: ${resource.parameter}: ugyldigt måletidspunkt.`);
         continue;
       }
-      // Do not round ten-minute measurements or move hourly means to period end.
-      if (time < start || time > now || time % HOUR !== 0 || to > now || to > fetched ||
+      // Station samples retain their ten-minute timestamps; municipality values remain hourly.
+      if (time < start || time > now || time % (municipality ? HOUR : 600_000) !== 0 || to > now || to > fetched ||
           (municipality && to - time !== HOUR)) continue;
       if (!validValue(metric, p.value)) {
         errors.add(`${source.label}: ${resource.parameter}: ugyldig måleværdi.`);
@@ -193,19 +195,19 @@ async function readSource(source, id, parameters, municipality, { now, start, hi
   }
   source.points = [...points.entries()].sort(([a], [b]) => a - b).map(([, point]) => point);
   for (const [parameter, metric] of Object.entries(parameters)) {
-    if (!seen.has(metric)) errors.add(`${source.label}: ${parameter}: ingen gyldige arkiverede timemålinger i de seneste 12 timer.`);
+    if (!seen.has(metric)) errors.add(`${source.label}: ${parameter}: ingen gyldige arkiverede timemålinger i de seneste ${hours} timer.`);
   }
 }
 
-export async function getActualGraphHistory(cityId, stationId, { now = Date.now(), history = rawWeatherHistory } = {}) {
-  if (!Object.hasOwn(cities, cityId) || !Number.isFinite(now)) throw new TypeError('Invalid actual history request');
+export async function getActualGraphHistory(cityId, stationId, { now = Date.now(), history = rawWeatherHistory, hours = 12 } = {}) {
+  if (!Object.hasOwn(cities, cityId) || !Number.isFinite(now) || !isGraphHistoryHours(hours)) throw new TypeError('Invalid actual history request');
   const city = cities[cityId];
   const station = stationId === undefined ? stationForCity(cityId) : stations[stationId];
   if (stationId !== undefined && !Object.hasOwn(stations, stationId)) throw new TypeError('Invalid station');
   const municipality = municipalityForCity(cityId);
   const errors = new Set();
   const sources = [];
-  const context = { now, start: Math.ceil((now - 12 * HOUR) / HOUR) * HOUR, history, errors };
+  const context = { now, start: Math.ceil((now - hours * HOUR) / 600_000) * 600_000, hours, history, errors };
   if (city.coverage?.dmi === false) {
     return { sources, errors: ['DMI-målinger er ikke tilgængelige for denne by.'] };
   }

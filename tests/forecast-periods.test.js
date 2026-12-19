@@ -19,6 +19,22 @@ test('centered window is exactly twelve elapsed hours each way and half-open', (
   assert.deepEqual(centered.sources[0].points, points.slice(1, 4));
 });
 
+test('new centered windows and local yesterday and today have the requested boundaries', () => {
+  const now = Date.parse('2026-10-25T23:30:00Z');
+  const periods = buildForecastPeriods(options([], now));
+  for (const [period, hours] of [[periods.centered18, 18], [periods.centered24, 24]]) {
+    assert.equal(period.start, iso(now - hours * hour));
+    assert.equal(period.end, iso(now + hours * hour));
+  }
+  assert.equal(periods.yesterday.date, '2026-10-25');
+  assert.equal(periods.yesterday.start, '2026-10-24T22:00:00.000Z');
+  assert.equal(periods.yesterday.end, '2026-10-25T23:00:00.000Z');
+  assert.equal(Date.parse(periods.yesterday.end) - Date.parse(periods.yesterday.start), 25 * hour);
+  assert.equal(periods.today.date, '2026-10-26');
+  assert.equal(periods.today.start, periods.yesterday.end);
+  assert.equal(periods.today.end, '2026-10-26T23:00:00.000Z');
+});
+
 test('tomorrow and day after are separate whole local dates with original sparse points', () => {
   const points = [
     at('2026-12-21T23:00:00Z', { temperature: 7 }),

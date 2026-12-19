@@ -144,6 +144,9 @@ test('snapshots unchanged cached data once per UTC quarter-hour without changing
   await store.save({ ...base, source: 'other', payload: { source: true } });
   await store.save({ ...base, resource: 'other', payload: { other: true } });
   await store.save({ ...base, source: 'dmi-map', resource: 'forecast-123', payload: { all: [1, 2] } });
+  for (const source of ['dmi-observation-backfill', 'dmi-climate-backfill', 'dmi-station-climate-backfill']) {
+    await store.save({ ...base, source, resource: 'backfill', payload: { history: [1, 2] } });
+  }
   assert.deepEqual(await store.snapshotLatest(), { created: 0 });
 
   time = Date.parse('2026-03-29T22:45:00Z');
@@ -166,6 +169,7 @@ test('snapshots unchanged cached data once per UTC quarter-hour without changing
   assert.equal(map.length, 3);
   assert.equal(map[2].fetchedAt, base.fetchedAt);
   assert.deepEqual(JSON.parse(map[2].payloadJson), { all: [1, 2] });
+  assert.equal(rows.filter((row) => row.resource === 'backfill').length, 3);
 
   time = Date.parse('2026-03-30T00:00:00Z');
   assert.deepEqual(await store.snapshotLatest(), { created: 5 });

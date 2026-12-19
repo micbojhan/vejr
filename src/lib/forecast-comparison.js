@@ -42,7 +42,7 @@ export function combineForecasts(sources, now = Date.now(), end = Math.floor(now
     includeInAverage: source.includeInAverage !== false,
     points: new Map(source.points.flatMap((point) => {
       const time = Date.parse(point.time);
-      return Number.isFinite(time) && time % 3_600_000 === 0 && time >= start && time < end
+      return Number.isFinite(time) && time % (source.includeInAverage === false ? 600_000 : 3_600_000) === 0 && time >= start && time < end
         ? [[time, point]]
         : [];
     }))
@@ -153,9 +153,12 @@ export function makeForecastGraph(rows, sources, metric, domain) {
   const firstTime = domain?.start ?? Date.parse(rows[0].time);
   const lastTime = domain?.end ?? Date.parse(rows[rows.length - 1].time);
   const xForTime = (time) => lastTime === firstTime ? 60 : 60 + (Date.parse(time) - firstTime) * 900 / (lastTime - firstTime);
-  const timeTicks = rows
-    .filter((row, index) => index % 4 === 0 || index === rows.length - 1)
-    .map((row) => ({ time: row.time, x: xForTime(row.time) }));
+  const firstHour = Math.ceil(firstTime / 3_600_000) * 3_600_000;
+  const tickTimes = domain?.hourlyTicks
+    ? Array.from({ length: Math.max(0, Math.ceil((lastTime - firstHour) / 3_600_000)) },
+      (_, index) => new Date(firstHour + index * 3_600_000).toISOString())
+    : rows.filter((row, index) => index % 4 === 0 || index === rows.length - 1).map((row) => row.time);
+  const timeTicks = tickTimes.map((time) => ({ time, x: xForTime(time) }));
   const lines = series.map((source) => {
     let path = '';
     let drawing = false;
@@ -164,7 +167,10 @@ export function makeForecastGraph(rows, sources, metric, domain) {
     rows.forEach((row) => {
       const value = source.id === 'average' ? row.average[metric] : row.values[source.id]?.[metric];
       if (!Number.isFinite(value)) {
-        drawing = false;
+        const hasPoint = source.id === 'average'
+          ? sources.some((item) => item.includeInAverage !== false && row.values[item.id])
+          : row.values[source.id];
+        if (hasPoint) drawing = false;
         return;
       }
       const time = Date.parse(row.time);

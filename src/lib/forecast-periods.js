@@ -221,8 +221,11 @@ export function buildForecastPeriods({ sources = [], now = Date.now(), timeZone 
 
   return {
     timeZone, now: new Date(current).toISOString(),
+    centered3: makeBucket(current - 3 * HOUR, current + 3 * HOUR, data),
     centered: makeBucket(current - 12 * HOUR, current + 12 * HOUR, data),
-    tomorrow: day(1), dayAfterTomorrow: day(2), threeDays,
+    centered18: makeBucket(current - 18 * HOUR, current + 18 * HOUR, data),
+    centered24: makeBucket(current - 24 * HOUR, current + 24 * HOUR, data),
+    yesterday: day(-1), today: day(0), tomorrow: day(1), dayAfterTomorrow: day(2), threeDays,
     daily: { 7: daily.slice(0, 7), 14: daily.slice(0, 14), 21: daily }
   };
 }

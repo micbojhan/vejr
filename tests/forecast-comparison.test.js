@@ -209,6 +209,30 @@ test('tegner ikke linjer hen over manglende prognosepunkter', () => {
   assert.equal(makeForecastGraph(rows, sources, 'cloudCover'), null);
 });
 
+test('viser stationsmålinger hvert tiende minut uden at afbryde timeprognoser eller ændre gennemsnittet', () => {
+  const time = Date.parse('2026-12-19T14:00:00Z');
+  const sources = [
+    { id: 'met', points: [{ time: new Date(time).toISOString(), temperature: 1 },
+      { time: new Date(time + 3_600_000).toISOString(), temperature: 3 }] },
+    { id: 'icon', points: [{ time: new Date(time).toISOString(), temperature: 3 },
+      { time: new Date(time + 3_600_000).toISOString(), temperature: 5 }] },
+    { id: 'dmi-observation', includeInAverage: false, points: [
+      { time: new Date(time).toISOString(), temperature: 2 },
+      { time: new Date(time + 600_000).toISOString(), temperature: 2.5 },
+      { time: new Date(time + 3_600_000).toISOString(), temperature: 4 }
+    ] }
+  ];
+  const rows = combineForecasts(sources, time, time + 2 * 3_600_000, time);
+  assert.equal(rows.length, 3);
+  assert.equal(rows[1].values['dmi-observation'].temperature, 2.5);
+  assert.equal(rows[1].average.temperature, null);
+  assert.equal(rows[0].average.temperature, 2);
+  const graph = makeForecastGraph(rows, sources, 'temperature');
+  assert.match(graph.lines.find((line) => line.id === 'met').path, /^M[^M]* L/);
+  assert.match(graph.lines.find((line) => line.id === 'average').path, /^M[^M]* L/);
+  assert.equal(graph.lines.find((line) => line.id === 'dmi-observation').points.length, 3);
+});
+
 test('placerer tidspunkter efter den faktiske tidsafstand', () => {
   const sources = [{ id: 'met', label: 'MET', color: '#fff', points: [
     { time: '2026-12-19T14:00:00Z', temperature: 1 },
@@ -235,4 +259,33 @@ test('et fast tidsvindue holder nu i midten selv ved manglende historik', () => 
   assert.equal(rows.length, 3);
   assert.equal(graph.lines[0].points[1].x, 510);
   assert.equal(graph.lines[0].points[0].x, 435);
+});
+
+test('timegrafen tegner hele timer i hele tidsvinduet, også uden datapunkter', () => {
+  const start = Date.parse('2026-12-19T02:30:00Z');
+  const end = start + 24 * 3_600_000;
+  const sources = [{ id: 'met', label: 'MET', color: '#fff', points: [
+    { time: '2026-12-19T12:00:00Z', temperature: 1 },
+    { time: '2026-12-19T15:00:00Z', temperature: 2 }
+  ] }];
+  const rows = combineForecasts(sources, start, end, start);
+  const graph = makeForecastGraph(rows, sources, 'temperature', { start, end, hourlyTicks: true });
+  assert.equal(graph.timeTicks.length, 24);
+  assert.equal(graph.timeTicks[0].time, '2026-12-19T03:00:00.000Z');
+  assert.equal(graph.timeTicks.at(-1).time, '2026-12-20T02:00:00.000Z');
+  assert.equal(graph.timeTicks[9].x, graph.lines[0].points[0].x);
+  assert.equal(graph.lines[0].points.length, 2);
+});
+
+test('timemarkeringer bevarer begge timer ved skift fra sommertid', () => {
+  const start = Date.parse('2026-10-24T22:00:00Z');
+  const end = Date.parse('2026-10-25T23:00:00Z');
+  const sources = [{ id: 'met', points: [{ time: '2026-10-25T00:00:00Z', temperature: 1 }] }];
+  const rows = combineForecasts(sources, start, end, start);
+  const graph = makeForecastGraph(rows, sources, 'temperature', { start, end, hourlyTicks: true });
+  const hours = graph.timeTicks.map(({ time }) => new Date(time).toLocaleString('da-DK', {
+    timeZone: 'Europe/Copenhagen', hour: '2-digit', hourCycle: 'h23'
+  }));
+  assert.equal(hours.length, 25);
+  assert.deepEqual(hours.slice(1, 4), ['01', '02', '02']);
 });

@@ -200,12 +200,12 @@ export function createRawWeatherHistory({ directory = path.resolve('.env.forecas
       if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'raw_weather_snapshots'").get()) return [];
       const matches = resources.map(() => '(resource = ? OR resource GLOB ? OR resource GLOB ?)').join(' OR ');
       const args = resources.flatMap(({ base, compact }) => [base, `${base}-offset-[0-9]*`, `${compact}-[0-9A-Za-z]*`]);
-      return db.prepare(`SELECT DISTINCT resource, source_fetched_at AS fetchedAt, payload_json AS payloadJson
-        FROM raw_weather_snapshots WHERE source = ? AND city IS NULL AND (${matches})
+      return db.prepare(`SELECT DISTINCT source, resource, source_fetched_at AS fetchedAt, payload_json AS payloadJson
+        FROM raw_weather_snapshots WHERE source IN (?, ?) AND city IS NULL AND (${matches})
           AND archived_at >= ? AND archived_at <= ?
           AND julianday(source_fetched_at) >= julianday(?) AND julianday(source_fetched_at) <= julianday(?)
         ORDER BY source_fetched_at, resource, payload_json`)
-        .all(source, ...args, end - RETENTION_MS, end, new Date(start).toISOString(), new Date(end).toISOString());
+        .all(source, `${source}-backfill`, ...args, end - RETENTION_MS, end, new Date(start).toISOString(), new Date(end).toISOString());
     } finally { db.close(); }
   }
 
@@ -250,6 +250,7 @@ export function createRawWeatherHistory({ directory = path.resolve('.env.forecas
               PARTITION BY source, resource, city ORDER BY archived_at DESC, id DESC
             ) AS position
             FROM raw_weather_snapshots WHERE archived_at < ?
+              AND source NOT IN ('dmi-observation-backfill', 'dmi-climate-backfill', 'dmi-station-climate-backfill')
           ) AS candidate
           WHERE candidate.position = 1 AND NOT EXISTS (
             SELECT 1 FROM raw_weather_snapshots AS current

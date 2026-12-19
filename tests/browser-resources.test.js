@@ -142,12 +142,26 @@ test('grafen viser nærmeste historiske prognose og sammenligningsgrundlaget', a
       } }))
     },
     actualHistory: { sources: [{ id: 'dmi-observation', label: 'DMI station: Ødum', color: '#fff',
-      points: points.map(({ time }) => ({ time, temperature: 1, humidity: 80 })) }], errors: [] }
+      points: points.map(({ time }) => ({ time, temperature: 2, humidity: 80 })) },
+    { id: 'dmi-municipality', label: 'DMI kommune: Aarhus', color: '#aaa',
+      points: points.map(({ time }) => ({ time, temperature: 2 })) }], errors: [] }
   });
   assert.match(body, /Tættest på DMI station: Ødum: MET Norway/);
-  assert.match(body, /afvigelse 1\.00 °C over 4 fælles timer/);
+  for (const label of ['I går', 'I dag', '18 timer før og efter nu', '24 timer før og efter nu']) {
+    assert.ok(body.includes(`>${label}</option>`));
+  }
+  assert.match(body, /afvigelse 0\.00 °C over 4 fælles timer/);
   assert.match(body, /class="accuracy-outline\b/);
   assert.match(body, /Ikke nok sammenlignelige historiske data/);
+  const temperatureGraph = body.match(/<svg[^>]*aria-label="Temperatur,[\s\S]*?<\/svg>/)?.[0];
+  assert.ok(temperatureGraph);
+  assert.equal((temperatureGraph.match(/class="gridline vertical\b/g) ?? []).length, 24);
+  assert.equal((temperatureGraph.match(/y="178"[^>]*>\d{2}<\/text>/g) ?? []).length, 24);
+  const average = temperatureGraph.indexOf('average-line');
+  const highlight = temperatureGraph.indexOf('accuracy-highlight');
+  const firstActual = temperatureGraph.indexOf('actual-line');
+  const lastActual = temperatureGraph.lastIndexOf('actual-line');
+  assert.ok(average >= 0 && average < highlight && highlight < firstActual && firstActual < lastActual);
 });
 
 test('Hurghada-siden undgår danske DMI-data og stationsnavigation', async () => {

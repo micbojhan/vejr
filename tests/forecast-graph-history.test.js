@@ -158,6 +158,29 @@ test('the current point moves only at the hour boundary', async () => {
   assert.deepEqual(seen, [boundary - HOUR, boundary, boundary]);
 });
 
+test('extended history returns archived forecasts up to 50 hours back without lookahead', async (t) => {
+  const dir = path.resolve(`.env.forecast-graph-extended-test-${process.pid}`);
+  await mkdir(dir, { recursive: true });
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const now = Date.parse('2026-10-25T22:30:00Z');
+  const target = Math.floor(now / HOUR) * HOUR - 49 * HOUR;
+  let clock = target - HOUR;
+  const store = createForecastHistory({ directory: dir, now: () => clock });
+  await store.saveForecast({ city: 'aarhus', source: 'yr', points: [
+    { time: new Date(target).toISOString(), temperature: 4 }
+  ] });
+  clock = target;
+  await store.saveForecast({ city: 'aarhus', source: 'yr', points: [
+    { time: new Date(target).toISOString(), temperature: 99 }
+  ] });
+  clock = now;
+  const result = await getForecastGraphHistory('aarhus', { now, history: store, hours: 50 });
+  assert.equal(result.points.length, 51);
+  assert.equal(result.points[1].values.yr.metrics.temperature, 4);
+  assert.equal(Date.parse(result.start), Math.floor(now / HOUR) * HOUR - 50 * HOUR);
+  await assert.rejects(getForecastGraphHistory('aarhus', { now, history: store, hours: 100 }), /range/);
+});
+
 test('rejects lookahead and malformed timestamps and selects the newest eligible snapshot', async () => {
   const target = Date.parse('2026-01-02T01:00:00Z');
   const point = { time: new Date(target).toISOString(), temperature: 1 };
@@ -204,7 +227,7 @@ test('route validates city, does not call upstream and reports archive errors', 
   const fetch = t.mock.method(globalThis, 'fetch', () => { throw new Error('Unexpected upstream call'); });
   const list = t.mock.method(forecastHistory, 'listForecasts', async () => []);
   const request = (query) => GET({ url: new URL(`http://localhost/api/forecast-graph-history${query}`) });
-  for (const query of ['?city=missing', '?city=aarhus&city=aarhus']) {
+  for (const query of ['?city=missing', '?city=aarhus&city=aarhus', '?hours=49', '?hours=50&hours=12']) {
     const response = await request(query);
     assert.equal(response.status, 400);
     assert.equal(response.headers.get('cache-control'), 'no-store');
@@ -214,6 +237,8 @@ test('route validates city, does not call upstream and reports archive errors', 
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('cache-control'), 'no-store');
   assert.equal((await response.json()).city, 'hurghada');
+  const extended = await request('?hours=50');
+  assert.equal((await extended.json()).points.length, 51);
   assert.equal(fetch.mock.callCount(), 0);
   list.mock.mockImplementation(async () => { throw new Error('database unavailable'); });
   t.mock.method(console, 'error', () => {});

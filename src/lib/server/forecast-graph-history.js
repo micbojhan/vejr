@@ -2,14 +2,16 @@ import { forecastMetrics, forecastSourceStyles } from '../forecast-comparison.js
 import { cities } from '../cities.js';
 import { forecastHistory } from './forecast-history.js';
 import { forecastTimestamp } from './forecast-timestamp.js';
+import { isGraphHistoryHours } from '../graph-history-range.js';
 
 const HOUR = 3_600_000;
 const sourceIds = Object.keys(forecastSourceStyles);
 
-// end is exclusive; points cover the last 12 completed hours and the current hour.
-export async function getForecastGraphHistory(city, { now = Date.now(), history = forecastHistory } = {}) {
+// end is exclusive; points cover completed hours and the current hour.
+export async function getForecastGraphHistory(city, { now = Date.now(), history = forecastHistory, hours = 12 } = {}) {
+  if (!isGraphHistoryHours(hours)) throw new TypeError('Invalid graph history range');
   const end = Math.floor(now / HOUR) * HOUR;
-  const targets = Array.from({ length: 13 }, (_, index) => end - (12 - index) * HOUR);
+  const targets = Array.from({ length: hours + 1 }, (_, index) => end - (hours - index) * HOUR);
   const snapshots = await history.listForecasts({ city, targets, sources: sourceIds, includeCurrentHour: true });
   const points = targets.map((target) => {
     const values = Object.fromEntries(sourceIds.map((id) => [id, null]));

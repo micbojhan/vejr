@@ -11,6 +11,7 @@
   import TodayTomorrow from '../lib/TodayTomorrow.svelte';
   import YrOverview from '../lib/YrOverview.svelte';
   import { createForecastSources } from '../lib/forecast-comparison.js';
+  import { EXTENDED_GRAPH_HISTORY_HOURS } from '../lib/graph-history-range.js';
 
   let { data } = $props();
   let city = $derived(data.city);
@@ -256,11 +257,12 @@
 
     async function loadGraphHistory() {
       try {
-        const response = await fetch(`/api/forecast-graph-history?city=${encodeURIComponent(city.id)}`);
+        const response = await fetch(`/api/forecast-graph-history?city=${encodeURIComponent(city.id)}&hours=${EXTENDED_GRAPH_HISTORY_HOURS}`);
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
         if (!Array.isArray(result.points)) throw new Error('Ugyldigt svar fra grafhistorikken');
         graphHistory = result;
+        graphHistoryError = null;
       } catch (cause) {
         graphHistoryError = cause instanceof Error ? cause.message : 'Ukendt fejl';
       } finally {
@@ -272,7 +274,7 @@
       actualHistoryLoading = true;
       try {
         const stationQuery = station ? `&station=${encodeURIComponent(station.id)}` : '';
-        const response = await fetch(`/api/actual-graph-history?city=${encodeURIComponent(city.id)}${stationQuery}`);
+        const response = await fetch(`/api/actual-graph-history?city=${encodeURIComponent(city.id)}${stationQuery}&hours=${EXTENDED_GRAPH_HISTORY_HOURS}`);
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
         if (!Array.isArray(result.sources) || !Array.isArray(result.errors)) throw new Error('Ugyldigt svar fra målehistorikken');
@@ -304,11 +306,16 @@
     else europeanLoading = false;
     loadHistoricalForecast();
     loadGraphHistory();
+    const graphHistoryTimer = setInterval(loadGraphHistory, 15 * 60_000);
+    let actualHistoryTimer;
     if (hasDmiCoverage) {
       loadActualHistory();
-      const actualHistoryTimer = setInterval(loadActualHistory, 15 * 60_000);
-      return () => clearInterval(actualHistoryTimer);
+      actualHistoryTimer = setInterval(loadActualHistory, 15 * 60_000);
     }
+    return () => {
+      clearInterval(graphHistoryTimer);
+      clearInterval(actualHistoryTimer);
+    };
   });
 </script>
 
