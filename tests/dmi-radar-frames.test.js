@@ -33,7 +33,7 @@ test('stores unique DMI image frames for exactly 24 hours', async (t) => {
   assert.deepEqual(await store.get(firstFrame), image);
   assert.deepEqual(await store.save({ time: lastFrame, image }), { saved: false });
 
-  time = Date.parse('2026-12-20T13:00:02Z');
+  time = Date.parse('2026-12-20T13:00:00.002Z');
   assert.deepEqual(await store.cleanup(), { deleted: 2 });
   assert.deepEqual((await store.listRecent()).map((frame) => frame.time), [lastFrame]);
   assert.deepEqual(await store.get(firstFrame), null);
@@ -76,11 +76,30 @@ test('collects only the latest current prectype PNG using the legacy DMI map ext
   assert.equal(requested.url.searchParams.get('LAYERS'), 'prectype');
   assert.equal(requested.url.searchParams.get('TIME'), observed);
   assert.equal(requested.url.searchParams.get('FORMAT'), 'image/png');
+  assert.equal(requested.url.searchParams.get('TRANSPARENT'), 'false');
   assert.equal(requested.url.searchParams.get('WIDTH'), '512');
   assert.equal(requested.url.searchParams.get('HEIGHT'), '512');
   assert.equal(requested.url.searchParams.get('SRS'), 'EPSG:3575');
   assert.equal(requested.url.searchParams.get('BBOX'), '-130000,-3860000,220000,-3570000');
   assert.equal(requested.options.headers.Accept, 'image/png');
+});
+
+test('rejects transparent radar pixels so map frames keep their geographical base', async () => {
+  const now = Date.parse('2026-12-19T13:00:00Z');
+  const xml = `<WMT_MS_Capabilities><Capability><Layer><Layer><Name>prectype</Name>
+    <Extent name="time">${new Date(now - 5 * 60_000).toISOString()}</Extent>
+    </Layer></Layer></Capability></WMT_MS_Capabilities>`;
+  const transparent = new PNG({ width: 512, height: 512 });
+  transparent.data.fill(0);
+  const collect = createDmiRadarFrameCollector({
+    now: () => now,
+    store: { cleanup: async () => {}, has: async () => false, save: async () => assert.fail('transparent image was saved') },
+    getCapabilities: async () => ({ xml }),
+    fetchImpl: async () => new Response(PNG.sync.write(transparent), {
+      headers: { 'Content-Type': 'image/png' }
+    })
+  });
+  await assert.rejects(collect(), /geografisk baggrund/);
 });
 
 test('does not make extra map requests when DMI has no recent observation image', async () => {

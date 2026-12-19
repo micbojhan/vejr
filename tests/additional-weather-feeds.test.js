@@ -73,6 +73,24 @@ test('city collection requests only feeds supported by the location', async (t) 
   assert.equal(calls[6], 'https://www.dmi.dk/dmidk_byvejrWS/rest/texts.json/2624652');
 });
 
+test('Hurghada city and global feed selection requests Yr without DMI', async (t) => {
+  const calls = [];
+  const { client } = await fixture(t, async (url) => {
+    calls.push(url);
+    return Response.json({});
+  });
+  const feeds = client();
+  await feeds.collectAdditionalCityFeeds('hurghada', { dmi: false, yr: true });
+  await feeds.collectAdditionalGlobalFeeds({ dmi: false, yr: true });
+  assert.equal(calls.length, 8);
+  assert.ok(calls.every((url) => url.startsWith('https://www.yr.no/')));
+  assert.ok(calls.slice(0, 6).every((url) => url.includes('/locations/2-361291/')));
+  assert.deepEqual(calls.slice(6), [
+    'https://www.yr.no/api/v0/articles?language=nb',
+    'https://www.yr.no/api/v0/serviceannouncements/web?language=nb'
+  ]);
+});
+
 test('global collection aggregates failures and respects persistent retry floors and Yr headers', async (t) => {
   const calls = [];
   const dmi = 'https://www.dmi.dk/dmidk_byvejrWS/rest';

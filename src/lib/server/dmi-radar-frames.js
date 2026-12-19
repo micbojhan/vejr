@@ -55,6 +55,13 @@ function validatePng(image) {
   if (png.width !== 512 || png.height !== 512) {
     throw new Error('DMI returnerede et radarbillede med uventet størrelse');
   }
+  let opaquePixels = 0;
+  for (let i = 3; i < png.data.length; i += 4) {
+    if (png.data[i] >= 240) opaquePixels++;
+  }
+  if (opaquePixels < png.width * png.height * 0.9) {
+    throw new Error('DMI’s radarkort mangler en læsbar geografisk baggrund');
+  }
   return image;
 }
 
@@ -178,7 +185,7 @@ export function createDmiRadarFrameCollector({
       VERSION: '1.1.1',
       REQUEST: 'GetMap',
       FORMAT: 'image/png',
-      TRANSPARENT: 'true',
+      TRANSPARENT: 'false',
       TIME: frame.time,
       LAYERS: 'prectype',
       WIDTH: '512',

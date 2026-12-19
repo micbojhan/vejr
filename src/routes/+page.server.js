@@ -12,8 +12,16 @@ export function load({ url }) {
     : getCity(url.searchParams);
   if (!city) error(404, 'Byen findes ikke');
   if (selectedStation && city.coverage?.dmi === false) error(404, 'DMI-stationer dækker ikke denne by');
+  const climate = city.coverage?.dmi === false ? null : getClimateMaps();
   return {
-    climate: city.coverage?.dmi === false ? null : getClimateMaps(),
+    climate: climate && {
+      date: climate.date,
+      maps: climate.maps.map(({ id, name }) => ({
+        id,
+        name,
+        url: `/api/dmi-map-images/climate/${id}-${climate.date.replaceAll('-', '')}`
+      }))
+    },
     city,
     station: station ?? (city.coverage?.dmi === false ? undefined : stationForCity(city.id)),
     selectedStation

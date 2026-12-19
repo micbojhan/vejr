@@ -24,20 +24,29 @@ async function renderComponent(path, dev, props) {
 
 const city = { id: 'aarhus', name: 'Aarhus', yrId: '2624652', lat: 56, lon: 10 };
 const station = stations['06072'];
-const climate = { date: '2026-12-19', maps: [{ id: '601', name: 'Nedbør', url: 'https://www.dmi.dk/map.png' }] };
+const climate = { date: '2026-12-19', maps: [{ id: '601', name: 'Nedbør', url: '/api/dmi-map-images/climate/601-20261219' }] };
 
-test('forsiden udelader direkte billeder i udvikling, men ikke i produktion', async () => {
+test('forsiden viser lokalt arkiverede DMI-kort uden direkte billedkald', async () => {
   for (const dev of [true, false]) {
     const body = await renderComponent('../src/routes/+page.svelte', dev, { data: { city, climate, station } });
-    for (const resource of ['/image/png/polarsat', '/image/png/Lufttryk', 'meteogram.svg', 'https://www.dmi.dk/map.png']) {
-      assert.equal(body.includes(resource), !dev, resource);
+    for (const resource of ['/image/png/polarsat', '/image/png/Lufttryk', 'https://www.dmi.dk/map.png']) {
+      assert.equal(body.includes(resource), false, resource);
     }
-    assert.equal(body.includes('klimakort er ikke tilgængelige i udviklingstilstand'), dev);
+    assert.ok(body.includes('/api/dmi-map-images/climate/601-20261219'));
+    assert.equal(body.includes('meteogram.svg'), !dev);
     assert.equal(body.includes('Prognoserne kommer fra gemte databasedata og kan være forældede. Automatisk indsamling sker separat.'), dev);
-    for (const message of ['satellitbillede er ikke tilgængeligt', 'lufttrykskort er ikke tilgængeligt', 'meteogram er ikke tilgængeligt']) {
-      assert.equal(body.includes(message), dev, message);
-    }
+    assert.equal(body.includes('meteogram er ikke tilgængeligt'), dev);
     assert.match(body, /href="https:\/\/www\.yr\.no/);
+  }
+});
+
+test('DMI map image player renders archive status without contacting DMI in the browser', async () => {
+  for (const type of ['satellite', 'pressure']) {
+    const body = await renderComponent('../src/lib/DmiMapImage.svelte', false, {
+      type, alt: `DMI ${type}`
+    });
+    assert.match(body, /arkiverede DMI-billeder/);
+    assert.doesNotMatch(body, /https:\/\/www\.dmi\.dk/);
   }
 });
 

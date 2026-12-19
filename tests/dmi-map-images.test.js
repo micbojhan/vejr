@@ -1,0 +1,137 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { mkdtemp, rm } from 'node:fs/promises';
+import path from 'node:path';
+import { PNG } from 'pngjs';
+import { climateMapIds, getClimateMaps } from '../src/lib/climate-maps.js';
+import { createDmiSiteCache } from '../src/lib/server/dmi-site-cache.js';
+import { createDmiMapImageClient, createDmiMapImageStore } from '../src/lib/server/dmi-map-images.js';
+
+async function directory(t) {
+  const dir = await mkdtemp(path.resolve('.env.dmi-map-images-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+function png() {
+  const image = new PNG({ width: 512, height: 512 });
+  image.data.fill(255);
+  return PNG.sync.write(image);
+}
+
+test('stores satellite, pressure and daily images locally for exactly 24 hours', async (t) => {
+  const dir = await directory(t);
+  let time = Date.parse('2026-12-19T13:00:00Z');
+  const store = createDmiMapImageStore({ directory: dir, now: () => time });
+  const image = png();
+  const dailyKey = '601-20261219';
+  const satellite = await store.save({ kind: 'satellite', key: 'current', image });
+  time++;
+  const pressure = await store.save({ kind: 'pressure', key: 'current', image });
+  time++;
+  const daily = await store.save({ kind: 'climate', key: dailyKey, image });
+  assert.equal(await store.has('climate', dailyKey), true);
+  assert.equal((await store.latest('satellite', 'current')).id, satellite.id);
+  assert.deepEqual((await store.listRecent('pressure')).map((frame) => frame.id), [pressure.id]);
+  assert.deepEqual(await store.get(pressure.id, 'satellite'), null);
+  assert.deepEqual(await store.latest('climate', dailyKey).then(({ image: saved }) => saved), image);
+
+  time = Date.parse('2026-12-20T13:00:00.002Z');
+  assert.deepEqual(await store.cleanup(), { deleted: 2 });
+  assert.equal(await store.has('climate', dailyKey), true);
+  assert.deepEqual(await store.latest('satellite', 'current'), null);
+  time++;
+  assert.deepEqual(await store.cleanup(), { deleted: 1 });
+  assert.equal(await store.has('climate', dailyKey), false);
+  assert.deepEqual(daily.capturedAt, new Date(Date.parse('2026-12-19T13:00:00.002Z')).toISOString());
+  await assert.rejects(store.save({ kind: 'climate', key: '999-20261219', image }), /Invalid climate map key/);
+});
+
+test('collects current satellite and pressure maps only from fixed DMI image URLs', async () => {
+  const image = png();
+  const saved = [];
+  const requests = [];
+  const cooldowns = [];
+  const cache = async (_key, load) => ({
+    data: await load({ setMinimumDelay: (value) => cooldowns.push(value) })
+  });
+  const client = createDmiMapImageClient({
+    now: () => Date.parse('2026-12-19T13:00:00Z'),
+    store: { cleanup: async () => {}, save: async (value) => saved.push(value) },
+    cache,
+    wait: async () => {},
+    fetchImpl: async (input, options) => {
+      requests.push({ url: new URL(input), options });
+      return new Response(image, { headers: { 'Content-Type': 'image/png' } });
+    }
+  });
+  await client.collectCurrentMaps();
+  assert.deepEqual(requests.map(({ url }) => url.href), [
+    'https://www.dmi.dk/dmidk_byvejrWS/rest/image/png/polarsat',
+    'https://www.dmi.dk/dmidk_byvejrWS/rest/image/png/Lufttryk'
+  ]);
+  assert.ok(requests.every(({ options }) => options.redirect === 'error' && options.headers.Accept === 'image/png'));
+  assert.deepEqual(saved.map(({ kind, key }) => [kind, key]), [
+    ['satellite', 'current'], ['pressure', 'current']
+  ]);
+  assert.deepEqual(cooldowns, [15 * 60_000, 15 * 60_000]);
+});
+
+test('collects only allowlisted daily map products and avoids fetching saved products again', async () => {
+  const now = Date.parse('2026-12-19T13:00:00Z');
+  const image = png();
+  const savedKeys = new Set();
+  const saved = [];
+  const requests = [];
+  const cooldowns = [];
+  const cache = async (_key, load) => ({
+    data: await load({ setMinimumDelay: (value) => cooldowns.push(value) })
+  });
+  const client = createDmiMapImageClient({
+    now: () => now,
+    store: {
+      cleanup: async () => {},
+      has: async (_kind, key) => savedKeys.has(key),
+      save: async (record) => { saved.push(record); savedKeys.add(record.key); }
+    },
+    cache,
+    wait: async () => {},
+    fetchImpl: async (input) => {
+      requests.push(new URL(input));
+      return new Response(image, { headers: { 'Content-Type': 'image/png' } });
+    }
+  });
+  await client.collectClimateMaps();
+  assert.equal(requests.length, climateMapIds.length);
+  assert.deepEqual(saved.map(({ key }) => key), climateMapIds.map((id) => `${id}-20261219`));
+  assert.ok(requests.every((url) => url.origin === 'https://www.dmi.dk' &&
+    /^\/fileadmin\/tkdata\/KlGridDK\/grid_maps\/day\/(?:601|212|101|112|122|201|401|301|302|305|371|504|680)\/interpolated_1\/2026\/12\/20261219\.png$/.test(url.pathname)));
+  assert.deepEqual(cooldowns, Array(climateMapIds.length).fill(6 * 60 * 60_000));
+  const daily = getClimateMaps(new Date(now));
+  assert.equal(daily.date, '2026-12-19');
+
+  await client.collectClimateMaps();
+  assert.equal(requests.length, climateMapIds.length);
+});
+
+test('a missing daily product is retried only after the persistent six-hour cooldown', async (t) => {
+  const dir = await directory(t);
+  let now = Date.parse('2026-12-19T13:00:00Z');
+  let requests = 0;
+  const store = { cleanup: async () => {}, has: async () => false };
+  const createClient = () => createDmiMapImageClient({
+    now: () => now,
+    store,
+    cache: createDmiSiteCache({ directory: dir, now: () => now }),
+    wait: async () => {},
+    fetchImpl: async () => {
+      requests++;
+      return new Response('not published', { status: 404, headers: { 'Content-Type': 'text/plain' } });
+    }
+  });
+  await assert.rejects(createClient().collectClimateMaps(), AggregateError);
+  assert.equal(requests, climateMapIds.length);
+  now += 15 * 60_000;
+  await assert.rejects(createClient().collectClimateMaps(), AggregateError);
+  assert.equal(requests, climateMapIds.length);
+});

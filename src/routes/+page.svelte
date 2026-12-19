@@ -3,6 +3,7 @@
   import { dev } from '$app/environment';
   import DmiOverview from '../lib/DmiOverview.svelte';
   import DmiClimate from '../lib/DmiClimate.svelte';
+  import DmiMapImage from '../lib/DmiMapImage.svelte';
   import ForecastCharts from '../lib/ForecastCharts.svelte';
   import Navigation from '../lib/Navigation.svelte';
   import RadarOverview from '../lib/RadarOverview.svelte';
@@ -423,20 +424,12 @@
     {#if hasDmiCoverage}
     <article class="card wide">
       <div class="card-header"><h2>Satellit</h2><small>DMI polar-satellit</small></div>
-      {#if dev}
-        <p class="card-body" role="status">DMI's satellitbillede er ikke tilgængeligt i udviklingstilstand.</p>
-      {:else}
-        <img class="weather-image" src="https://www.dmi.dk/dmidk_byvejrWS/rest/image/png/polarsat" alt="DMI satellit" />
-      {/if}
+      <DmiMapImage type="satellite" alt="DMI satellit" />
     </article>
 
     <article class="card">
       <div class="card-header"><h2>Lufttrykskort</h2><small>DMI</small></div>
-      {#if dev}
-        <p class="card-body" role="status">DMI's lufttrykskort er ikke tilgængeligt i udviklingstilstand.</p>
-      {:else}
-        <img class="weather-image" src="https://www.dmi.dk/dmidk_byvejrWS/rest/image/png/Lufttryk" alt="DMI lufttrykskort" />
-      {/if}
+      <DmiMapImage type="pressure" alt="DMI lufttrykskort" />
     </article>
     {/if}
 
@@ -466,22 +459,18 @@
   <section class="climate">
     <h2>Klimakort fra DMI</h2>
     <p>Dagskort for <time datetime={data.climate.date}>{data.climate.date}</time>. Et kort kan mangle, hvis DMI endnu ikke har offentliggjort det.</p>
-    {#if dev}
-      <p role="status">DMI's klimakort er ikke tilgængelige i udviklingstilstand.</p>
-    {:else}
-      <div class="grid">
-        {#each data.climate.maps as map (map.id)}
-          <article class="card">
-            <div class="card-header"><h3>{map.name}</h3></div>
-            {#if failedMaps.includes(map.id)}
-              <div class="error" role="status">Kortet er ikke tilgængeligt fra DMI.</div>
-            {:else}
-              <img class="weather-image" src={map.url} alt={`${map.name} kort`} loading="lazy" onerror={() => failedMaps = [...failedMaps, map.id]} />
-            {/if}
-          </article>
-        {/each}
-      </div>
-    {/if}
+    <div class="grid">
+      {#each data.climate.maps as map (map.id)}
+        <article class="card">
+          <div class="card-header"><h3>{map.name}</h3></div>
+          {#if failedMaps.includes(map.id)}
+            <div class="error" role="status">Kortet er ikke tilgængeligt fra DMI.</div>
+          {:else}
+            <img class="weather-image" src={map.url} alt={`${map.name} kort`} loading="lazy" onerror={() => failedMaps = [...failedMaps, map.id]} />
+          {/if}
+        </article>
+      {/each}
+    </div>
   </section>
   {/if}
   <footer>

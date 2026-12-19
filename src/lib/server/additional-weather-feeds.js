@@ -59,13 +59,17 @@ export function createAdditionalWeatherFeeds({
     return collect(resources);
   }
 
-  function collectAdditionalGlobalFeeds() {
-    return collect([
+  function collectAdditionalGlobalFeeds({ dmi: includeDmi = true, yr: includeYr = true } = {}) {
+    const resources = [];
+    if (includeDmi) resources.push(
       ['dmi-sea-level-active', `${dmi}/vandstand/active`],
-      ['dmi-warning-overview', `${dmi}/json/Danmark/DK/WarningOverview`],
+      ['dmi-warning-overview', `${dmi}/json/Danmark/DK/WarningOverview`]
+    );
+    if (includeYr) resources.push(
       ['yr-articles', `${yr}/articles?language=nb`],
       ['yr-service-announcements', `${yr}/serviceannouncements/web?language=nb`]
-    ]);
+    );
+    return collect(resources);
   }
 
   return { collectAdditionalCityFeeds, collectAdditionalGlobalFeeds };

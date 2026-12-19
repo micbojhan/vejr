@@ -13,6 +13,7 @@ import { createRawWeatherHistory } from '../src/lib/server/raw-weather-history.j
 import { createRainAlertClient } from '../src/lib/server/rain-alert.js';
 import { createWeatherCollector } from '../src/lib/server/weather-collector.js';
 import { stations } from '../src/lib/stations.js';
+import { cities } from '../src/lib/cities.js';
 
 const points = [{ time: '2026-12-19T13:00:00Z', temperature: 4 }];
 const city = { id: 'aarhus' };
@@ -46,6 +47,8 @@ function fixtures() {
       return { observations: { temp_dry: { value: 0, observed: points[0].time } }, updatedAt: forecast.retrievedAt };
     },
     fetchLongForecast: async (place) => { calls.push(['met-long', place.id]); },
+    collectDmiMapImages: async () => {},
+    collectDmiClimateMaps: async () => {},
     collectDmiRadarFrame: async () => { calls.push(['dmi-radar-frame']); },
     fetchRadarTimeline: async () => { calls.push(['radar']); },
     collectAdditionalCityFeeds: async (id) => { calls.push(['additional', id]); },
@@ -116,17 +119,59 @@ test('collects all active JSON weather resources and municipality observations',
   assert.equal(fixture.getPruned(), 2);
 });
 
-test('skips DMI, Nordic and unsupported radar collection for cities without coverage', async () => {
+test('collects global sources for Hurghada without DMI or Nordic-only jobs', async () => {
   const fixture = fixtures();
-  fixture.options.places = [{
-    id: 'hurghada',
-    coverage: { dmi: false, metNordic: false, knmi: false, ukmo: true, radar: false }
-  }];
-  fixture.options.stationPlaces = [];
+  fixture.options.places = [cities.hurghada];
   fixture.options.mapEnabled = true;
+  let archivedMaps = 0;
+  fixture.clients.collectDmiMapImages = async () => { archivedMaps++; };
+  fixture.clients.collectDmiClimateMaps = async () => { archivedMaps++; };
+  fixture.clients.collectDmiRadarFrame = async () => { archivedMaps++; };
+  const additional = [];
+  const globals = [];
+  fixture.clients.collectAdditionalCityFeeds = async (id, options) => {
+    fixture.calls.push(['additional', id]);
+    additional.push([id, options]);
+  };
+  fixture.clients.collectAdditionalGlobalFeeds = async (options) => {
+    fixture.calls.push(['additional-global']);
+    globals.push(options);
+  };
   await createWeatherCollector(fixture.options).runOnce();
   assert.deepEqual(fixture.calls.map(([name]) => name).sort(),
-    ['additional-global', 'icon', 'ukmo'].sort());
+    ['met', 'yr', 'met-long', 'additional', 'additional-global', 'icon', 'ukmo'].sort());
+  assert.deepEqual(additional, [['hurghada', { dmi: false, yr: true }]]);
+  assert.deepEqual(globals, [{ dmi: false, yr: true }]);
+  assert.equal(archivedMaps, 0);
+  assert.deepEqual(fixture.saved.map(({ city, forecasts }) => [city, forecasts[0].source]).sort(),
+    [['hurghada', 'met'], ['hurghada', 'yr'], ['hurghada', 'icon'], ['hurghada', 'ukmo']].sort());
+  assert.deepEqual(fixture.errors, []);
+  fixture.options.places = [cities.aarhus, cities.hurghada];
+  fixture.options.mapEnabled = false;
+  await createWeatherCollector(fixture.options).runOnce();
+  assert.deepEqual(globals, [{ dmi: false, yr: true }, { dmi: true, yr: true }]);
+});
+
+test('mixed Danish and Hurghada collection keeps Danish DMI feeds only for Danish cities', async () => {
+  const fixture = fixtures();
+  fixture.options.places = [cities.aarhus, cities.hurghada];
+  const additional = [];
+  const globals = [];
+  fixture.clients.collectAdditionalCityFeeds = async (id, options) => additional.push([id, options]);
+  fixture.clients.collectAdditionalGlobalFeeds = async (options) => globals.push(options);
+  await createWeatherCollector(fixture.options).runOnce();
+  assert.deepEqual(additional.sort(), [
+    ['aarhus', { dmi: true, yr: true }],
+    ['hurghada', { dmi: false, yr: true }]
+  ]);
+  assert.deepEqual(globals, [{ dmi: true, yr: true }]);
+  for (const name of ['met', 'yr', 'met-long']) {
+    assert.deepEqual(fixture.calls.filter(([job]) => job === name).map(([, id]) => id).sort(), ['aarhus', 'hurghada']);
+  }
+  for (const name of ['dmi', 'dmi-model', 'climate', 'climate-details', 'met-model', 'knmi']) {
+    assert.deepEqual(fixture.calls.filter(([job]) => job === name).map(([, id]) => id), ['aarhus']);
+  }
+  assert.deepEqual(fixture.errors, []);
 });
 
 test('collects each station once independently of cities and persists separate station keys', async () => {
@@ -428,7 +473,7 @@ test('logs unavailable map services, continues other resources and spreads map r
     wait: async (ms) => waits.push(ms), random: () => 0.5
   }).runOnce();
   assert.equal(collected.length, 23);
-  assert.equal(waits.filter((delay) => delay === 10_000).length, 25);
+  assert.equal(waits.filter((delay) => delay === 10_000).length, 27);
   assert.ok(fixture.errors.some(([message]) => message.includes('HTTP 503')));
   assert.ok(fixture.errors.some(([message]) => message.includes('XML unavailable')));
   assert.ok(fixture.errors.some(([message]) => message.includes('forecast offline')));
