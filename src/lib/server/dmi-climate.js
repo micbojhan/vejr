@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { createDmiSiteCache } from './dmi-site-cache.js';
-import { fetchArchivedWeather } from './raw-weather-fetch.js';
+import { fetchArchivedWeather, isWeatherArchiveOnly } from './raw-weather-fetch.js';
 
 const endpoint = 'https://opendataapi.dmi.dk/v2/climateData/collections/municipalityValue/items';
 const municipalities = {
@@ -97,16 +97,22 @@ function nextPage(payload, current) {
     if (typeof links[0].href !== 'string') throw new Error('Invalid DMI climate pagination URL');
     try { next = new URL(links[0].href, current); }
     catch { throw new Error('Invalid DMI climate pagination URL'); }
+    const archiveOnly = isWeatherArchiveOnly();
     const query = (url) => JSON.stringify([...url.searchParams.entries()]
-      .filter(([key]) => key !== 'offset').sort(([ak, av], [bk, bv]) => ak.localeCompare(bk) || av.localeCompare(bv)));
+      .filter(([key]) => key !== 'offset' && !(archiveOnly && key === 'datetime'))
+      .sort(([ak, av], [bk, bv]) => ak.localeCompare(bk) || av.localeCompare(bv)));
     if (next.origin !== current.origin || next.pathname !== current.pathname || next.username || next.password ||
-        next.hash || query(next) !== query(current) || next.searchParams.getAll('offset').length !== 1) {
+        next.hash || query(next) !== query(current) || next.searchParams.getAll('offset').length !== 1 ||
+        (archiveOnly && next.searchParams.getAll('datetime').length !== current.searchParams.getAll('datetime').length)) {
       throw new Error('Unsafe DMI climate pagination URL');
     }
     const value = next.searchParams.get('offset');
     if (!/^(0|[1-9]\d*)$/.test(value) || !Number.isSafeInteger(Number(value)) ||
         Number(value) !== offset + payload.numberReturned || Number(value) > maximumOffset) {
       throw new Error('Invalid DMI climate pagination offset');
+    }
+    if (archiveOnly && current.searchParams.has('datetime')) {
+      next.searchParams.set('datetime', current.searchParams.get('datetime'));
     }
   } else if (payload.numberReturned) {
     next = new URL(current);
@@ -126,6 +132,7 @@ export function createDmiClimateClient({
   let detailQueue = Promise.resolve();
   let detailAttempted = false;
   function fetchDetail(url, options, deadline) {
+    if (isWeatherArchiveOnly()) return fetchImpl(url, options);
     const request = detailQueue.then(async () => {
       if (detailAttempted) await sleep(1000 + Math.floor(Math.max(0, Math.min(1, random())) * 2000));
       if (now() >= deadline) throw new Error('DMI climate resource exceeded 10-minute time limit');
@@ -187,7 +194,7 @@ export function createDmiClimateClient({
   }
 
   async function resource(municipalityId, parameterId, resolution = 'hour', details = false) {
-    if (municipalityId === '0751' && parameterId === 'mean_temp' && resolution === 'hour' && now() < aarhusTemperatureNotBefore) {
+    if (!isWeatherArchiveOnly() && municipalityId === '0751' && parameterId === 'mean_temp' && resolution === 'hour' && now() < aarhusTemperatureNotBefore) {
       return { error: 'DMI-temperaturen for Aarhus afventer næste tilladte hentning kl. 17.47 dansk tid.' };
     }
     try {

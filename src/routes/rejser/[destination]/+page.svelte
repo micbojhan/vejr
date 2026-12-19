@@ -1,4 +1,5 @@
 <script>
+  import { dev } from '$app/environment';
   import Navigation from '../../../lib/Navigation.svelte';
 
   let { data } = $props();
@@ -20,7 +21,9 @@
     {#each data.destination.places as place (place.id)}
       <article>
         <h2>{place.name}</h2>
-        {#if failedImages.includes(place.id)}
+        {#if dev}
+          <p role="status">Yrs meteogram er ikke tilgængeligt i udviklingstilstand.</p>
+        {:else if failedImages.includes(place.id)}
           <p role="status">Meteogrammet kunne ikke hentes fra Yr.</p>
         {:else}
           <img

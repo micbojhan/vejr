@@ -468,6 +468,38 @@ test('follows short pages and stops at an empty page despite a same-offset next 
   assert.equal(requests.length, 23);
 });
 
+test('archive pagination keeps current query while following links from the original collection time', async (t) => {
+  const context = await setup(t);
+  const previous = process.env.NODE_ENV;
+  const requests = [];
+  try {
+    process.env.NODE_ENV = 'development';
+    const client = createDmiClimateClient({
+      now: context.now, cache: context.cache(),
+      fetchImpl: async (input) => {
+        const url = new URL(input);
+        requests.push(url);
+        if (url.searchParams.get('parameterId') !== 'min_temp' || url.searchParams.get('timeResolution') !== 'hour' ||
+            url.searchParams.get('offset') !== '0') return Response.json(collection([]));
+        const next = new URL(url);
+        next.searchParams.set('datetime', '2026-12-17T00:00:00Z/2026-12-19T00:00:00Z');
+        next.searchParams.set('offset', '1');
+        return Response.json({ ...collection([feature('0710', 'min_temp')]), numberMatched: 1,
+          links: [{ rel: 'next', href: next.toString() }] });
+      }
+    });
+    const result = await client.collectDmiClimateDetails('hadsten');
+    assert.equal(result.hour.min_temp.data.points.length, 1);
+    const pages = requests.filter((url) => url.searchParams.get('parameterId') === 'min_temp' &&
+      url.searchParams.get('timeResolution') === 'hour');
+    assert.deepEqual(pages.map((url) => url.searchParams.get('offset')), ['0', '1']);
+    assert.equal(pages[0].searchParams.get('datetime'), pages[1].searchParams.get('datetime'));
+  } finally {
+    if (previous === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previous;
+  }
+});
+
 test('rejects unsafe, changed-query and non-advancing next links before fetching them', async (t) => {
   const context = await setup(t);
   const changes = [

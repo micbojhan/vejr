@@ -1,4 +1,4 @@
-import { fetchArchivedWeather } from './raw-weather-fetch.js';
+import { fetchArchivedWeather, isWeatherArchiveOnly } from './raw-weather-fetch.js';
 
 const url = 'https://api.rainviewer.com/public/weather-maps.json';
 const cacheDuration = 5 * 60 * 1000;
@@ -9,9 +9,10 @@ export function createRainviewerClient(fetchImpl = fetch, now = () => Date.now()
   let pending;
 
   return async function fetchRadarTimeline() {
-    if (cached && now() - cachedAt < cacheDuration && cached.frames.at(-1).time * 1000 >= now() - 30 * 60 * 1000) return cached;
-    if (pending) return pending;
-    pending = (async () => {
+    const archiveOnly = isWeatherArchiveOnly();
+    if (!archiveOnly && cached && now() - cachedAt < cacheDuration && cached.frames.at(-1).time * 1000 >= now() - 30 * 60 * 1000) return cached;
+    if (!archiveOnly && pending) return pending;
+    const request = (async () => {
       const response = await fetchImpl(url, {
         headers: { Accept: 'application/json' },
         signal: AbortSignal.timeout(20000)
@@ -33,10 +34,15 @@ export function createRainviewerClient(fetchImpl = fetch, now = () => Date.now()
         throw new Error('RainViewers radartidslinje mangler eller er for gammel');
       }
       const selected = frames.filter((_, index) => (frames.length - 1 - index) % 2 === 0);
-      cached = { host: data.host, frames: selected.length >= 2 ? selected : frames };
-      cachedAt = now();
-      return cached;
+      const result = { host: data.host, frames: selected.length >= 2 ? selected : frames };
+      if (!archiveOnly) {
+        cached = result;
+        cachedAt = now();
+      }
+      return result;
     })();
+    if (archiveOnly) return request;
+    pending = request;
     try {
       return await pending;
     } finally {

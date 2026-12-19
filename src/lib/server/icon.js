@@ -1,7 +1,7 @@
 import { cities } from '../cities.js';
 import { parseOpenMeteoPoints } from './open-meteo-points.js';
 import { openMeteoHourlyVariables, openMeteoDailyVariables } from './open-meteo-forecast.js';
-import { fetchArchivedWeather } from './raw-weather-fetch.js';
+import { fetchArchivedWeather, isWeatherArchiveOnly } from './raw-weather-fetch.js';
 
 const cacheDuration = 30 * 60 * 1000;
 
@@ -10,10 +10,11 @@ export function createIconClient(fetchImpl = fetchArchivedWeather, now = () => D
   const pending = new Map();
 
   return async function fetchIconForecast(city = cities.aarhus) {
+    const archiveOnly = isWeatherArchiveOnly();
     const key = `${city.lat},${city.lon}`;
-    const cached = cache.get(key);
+    const cached = archiveOnly ? undefined : cache.get(key);
     if (cached && now() - cached.cachedAt < cacheDuration) return cached.data;
-    if (pending.has(key)) return pending.get(key);
+    if (!archiveOnly && pending.has(key)) return pending.get(key);
 
     const request = (async () => {
       const url = new URL('https://api.open-meteo.com/v1/forecast');
@@ -41,11 +42,12 @@ export function createIconClient(fetchImpl = fetchArchivedWeather, now = () => D
 
       const data = await response.json();
       const points = parseOpenMeteoPoints(data);
-      const result = { points, retrievedAt: new Date(now()).toISOString() };
-      cache.set(key, { data: result, cachedAt: now() });
+      const result = { points, retrievedAt: response.headers.get('x-weather-source-fetched-at') ?? (archiveOnly ? null : new Date(now()).toISOString()) };
+      if (!archiveOnly) cache.set(key, { data: result, cachedAt: now() });
       return result;
     })();
 
+    if (archiveOnly) return request;
     pending.set(key, request);
     try {
       return await request;

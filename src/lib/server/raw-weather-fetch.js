@@ -1,5 +1,25 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { cities } from '../cities.js';
 import { rawWeatherHistory } from './raw-weather-history.js';
+
+const liveWeatherContext = new AsyncLocalStorage();
+const archiveTimestamps = new AsyncLocalStorage();
+
+export function runWithLiveWeather(callback) {
+  return liveWeatherContext.run(true, callback);
+}
+
+export function isWeatherArchiveOnly() {
+  return (process.env.NODE_ENV === 'development' || import.meta.env?.DEV === true) &&
+    liveWeatherContext.getStore() !== true;
+}
+
+export async function collectArchiveTimestamps(callback) {
+  const times = [];
+  const parent = archiveTimestamps.getStore();
+  const data = await archiveTimestamps.run({ times, parent }, callback);
+  return { data, fetchedAt: times.length ? times.reduce((a, b) => Date.parse(a) <= Date.parse(b) ? a : b) : null };
+}
 
 const knownCities = Object.values(cities);
 const models = new Set([
@@ -26,7 +46,7 @@ function cityByCoordinates(params, latitude, longitude) {
   return knownCities.find((city) => city.lat === Number(lat) && city.lon === Number(lon))?.id;
 }
 
-function identity(input) {
+function identity(input, strict = false) {
   let url;
   try {
     url = new URL(input instanceof Request ? input.url : input);
@@ -38,18 +58,26 @@ function identity(input) {
   let source;
   let resource;
   let city;
+  let cityRequired = false;
+
+  if (strict && ['lat', 'lon', 'latitude', 'longitude', 'models', 'stationId', 'parameterId',
+    'municipalityId', 'timeResolution', 'id', 'cmd', 'stations', 'datatype'].some((key) => params.getAll(key).length > 1)) {
+    return undefined;
+  }
 
   if (hostname === 'api.met.no') {
     const match = /^\/weatherapi\/(locationforecast|subseasonal)\/(?:2\.0|1\.0)\/complete$/.exec(pathname);
     if (!match) return undefined;
     source = 'met';
     resource = match[1];
+    cityRequired = true;
     city = cityByCoordinates(params, 'lat', 'lon');
   } else if (hostname === 'api.open-meteo.com' && pathname === '/v1/forecast') {
     const model = params.get('models');
     if (!models.has(model)) return undefined;
     source = 'open-meteo';
     resource = `forecast-${model}`;
+    cityRequired = true;
     city = cityByCoordinates(params, 'latitude', 'longitude');
   } else if (hostname === 'api.rainviewer.com' && pathname === '/public/weather-maps.json') {
     source = 'rainviewer';
@@ -103,12 +131,14 @@ function identity(input) {
         '/celestialeventssingleday': 'celestial-single-day',
         '/cameras': 'cameras'
       })[match[2]] ?? 'location';
+      cityRequired = true;
       city = knownCities.find((item) => item.yrId === match[1])?.id;
     }
   } else if (hostname === 'www.dmi.dk') {
     source = 'dmi-site';
     if (pathname === '/NinJo2DmiDk/ninjo2dmidk' && params.get('cmd') === 'llj') {
       resource = 'forecast';
+      cityRequired = true;
       city = knownCities.find((item) => item.yrId === params.get('id'))?.id;
     } else if (pathname === '/NinJo2DmiDk/ninjo2dmidk' && params.get('cmd') === 'odj') {
       const station = params.get('stations');
@@ -123,16 +153,44 @@ function identity(input) {
       const match = /^\/dmidk_byvejrWS\/rest\/(json\/id|texts\/varsler\/geonameid|texts\.json)\/(\d+)$/.exec(pathname);
       if (!match) return undefined;
       resource = ({ 'json/id': 'location', 'texts/varsler/geonameid': 'warnings', 'texts.json': 'texts' })[match[1]];
+      cityRequired = true;
       city = knownCities.find((item) => item.yrId === match[2])?.id;
     }
   } else {
     return undefined;
   }
+  if (strict && cityRequired && !city) return undefined;
   return city ? { source, resource, city } : { source, resource };
 }
 
-export function createArchivedWeatherFetch({ fetchImpl = (...args) => fetch(...args), archive = rawWeatherHistory, now = Date.now } = {}) {
+function unavailable() {
+  return Response.json({ error: 'Weather archive unavailable' }, { status: 503 });
+}
+
+export function createArchivedWeatherFetch({ fetchImpl = (...args) => fetch(...args), archive = rawWeatherHistory, now = Date.now, archiveOnly = isWeatherArchiveOnly } = {}) {
   return async function fetchArchivedWeather(...args) {
+    if (archiveOnly()) {
+      try {
+        const method = (args[1]?.method ?? (args[0] instanceof Request ? args[0].method : 'GET')).toUpperCase();
+        const details = method === 'GET' ? identity(args[0], true) : undefined;
+        if (!details) return unavailable();
+        const snapshot = await archive.latest({ ...details, city: details.city ?? null });
+        if (!snapshot) return unavailable();
+        JSON.parse(snapshot.payloadJson);
+        if (typeof snapshot.fetchedAt !== 'string' || !Number.isFinite(Date.parse(snapshot.fetchedAt))) return unavailable();
+        for (let context = archiveTimestamps.getStore(); context; context = context.parent) {
+          context.times.push(snapshot.fetchedAt);
+        }
+        return new Response(snapshot.payloadJson, {
+          headers: {
+            'content-type': 'application/json; charset=utf-8',
+            'x-weather-source-fetched-at': snapshot.fetchedAt
+          }
+        });
+      } catch {
+        return unavailable();
+      }
+    }
     const response = await fetchImpl(...args);
     const details = identity(args[0]);
     if (!response.ok || !details) return response;

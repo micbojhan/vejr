@@ -1,6 +1,8 @@
 import { forecastHistory } from './forecast-history.js';
+import { isWeatherArchiveOnly } from './raw-weather-fetch.js';
 
 export async function recordHistory({ city, forecasts = [], observations = [] }, history = forecastHistory) {
+  if (isWeatherArchiveOnly()) return [];
   const jobs = [];
   for (const forecast of forecasts) {
     if (!Array.isArray(forecast.points) || !forecast.points.some((point) => Number.isFinite(Date.parse(point?.time)))) continue;

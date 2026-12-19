@@ -1,6 +1,7 @@
 import { mkdir, open, readFile, rename, rm, rmdir } from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { collectArchiveTimestamps, isWeatherArchiveOnly } from './raw-weather-fetch.js';
 
 const interval = 600_000;
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -95,6 +96,11 @@ export function createDmiSiteCache({ directory = path.resolve('.env.dmi-site-cac
 
   return function cached(key, load) {
     if (!/^[a-z0-9-]+$/.test(key)) return Promise.reject(new Error('Invalid DMI cache key'));
+    if (isWeatherArchiveOnly()) {
+      return collectArchiveTimestamps(() => load({ setMinimumDelay() {}, setExpiresAt() {} }))
+        .then(({ data, fetchedAt }) => ({ data, retrievedAt: fetchedAt }))
+        .catch((error) => ({ error: error instanceof Error ? error.message : 'DMI archive unavailable' }));
+    }
     if (pending.has(key)) return pending.get(key);
     const promise = run(key, load).finally(() => pending.delete(key));
     pending.set(key, promise);

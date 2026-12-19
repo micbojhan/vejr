@@ -1,12 +1,219 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { createArchivedWeatherFetch } from '../src/lib/server/raw-weather-fetch.js';
-import { rawWeatherHistory } from '../src/lib/server/raw-weather-history.js';
-import { fetchMetJson } from '../src/lib/server/met.js';
-import { fetchDmiObservations } from '../src/lib/server/weather.js';
+import { createArchivedWeatherFetch, runWithLiveWeather } from '../src/lib/server/raw-weather-fetch.js';
+import { createRawWeatherHistory, rawWeatherHistory } from '../src/lib/server/raw-weather-history.js';
+import { createMetClient, fetchMetJson } from '../src/lib/server/met.js';
+import { createDmiSiteCache } from '../src/lib/server/dmi-site-cache.js';
+import { createIconClient } from '../src/lib/server/icon.js';
+import { createOpenMeteoForecastClient } from '../src/lib/server/open-meteo-forecast.js';
+import { createObservationClient, fetchDmiObservations } from '../src/lib/server/weather.js';
+import { recordHistory } from '../src/lib/server/history-recording.js';
+import { cities } from '../src/lib/cities.js';
 import { fetchRadarTimeline } from '../src/lib/server/rainviewer.js';
 
 const fetchedAt = '2026-12-19T12:34:56.000Z';
+
+test('development uses exact latest SQLite archives and never calls the network, even on failures', async (t) => {
+  const dir = await mkdtemp(path.resolve('.env.raw-weather-fetch-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  let time = Date.parse(fetchedAt);
+  const archive = createRawWeatherHistory({ directory: dir, now: () => time++ });
+  let network = 0;
+  const wrapped = createArchivedWeatherFetch({
+    archive, archiveOnly: () => true,
+    fetchImpl: async () => { network++; throw new Error('network called'); }
+  });
+  const examples = [
+    ['https://api.met.no/weatherapi/locationforecast/2.0/complete?lat=56.1572&lon=10.2108', 'met', 'locationforecast', 'aarhus'],
+    ['https://api.open-meteo.com/v1/forecast?latitude=56.1572&longitude=10.2108&models=metno_nordic', 'open-meteo', 'forecast-metno_nordic', 'aarhus'],
+    ['https://api.rainviewer.com/public/weather-maps.json', 'rainviewer', 'timeline', null],
+    ['https://opendataapi.dmi.dk/v2/metObs/collections/observation/items?stationId=06072&parameterId=temp_dry&api_key=SECRET', 'dmi-observation', 'observation-06072-temp_dry', null],
+    ['https://opendataapi.dmi.dk/v2/climateData/collections/municipalityValue/items?municipalityId=0710&parameterId=mean_temp&timeResolution=day&offset=200', 'dmi-climate', 'municipality-0710-mean_temp-day-offset-200', null],
+    ['https://www.dmi.dk/NinJo2DmiDk/ninjo2dmidk?cmd=llj&id=2624652', 'dmi-site', 'forecast', 'aarhus'],
+    ['https://www.yr.no/api/v0/locations/2-2614030/forecast', 'yr', 'forecast', 'silkeborg']
+  ];
+  for (const [url, source, resource, city] of examples) {
+    await archive.save({ source, resource, city, fetchedAt, payload: { version: 1 } });
+    await archive.save({ source, resource, city, fetchedAt, payload: { version: 2, source } });
+    const response = await wrapped(url);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('x-weather-source-fetched-at'), fetchedAt);
+    assert.deepEqual(await response.json(), { version: 2, source });
+  }
+  for (const url of [
+    examples[0][0].replace('56.1572', '0'),
+    examples[0][0].replace('56.1572&lon=10.2108', '56.1697&lon=9.5451'),
+    examples[1][0].replace('metno_nordic', 'dwd_icon_seamless'),
+    examples[4][0].replace('offset=200', 'offset=400'),
+    examples[4][0].replace('offset=200', 'offset=bad'),
+    'https://www.yr.no/api/v0/locations/2-123/forecast',
+    'https://example.com/weather.json?api_key=SECRET'
+  ]) {
+    const response = await wrapped(url);
+    assert.equal(response.status, 503);
+    assert.match((await response.json()).error, /unavailable/i);
+  }
+  assert.equal((await wrapped(examples[0][0], { method: 'POST' })).status, 503);
+  assert.equal(network, 0);
+
+  const db = new DatabaseSync(path.join(dir, 'history.sqlite'));
+  try {
+    db.prepare(`UPDATE raw_weather_snapshots SET payload_json = '{broken'
+      WHERE id = (SELECT max(id) FROM raw_weather_snapshots WHERE source = 'met')`).run();
+    assert.equal((await wrapped(examples[0][0])).status, 503);
+    db.prepare(`UPDATE raw_weather_snapshots SET payload_json = '{}', source_fetched_at = 'bad'
+      WHERE id = (SELECT max(id) FROM raw_weather_snapshots WHERE source = 'met')`).run();
+    assert.equal((await wrapped(examples[0][0])).status, 503);
+  } finally { db.close(); }
+  assert.equal(network, 0);
+
+  const failed = createArchivedWeatherFetch({
+    archive: { latest: async () => { throw new Error('broken'); } },
+    archiveOnly: () => true,
+    fetchImpl: async () => { network++; }
+  });
+  assert.equal((await failed(examples[0][0])).status, 503);
+  assert.equal(network, 0);
+});
+
+test('development live authorization is scoped to async collector context; production stays live', async () => {
+  const previous = process.env.NODE_ENV;
+  let calls = 0;
+  const saves = [];
+  const wrapped = createArchivedWeatherFetch({
+    fetchImpl: async () => { calls++; return Response.json({ live: true }); },
+    archive: { latest: async () => null, save: async (value) => saves.push(value) },
+    now: () => Date.parse(fetchedAt)
+  });
+  const url = 'https://api.rainviewer.com/public/weather-maps.json';
+  try {
+    process.env.NODE_ENV = 'development';
+    const [live, ordinary] = await Promise.all([
+      runWithLiveWeather(async () => { await Promise.resolve(); return wrapped(url); }),
+      wrapped(url)
+    ]);
+    assert.equal(live.status, 200);
+    assert.equal(ordinary.status, 503);
+    assert.equal(calls, 1);
+    assert.equal(saves.length, 1);
+    assert.equal((await wrapped(url)).status, 503);
+    process.env.NODE_ENV = 'production';
+    assert.equal((await wrapped(url)).status, 200);
+    assert.equal(calls, 2);
+  } finally {
+    if (previous === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previous;
+  }
+});
+
+test('MET cache continues working with archived responses and live 304 responses', async () => {
+  let time = 0;
+  let calls = 0;
+  const fetcher = createArchivedWeatherFetch({
+    archiveOnly: () => true,
+    archive: { latest: async () => ({ payloadJson: '{"forecast":42}', fetchedAt }) },
+    fetchImpl: async () => { throw new Error('network called'); }
+  });
+  const met = createMetClient(fetcher, () => time);
+  const url = new URL('https://api.met.no/weatherapi/locationforecast/2.0/complete?lat=56.1572&lon=10.2108');
+  assert.deepEqual(await met(url), { forecast: 42 });
+  assert.deepEqual(await met(url), { forecast: 42 });
+  const liveMet = createMetClient(async () => {
+    calls++;
+    return calls === 1 ? new Response('{"forecast":42}', { headers: { 'last-modified': 'Wed, 01 Jan 2025 00:00:00 GMT' } })
+      : new Response(null, { status: 304 });
+  }, () => time);
+  assert.deepEqual(await liveMet(url), { forecast: 42 });
+  time += 31 * 60 * 1000;
+  assert.deepEqual(await liveMet(url), { forecast: 42 });
+  assert.equal(calls, 2);
+});
+
+test('archive reads and misses do not poison collector caches or normalized history', async (t) => {
+  const dir = await mkdtemp(path.resolve('.env.raw-weather-cache-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const previous = process.env.NODE_ENV;
+  const url = 'https://api.met.no/weatherapi/locationforecast/2.0/complete?lat=56.1572&lon=10.2108';
+  let present = false;
+  let liveCalls = 0;
+  const wrapped = createArchivedWeatherFetch({
+    fetchImpl: async () => { liveCalls++; return Response.json({ version: 'live' }); },
+    archive: {
+      latest: async () => present ? { payloadJson: '{"version":"archive"}', fetchedAt } : null,
+      save: async () => {}
+    }
+  });
+  const cache = createDmiSiteCache({ directory: dir });
+  const load = async () => {
+    const response = await wrapped(url);
+    if (!response.ok) throw new Error('archive unavailable');
+    return response.json();
+  };
+  const met = createMetClient(wrapped);
+  try {
+    process.env.NODE_ENV = 'development';
+    assert.match((await cache('test', load)).error, /unavailable/);
+    present = true;
+    assert.deepEqual(await cache('test', load), { data: { version: 'archive' }, retrievedAt: fetchedAt });
+    assert.deepEqual(await met(new URL(url)), { version: 'archive' });
+    assert.equal(liveCalls, 0);
+    assert.deepEqual((await runWithLiveWeather(() => cache('test', load))).data, { version: 'live' });
+    assert.deepEqual(await runWithLiveWeather(() => met(new URL(url))), { version: 'live' });
+    assert.equal(liveCalls, 2);
+    assert.deepEqual(await met(new URL(url)), { version: 'archive' });
+    let historyWrites = 0;
+    const history = { saveForecast: async () => { historyWrites++; } };
+    const record = { city: 'aarhus', forecasts: [{ source: 'met', points: [{ time: fetchedAt }] }] };
+    assert.deepEqual(await recordHistory(record, history), []);
+    assert.equal(historyWrites, 0);
+    await runWithLiveWeather(() => recordHistory(record, history));
+    assert.equal(historyWrites, 1);
+  } finally {
+    if (previous === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previous;
+  }
+});
+
+test('forecast and observation clients preserve archived source time without sharing live cache', async () => {
+  const previous = process.env.NODE_ENV;
+  const forecast = {
+    hourly_units: { time: 'unixtime', temperature_2m: '°C', apparent_temperature: '°C',
+      precipitation: 'mm', wind_speed_10m: 'm/s', cloud_cover: '%',
+      relative_humidity_2m: '%', pressure_msl: 'hPa' },
+    hourly: { time: [1797771600], temperature_2m: [3], apparent_temperature: [1], precipitation: [0],
+      wind_speed_10m: [4], cloud_cover: [80], relative_humidity_2m: [90], pressure_msl: [1000] }
+  };
+  let liveCalls = 0;
+  const wrapped = createArchivedWeatherFetch({
+    archive: {
+      latest: async ({ source }) => ({ fetchedAt, payloadJson: JSON.stringify(source === 'dmi-observation' ? { features: [] } : forecast) }),
+      save: async () => {}
+    },
+    fetchImpl: async (url) => {
+      liveCalls++;
+      return Response.json(url.hostname === 'opendataapi.dmi.dk' ? { features: [] } : forecast);
+    }
+  });
+  const icon = createIconClient(wrapped);
+  const model = createOpenMeteoForecastClient('metno_nordic', 'MET', wrapped);
+  const observations = createObservationClient(wrapped);
+  try {
+    process.env.NODE_ENV = 'development';
+    assert.equal((await icon(cities.aarhus)).retrievedAt, fetchedAt);
+    assert.equal((await model(cities.aarhus)).retrievedAt, fetchedAt);
+    assert.equal((await observations()).updatedAt, fetchedAt);
+    assert.equal(liveCalls, 0);
+    await runWithLiveWeather(() => Promise.all([icon(cities.aarhus), model(cities.aarhus), observations()]));
+    assert.equal(liveCalls, 10);
+    assert.equal((await icon(cities.aarhus)).retrievedAt, fetchedAt);
+  } finally {
+    if (previous === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previous;
+  }
+});
 
 test('archives complete responses with explicit identities and preserves the response', async () => {
   const cases = [

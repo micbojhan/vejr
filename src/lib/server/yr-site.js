@@ -1,6 +1,6 @@
 import { cities } from '../cities.js';
 import { createDmiSiteCache } from './dmi-site-cache.js';
-import { fetchArchivedWeather } from './raw-weather-fetch.js';
+import { fetchArchivedWeather, isWeatherArchiveOnly } from './raw-weather-fetch.js';
 import { applyYrCacheHeaders } from './yr-cache-headers.js';
 import path from 'node:path';
 
@@ -103,7 +103,7 @@ export function createYrSiteClient({
 } = {}) {
   async function resource(id, name, suffix, parse) {
     const holdUntil = Math.max(initialHoldUntil, id === '2624652' ? (aarhusProbeExpiry[name] ?? 0) : 0);
-    if (now() < holdUntil) return { error: 'Yr afventer udløbet af en tidligere cachefrist' };
+    if (!isWeatherArchiveOnly() && now() < holdUntil) return { error: 'Yr afventer udløbet af en tidligere cachefrist' };
     try {
       return await cache(`${name}-${id}`, async (policy) => {
         let response;

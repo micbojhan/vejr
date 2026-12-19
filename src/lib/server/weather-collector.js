@@ -13,13 +13,14 @@ import { fetchLongForecast } from './long-forecast.js';
 import { fetchMetJson } from './met.js';
 import { fetchMetModel } from './met-model.js';
 import { rawWeatherHistory } from './raw-weather-history.js';
+import { runWithLiveWeather } from './raw-weather-fetch.js';
 import { fetchRadarTimeline } from './rainviewer.js';
 import { fetchDmiObservations, fetchMetForecast } from './weather.js';
 import { getYrSite } from './yr-site.js';
 
-const interval = 60 * 60_000;
-const intervalVariation = 5 * 60_000;
-const minimumJobInterval = 45 * 60_000;
+const interval = 15 * 60_000;
+const intervalVariation = 2 * 60_000;
+const minimumJobInterval = 15 * 60_000;
 const pause = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 
 export function createWeatherCollector({
@@ -181,7 +182,7 @@ export function createWeatherCollector({
         if (stopped) return true;
         if (spacing > 0) await wait(spacing * (1 + random() * 2));
         if (stopped) return true;
-        await runJob(key, run);
+        await runWithLiveWeather(() => runJob(key, run));
       }
       if (!stopped && places.length) {
         try {
@@ -208,7 +209,7 @@ export function createWeatherCollector({
         logger.error('Vejrindsamling mislykkedes:', error);
       }
       if (!stopped) {
-        const nextInterval = interval - intervalVariation + random() * intervalVariation * 2;
+        const nextInterval = interval + random() * intervalVariation;
         timer = setTimeout(cycle, Math.max(0, nextInterval - (now() - startedAt)));
         timer.unref();
       }

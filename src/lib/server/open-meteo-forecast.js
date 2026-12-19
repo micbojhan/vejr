@@ -1,5 +1,5 @@
 import { parseOpenMeteoPoints } from './open-meteo-points.js';
-import { fetchArchivedWeather } from './raw-weather-fetch.js';
+import { fetchArchivedWeather, isWeatherArchiveOnly } from './raw-weather-fetch.js';
 
 const cacheDuration = 30 * 60 * 1000;
 
@@ -57,10 +57,11 @@ export function createOpenMeteoForecastClient(model, modelName, fetchImpl = fetc
   const pending = new Map();
 
   return async function fetchForecast(location) {
+    const archiveOnly = isWeatherArchiveOnly();
     const key = `${location.lat},${location.lon}`;
-    const previous = cache.get(key);
+    const previous = archiveOnly ? undefined : cache.get(key);
     if (previous && now() - previous.cachedAt < cacheDuration) return previous.forecast;
-    if (pending.has(key)) return pending.get(key);
+    if (!archiveOnly && pending.has(key)) return pending.get(key);
 
     const request = (async () => {
       const url = new URL('https://api.open-meteo.com/v1/forecast');
@@ -91,11 +92,12 @@ export function createOpenMeteoForecastClient(model, modelName, fetchImpl = fetc
       ].some(Number.isFinite))) {
         throw new Error(`${modelName} har ingen prognoseværdier for stedet`);
       }
-      const forecast = { points, retrievedAt: new Date(now()).toISOString() };
-      cache.set(key, { forecast, cachedAt: now() });
+      const forecast = { points, retrievedAt: response.headers.get('x-weather-source-fetched-at') ?? (archiveOnly ? null : new Date(now()).toISOString()) };
+      if (!archiveOnly) cache.set(key, { forecast, cachedAt: now() });
       return forecast;
     })();
 
+    if (archiveOnly) return request;
     pending.set(key, request);
     try {
       return await request;

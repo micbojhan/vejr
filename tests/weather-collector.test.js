@@ -65,12 +65,12 @@ function fixtures() {
       const data = await load({ setMinimumDelay: (value) => { minimumDelay = value; } });
       const result = { data };
       cached.set(key, result);
-      assert.equal(minimumDelay, 45 * 60_000);
+      assert.equal(minimumDelay, 15 * 60_000);
       return result;
     } catch (error) {
       const result = { error: error.message };
       cached.set(key, result);
-      assert.equal(minimumDelay, 45 * 60_000);
+      assert.equal(minimumDelay, 15 * 60_000);
       return result;
     }
   };
@@ -204,6 +204,34 @@ test('starts collection without a page request and can be stopped', async () => 
   assert.equal(result, undefined);
 });
 
+test('schedules rounds at least 15 minutes apart with random additional delay', async (t) => {
+  const fixture = fixtures();
+  fixture.options.places = [];
+  let time = 0;
+  let random = 0;
+  fixture.options.now = () => time;
+  fixture.options.random = () => random;
+  const timers = [];
+  t.mock.method(globalThis, 'setTimeout', (callback, delay) => {
+    const timer = { callback, delay, unref() {} };
+    timers.push(timer);
+    return timer;
+  });
+  t.mock.method(globalThis, 'clearTimeout', () => {});
+
+  const collector = createWeatherCollector(fixture.options);
+  collector.start();
+  assert.equal(timers[0].delay, 0);
+  await timers[0].callback();
+  assert.equal(timers[1].delay, 15 * 60_000);
+  time += timers[1].delay;
+  random = 0.999;
+  await timers[1].callback();
+  assert.ok(timers[2].delay >= 15 * 60_000);
+  assert.ok(timers[2].delay < 17 * 60_000);
+  collector.stop();
+});
+
 test('persists the minimum collection interval across restarts', async (t) => {
   const dir = await mkdtemp(path.resolve('.env.collector-cache-test-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -215,7 +243,7 @@ test('persists the minimum collection interval across restarts', async (t) => {
   });
   await create().runOnce();
   assert.equal(fixture.calls.length, 15);
-  time += 45 * 60_000 - 1;
+  time += 15 * 60_000 - 1;
   await create().runOnce();
   assert.equal(fixture.calls.length, 15);
   time++;

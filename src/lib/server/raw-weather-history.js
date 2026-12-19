@@ -153,6 +153,25 @@ export function createRawWeatherHistory({ directory = path.resolve('.env.forecas
     });
   }
 
+  async function latest({ source, resource, city = null } = {}) {
+    identifier(source, 'source');
+    identifier(resource, 'resource');
+    if (city !== null) identifier(city, 'city');
+    return withDatabase((db) => {
+      const row = db.prepare(`SELECT id, source, resource, city, source_fetched_at, archived_at, payload_json
+        FROM raw_weather_snapshots WHERE source = ? AND resource = ? AND city IS ?
+        ORDER BY archived_at DESC, id DESC LIMIT 1`).get(source, resource, city);
+      if (!row) return null;
+      timestamp(row.source_fetched_at, 'fetchedAt');
+      JSON.parse(row.payload_json);
+      return {
+        id: row.id, source: row.source, resource: row.resource, city: row.city,
+        fetchedAt: row.source_fetched_at, archivedAt: new Date(row.archived_at).toISOString(),
+        payloadJson: row.payload_json
+      };
+    });
+  }
+
   async function cleanup() {
     const cutoff = archiveTime().getTime() - RETENTION_MS;
     return withDatabase((db) => ({
@@ -165,7 +184,7 @@ export function createRawWeatherHistory({ directory = path.resolve('.env.forecas
       db.exec('BEGIN IMMEDIATE');
       try {
         const archivedAt = archiveTime().getTime();
-        const hour = Math.floor(archivedAt / 3600000) * 3600000;
+        const bucket = Math.floor(archivedAt / 900000) * 900000;
         const cutoff = archivedAt - RETENTION_MS;
         const candidates = db.prepare(`
           SELECT candidate.id, candidate.source_fetched_at FROM (
@@ -180,7 +199,7 @@ export function createRawWeatherHistory({ directory = path.resolve('.env.forecas
               AND current.city IS candidate.city
               AND current.archived_at >= ? AND current.archived_at < ?
           )
-        `).all(hour, hour, hour + 3600000);
+        `).all(bucket, bucket, bucket + 900000);
         const getPayload = db.prepare('SELECT payload_json FROM raw_weather_snapshots WHERE id = ?');
         const insert = db.prepare(`INSERT INTO raw_weather_snapshots
           (source, resource, city, source_fetched_at, archived_at, payload_json)
@@ -203,7 +222,7 @@ export function createRawWeatherHistory({ directory = path.resolve('.env.forecas
     });
   }
 
-  return { save, list, cleanup, snapshotLatest };
+  return { save, list, latest, cleanup, snapshotLatest };
 }
 
 export const rawWeatherHistory = createRawWeatherHistory();

@@ -55,6 +55,27 @@ test('stores complete payloads and distinct snapshots in the existing history da
   } finally { db.close(); }
 });
 
+test('latest uses the exact indexed key, newest archive and validated source timestamp', async (t) => {
+  const dir = await directory(t);
+  const store = createRawWeatherHistory({ directory: dir, now: () => Date.parse('2026-12-19T13:00:00Z') });
+  const base = { source: 'met', resource: 'locationforecast', city: 'aarhus', fetchedAt: '2026-12-19T11:00:00Z' };
+  await store.save({ ...base, payload: 1 });
+  const last = await store.save({ ...base, fetchedAt: '2026-12-19T10:00:00Z', payload: 2 });
+  await store.save({ ...base, city: null, payload: 3 });
+  assert.deepEqual(await store.latest(base), last);
+  assert.equal(await store.latest({ ...base, city: 'silkeborg' }), null);
+  assert.equal(JSON.parse((await store.latest({ ...base, city: null })).payloadJson), 3);
+  const db = new DatabaseSync(path.join(dir, 'history.sqlite'));
+  try {
+    const plan = db.prepare(`EXPLAIN QUERY PLAN SELECT * FROM raw_weather_snapshots
+      WHERE source = ? AND resource = ? AND city IS ? ORDER BY archived_at DESC, id DESC LIMIT 1`)
+      .all('met', 'locationforecast', 'aarhus');
+    assert.match(plan.map((item) => item.detail).join(' '), /raw_weather_snapshots_key_latest/);
+    db.prepare('UPDATE raw_weather_snapshots SET source_fetched_at = ? WHERE id = ?').run('bad', last.id);
+    await assert.rejects(store.latest(base), /fetchedAt/);
+  } finally { db.close(); }
+});
+
 test('retains the exact 30-day boundary by archive time without changing forecast history', async (t) => {
   const dir = await directory(t);
   let time = Date.parse('2026-01-01T00:00:00.000Z');
@@ -94,7 +115,7 @@ test('independent processes preserve every simultaneous snapshot', async (t) => 
   assert.ok(records.every((row) => JSON.parse(row.payloadJson).data.length === 100000));
 });
 
-test('snapshots unchanged cached data once per UTC hour without changing its fetched time', async (t) => {
+test('snapshots unchanged cached data once per UTC quarter-hour without changing its fetched time', async (t) => {
   const dir = await directory(t);
   let time = Date.parse('2026-03-29T22:30:00Z');
   const store = createRawWeatherHistory({ directory: dir, now: () => time });
@@ -106,19 +127,22 @@ test('snapshots unchanged cached data once per UTC hour without changing its fet
   await store.save({ ...base, resource: 'other', payload: { other: true } });
   assert.deepEqual(await store.snapshotLatest(), { created: 0 });
 
+  time = Date.parse('2026-03-29T22:45:00Z');
+  assert.deepEqual(await store.snapshotLatest(), { created: 4 });
+  assert.deepEqual(await store.snapshotLatest(), { created: 0 });
   time = Date.parse('2026-03-29T23:15:00Z');
   await store.save({ ...base, resource: 'other', payload: { fresh: true } });
   assert.deepEqual(await store.snapshotLatest(), { created: 3 });
   assert.deepEqual(await store.snapshotLatest(), { created: 0 });
   const rows = await store.list();
   const city = rows.filter((row) => row.source === 's' && row.city === 'c' && row.resource === 'r');
-  assert.equal(city.length, 3);
-  assert.equal(city[2].fetchedAt, base.fetchedAt);
-  assert.equal(city[2].archivedAt, '2026-03-29T23:15:00.000Z');
-  assert.deepEqual(JSON.parse(city[2].payloadJson), { version: 2 });
-  assert.equal(rows.filter((row) => row.city === null).length, 2);
-  assert.equal(rows.filter((row) => row.source === 'other').length, 2);
-  assert.equal(rows.filter((row) => row.resource === 'other').length, 2);
+  assert.equal(city.length, 4);
+  assert.equal(city[3].fetchedAt, base.fetchedAt);
+  assert.equal(city[3].archivedAt, '2026-03-29T23:15:00.000Z');
+  assert.deepEqual(JSON.parse(city[3].payloadJson), { version: 2 });
+  assert.equal(rows.filter((row) => row.city === null).length, 3);
+  assert.equal(rows.filter((row) => row.source === 'other').length, 3);
+  assert.equal(rows.filter((row) => row.resource === 'other').length, 3);
 
   time = Date.parse('2026-03-30T00:00:00Z');
   assert.deepEqual(await store.snapshotLatest(), { created: 4 });
@@ -146,7 +170,7 @@ test('does not copy stale data, even when an older archive has a newer fetched t
   assert.deepEqual(await store.snapshotLatest(), { created: 0 });
 });
 
-test('concurrent processes make only one hourly fallback snapshot', async (t) => {
+test('concurrent processes make only one quarter-hour fallback snapshot', async (t) => {
   const dir = await directory(t);
   const start = Date.parse('2026-06-01T10:00:00Z');
   const store = createRawWeatherHistory({ directory: dir, now: () => start });

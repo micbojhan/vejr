@@ -1,5 +1,5 @@
 import { cities } from '../cities.js';
-import { fetchArchivedWeather } from './raw-weather-fetch.js';
+import { collectArchiveTimestamps, fetchArchivedWeather, isWeatherArchiveOnly } from './raw-weather-fetch.js';
 
 const userAgent = 'Vejr-lokal-dashboard/1.0 (https://github.com/micbojhan/vejr)';
 const observationCacheDuration = 5 * 60 * 1000;
@@ -119,12 +119,16 @@ export async function fetchMetForecast(getJson, city) {
 }
 
 async function fetchObservations(fetchImpl) {
-  const values = await Promise.all(observationParameters.map(([parameterId, stationId]) =>
+  const load = () => Promise.all(observationParameters.map(([parameterId, stationId]) =>
     fetchObservation(parameterId, stationId, fetchImpl)
   ));
+  const archiveOnly = isWeatherArchiveOnly();
+  const { data: values, fetchedAt } = archiveOnly
+    ? await collectArchiveTimestamps(load)
+    : { data: await load(), fetchedAt: null };
   return {
     observations: Object.fromEntries(observationParameters.map(([parameterId], index) => [parameterId, values[index]])),
-    updatedAt: new Date().toISOString()
+    updatedAt: archiveOnly ? fetchedAt : new Date().toISOString()
   };
 }
 
@@ -134,6 +138,9 @@ export function createObservationClient(fetchImpl = fetch, now = () => Date.now(
   let pending;
 
   return async function getObservations() {
+    if (isWeatherArchiveOnly()) {
+      return fetchObservations(fetchImpl);
+    }
     if (cached && now() - cachedAt < observationCacheDuration) return cached;
     if (pending) return pending;
 
