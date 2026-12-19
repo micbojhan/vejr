@@ -66,3 +66,29 @@ test('genoptager radar efter et ugyldigt svar og cooldown', async (t) => {
   assert.deepEqual((await client()).image, gif);
   assert.equal(calls, 2);
 });
+
+test('bevarer det seneste radarbillede til genvalidering efter en midlertidig fejl', async (t) => {
+  const directory = await createCacheDirectory(t);
+  let now = 0;
+  let calls = 0;
+  const client = createNordicRadarClient(async (_url, options) => {
+    calls++;
+    if (calls === 1) return new Response(gif, {
+      headers: { 'Content-Type': 'image/gif', 'Last-Modified': 'Sat, 19 Dec 2026 12:00:00 GMT' }
+    });
+    assert.equal(options.headers['If-Modified-Since'], 'Sat, 19 Dec 2026 12:00:00 GMT');
+    return calls === 2 ? new Response('', { status: 503 }) : new Response(null, { status: 304 });
+  }, () => now, { directory });
+
+  assert.deepEqual((await client()).image, gif);
+  now += 300_000;
+  await assert.rejects(client(), /HTTP 503/);
+  now += 300_000;
+  const restarted = createNordicRadarClient(async (_url, options) => {
+    calls++;
+    assert.equal(options.headers['If-Modified-Since'], 'Sat, 19 Dec 2026 12:00:00 GMT');
+    return new Response(null, { status: 304 });
+  }, () => now, { directory });
+  assert.deepEqual((await restarted()).image, gif);
+  assert.equal(calls, 3);
+});

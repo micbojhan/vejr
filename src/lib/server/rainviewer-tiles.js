@@ -6,7 +6,8 @@ import { fetchRadarTimeline } from './rainviewer.js';
 
 const maxBytes = 1024 * 1024;
 const maxTiles = 400;
-const maxAge = 24 * 60 * 60 * 1000;
+const day = 24 * 60 * 60 * 1000;
+const maxAge = 7 * day;
 
 export class RainviewerTileInputError extends Error {}
 
@@ -39,7 +40,7 @@ function cacheUntil(headers, now, kind) {
     const date = Date.parse(headers.get('date') ?? '');
     duration = Number.isFinite(expires)
       ? Math.max(0, expires - (Number.isFinite(date) ? date : now) - (Number.isFinite(age) && age > 0 ? age * 1000 : 0))
-      : kind === 'coverage' ? maxAge : 10 * 60 * 1000;
+      : kind === 'coverage' ? day : 10 * 60 * 1000;
   }
   return now + Math.min(maxAge, duration);
 }

@@ -131,6 +131,20 @@ test('gemmer ikke RainViewer-fliser med no-store og afviser ugyldige forespørgs
   assert.equal(calls, 2);
 });
 
+test('bevarer dækningsflisens oplyste cachetid på to døgn', async (t) => {
+  const directory = await createCacheDirectory(t);
+  const png = PNG.sync.write(new PNG({ width: 512, height: 512 }));
+  const client = createRainviewerTileClient({
+    directory,
+    now: () => now,
+    fetchImpl: async () => new Response(png, {
+      headers: { 'Content-Type': 'image/png', 'Cache-Control': 'max-age=172800' }
+    })
+  });
+  const tile = await client('coverage/0/5/16/9');
+  assert.equal(tile.expiresAt, now + 2 * 24 * 60 * 60 * 1000);
+});
+
 test('afviser ugyldige RainViewer-billeder uden at cache dem', async (t) => {
   const directory = await createCacheDirectory(t);
   const png = PNG.sync.write(new PNG({ width: 512, height: 512 }));
@@ -147,6 +161,34 @@ test('afviser ugyldige RainViewer-billeder uden at cache dem', async (t) => {
   await assert.rejects(client('coverage/0/5/16/9'), /ugyldig PNG/);
   assert.deepEqual((await client('coverage/0/5/16/9')).image, png);
   assert.equal(calls, 2);
+});
+
+test('begrænser RainViewer-cachen til 400 fliser', async (t) => {
+  const directory = await createCacheDirectory(t);
+  const png = PNG.sync.write(new PNG({ width: 512, height: 512 }));
+  const client = createRainviewerTileClient({
+    directory,
+    now: () => now,
+    fetchImpl: async () => new Response(png, { headers: { 'Content-Type': 'image/png' } })
+  });
+  await client('coverage/0/5/16/9');
+  const db = new DatabaseSync(path.join(directory, 'tiles.sqlite'));
+  try {
+    db.exec('BEGIN');
+    const insert = db.prepare('INSERT INTO rainviewer_tiles VALUES (?, ?, ?, ?)');
+    for (let i = 0; i < 400; i++) insert.run(`old-${i}`, i, now + 60_000, png);
+    db.exec('COMMIT');
+  } finally {
+    db.close();
+  }
+  await client('coverage/0/5/16/10');
+  const check = new DatabaseSync(path.join(directory, 'tiles.sqlite'), { readOnly: true });
+  try {
+    assert.equal(check.prepare('SELECT count(*) AS count FROM rainviewer_tiles').get().count, 400);
+    assert.equal(check.prepare("SELECT count(*) AS count FROM rainviewer_tiles WHERE tile_key = 'old-0'").get().count, 0);
+  } finally {
+    check.close();
+  }
 });
 
 test('cacher og genvaliderer MET Norways GIF efter udløb', async (t) => {

@@ -57,6 +57,7 @@ Data placeres relativt til `/data`, blandt andet:
 - `.env.forecast-history/history.sqlite`: historik og rå vejrdata.
 - `.env.dmi-radar-frames/` og `.env.dmi-map-images/`: arkiverede radarbilleder og øvrige kort.
 - `.env.met-cache/`: MET Norways direkte JSON-prognoser og radarbillede; delt, persistent cache og fillåse.
+- `.env.rainviewer-tiles/tiles.sqlite`: efterspurgte RainViewer-kortfliser i en begrænset cache.
 - Øvrige `.env.*`-mapper: persistente caches og koordinering af indsamlingsjob.
 
 Disse mapper er applikationsdata, ikke miljøvariabelfiler. Eksisterende lokale data importeres ikke automatisk til Docker-volumenet. Ved flytning skal relevante databasefiler **og** cachemapper flyttes sammen med en konsistent backup og være tilgængelige for UID/GID 1000. Kontrollér ejerskab og rettigheder før opstart; overskriv ikke eksisterende data uden først at sikre dem.
