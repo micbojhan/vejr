@@ -53,7 +53,7 @@
   ].filter(Boolean));
   let forecastSources = $derived(createForecastSources({
     yrForecast: yrSite?.forecast?.data?.points,
-    metForecast: weather?.forecastExtended ?? weather?.forecast,
+    metForecast: weather?.forecastAll ?? weather?.forecastExtended ?? weather?.forecast,
     metModelForecast: metModel?.points,
     iconForecast: iconForecast?.points,
     dmiForecast: dmiSite?.forecast?.data?.points,
@@ -71,7 +71,7 @@
   let forecastLoading = $derived((!weather && !error) || yrLoading || dmiLoading || iconLoading ||
     dmiModelLoading || metModelLoading || europeanLoading);
   let forecastErrors = $derived([
-    error && `MET Norway: ${error}`,
+    (error || weather?.forecastError) && `MET Norway: ${error || weather.forecastError}`,
     (yrError || yrSite?.forecast?.error) && `Yr: ${yrError || yrSite.forecast.error}`,
     (dmiError || dmiSite?.forecast?.error) && `DMI: ${dmiError || dmiSite.forecast.error}`,
     iconError && `DWD ICON: ${iconError}`,
@@ -379,7 +379,7 @@
         {dailyForecasts}
         {city}
         sources={forecastSources}
-        metError={error}
+        metError={error || weather?.forecastError}
         yrError={yrError || yrSite?.forecast?.error}
         {yrLoading}
         {iconError}

@@ -7,6 +7,7 @@
 
   let now = $state(Date.now());
   let selectedPeriod = $state('centered');
+  const duplicateSources = { met: ['yr'], 'met-model': ['yr', 'met'], 'dmi-model': ['dmi'] };
   onMount(() => {
     const timer = setInterval(() => { now = Date.now(); }, 60_000);
     return () => clearInterval(timer);
@@ -22,7 +23,7 @@
       if (!points.length) continue;
       const existing = sources.find((item) => item.id === source.id);
       if (existing) existing.points = [...points, ...existing.points];
-      else sources.push({ ...source, points });
+      else sources.push({ ...source, duplicateOf: duplicateSources[source.id] ?? [], points });
     }
     return sources;
   });

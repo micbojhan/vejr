@@ -41,47 +41,50 @@ export function parseOpenMeteoPoints(data) {
   });
 }
 
+class InvalidDailyForecast extends Error {}
+
 export function parseOpenMeteoDaily(data) {
   try {
     return parseDaily(data);
-  } catch {
-    return { daily: [], dailyError: 'Daglige Open-Meteo-data mangler eller er ugyldige.' };
+  } catch (error) {
+    if (!(error instanceof InvalidDailyForecast)) throw error;
+    return { daily: [], dailyError: error.message };
   }
 }
 
 function parseDaily(data) {
   const daily = data.daily;
   if (daily === undefined || daily === null) {
-    throw new Error('Open-Meteo returnerede ingen dagsprognose');
+    throw new InvalidDailyForecast('Open-Meteo returnerede ingen dagsprognose');
   }
   if (typeof daily !== 'object' || Array.isArray(daily) || !Array.isArray(daily.time)) {
-    throw new Error('Open-Meteo returnerede et ugyldigt dagsprognosesvar');
+    throw new InvalidDailyForecast('Open-Meteo returnerede et ugyldigt dagsprognosesvar');
   }
   if (data.daily_units !== undefined &&
       (!data.daily_units || typeof data.daily_units !== 'object' || Array.isArray(data.daily_units))) {
-    throw new Error('Open-Meteo returnerede ugyldige dagsenheder');
+    throw new InvalidDailyForecast('Open-Meteo returnerede ugyldige dagsenheder');
   }
   if (data.daily_units?.time !== undefined && data.daily_units.time !== 'unixtime') {
-    throw new Error('Open-Meteo returnerede uventede dagsenheder');
+    throw new InvalidDailyForecast('Open-Meteo returnerede uventede dagsenheder');
   }
 
   const fields = Object.keys(daily).filter((field) => field !== 'time');
   for (const field of fields) {
     if (!Array.isArray(daily[field]) || daily[field].length !== daily.time.length) {
-      throw new Error(`Open-Meteo returnerede en ugyldig dagsserie for ${field}`);
+      throw new InvalidDailyForecast(`Open-Meteo returnerede en ugyldig dagsserie for ${field}`);
     }
   }
 
   for (let index = 0; index < daily.time.length; index++) {
     const time = daily.time[index];
-    if (!Number.isSafeInteger(time) || time % 86400 !== 0 ||
+    if (!Number.isSafeInteger(time) || !Number.isFinite(new Date(time * 1000).getTime()) || time % 86400 !== 0 ||
         (index > 0 && time <= daily.time[index - 1])) {
-      throw new Error('Open-Meteo returnerede et ugyldigt dagstidspunkt');
+      throw new InvalidDailyForecast('Open-Meteo returnerede et ugyldigt dagstidspunkt');
     }
     for (const field of fields) {
       const value = daily[field][index];
       if (value !== null && !Number.isFinite(value)) {
-        throw new Error(`Open-Meteo returnerede en ugyldig dagsværdi for ${field}`);
+        throw new InvalidDailyForecast(`Open-Meteo returnerede en ugyldig dagsværdi for ${field}`);
       }
     }
   }

@@ -162,7 +162,7 @@ test('returnerer tom dagsserie når Open-Meteo ikke leverer daglige data', async
   })));
   const result = await getForecast({ lat: 56.1572, lon: 10.2108 });
   assert.deepEqual(result.daily, []);
-  assert.equal(result.dailyError, 'Daglige Open-Meteo-data mangler eller er ugyldige.');
+  assert.equal(result.dailyError, 'Open-Meteo returnerede ingen dagsprognose');
   assert.equal(Object.hasOwn(result, 'dailyUnits'), false);
 });
 

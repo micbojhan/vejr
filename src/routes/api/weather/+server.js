@@ -19,7 +19,7 @@ export async function GET({ url } = { url: new URL('http://localhost/') }) {
     const weather = await fetchWeather(fetch, fetchMetJson, fetchDmiObservations, city, stationId);
     const failures = await recordHistory({
       city: city.id,
-      forecasts: [{ source: 'met', points: weather.forecastExtended, sourceIssuedAt: weather.forecastUpdatedAt }]
+      forecasts: [{ source: 'met', points: weather.forecastAll, sourceIssuedAt: weather.forecastUpdatedAt }]
     });
     return json({ ...weather, ...historyWarning(failures) }, {
       headers: { 'Cache-Control': 'no-store' }

@@ -79,7 +79,7 @@ test('begge API-endpoints leverer timeprognose og dailyError fra arkiv uden netv
     assert.equal(result.points[0].precipitation, 0.8);
     assert.equal(result.retrievedAt, '2026-12-19T13:30:00Z');
     assert.deepEqual(result.daily, []);
-    assert.equal(result.dailyError, 'Daglige Open-Meteo-data mangler eller er ugyldige.');
+    assert.match(result.dailyError, /^Open-Meteo returnerede /);
   }
   assert.deepEqual(resources, ['forecast-dwd_icon_seamless', 'forecast-metno_nordic']);
   assert.equal(globalThis.fetch.mock.callCount(), 0);

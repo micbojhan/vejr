@@ -77,7 +77,7 @@ export async function fetchMetForecast(getJson, city, { includeAll = false } = {
   url.search = new URLSearchParams({ lat: String(city.lat), lon: String(city.lon) });
   const data = await getJson(url);
   const timeseries = data.properties?.timeseries;
-  if (!Array.isArray(timeseries)) {
+  if (!Array.isArray(timeseries) || timeseries.length === 0) {
     throw new Error('MET Norway returnerede et ugyldigt prognosesvar');
   }
 
@@ -200,8 +200,8 @@ export async function fetchWeather(fetchImpl = fetchArchivedWeather, getMetJson 
         observations: {}, updatedAt: null, stationId: null,
         observationError: 'DMI-stationsmålinger er ikke tilgængelige uden for DMI’s dækningsområde.'
       }),
-    fetchMetForecast(getMetJson, city).catch((error) => ({
-      forecast: [], forecastExtended: [], dailyForecast: [], forecastUpdatedAt: null,
+    fetchMetForecast(getMetJson, city, { includeAll: true }).catch((error) => ({
+      forecast: [], forecastExtended: [], forecastAll: [], dailyForecast: [], forecastUpdatedAt: null,
       forecastError: `MET-prognosen kunne ikke hentes: ${error.message}`
     }))
   ]);

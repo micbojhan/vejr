@@ -145,6 +145,8 @@ test('udvider prognosen til 50 punkter uden at ændre de første 24 eller hente 
   });
   assert.deepEqual(result.forecastExtended[25], expected(25));
   assert.deepEqual(result.forecastExtended[49], expected(49));
+  assert.equal(result.forecastAll.length, times.length);
+  assert.deepEqual(result.forecastAll.at(-1), expected(times.length - 1));
   assert.deepEqual(result.dailyForecast.at(-1), { date: '2027-03-29', minimum: 46, maximum: 54 });
 });
 
@@ -160,6 +162,13 @@ test('giver indsamleren hele MET-prognosen uden at udvide visningens plot', asyn
   assert.equal(result.forecastExtended.length, 50);
   assert.equal(result.forecastAll.length, 60);
   assert.equal(result.forecastAll.at(-1).temperature, 59);
+});
+
+test('rapporterer en tom MET-tidsserie som utilgængelig', async () => {
+  const result = await fetchWeather(fetch, async () => ({ properties: { timeseries: [] } }),
+    async () => ({ observations: {} }));
+  assert.deepEqual(result.forecastAll, []);
+  assert.match(result.forecastError, /ugyldigt prognosesvar/);
 });
 
 test('henter alle sider med stationsmålinger og beholder den nyeste værdi', async () => {

@@ -5,6 +5,7 @@ import { rawWeatherHistory } from '../src/lib/server/raw-weather-history.js';
 import { stations } from '../src/lib/stations.js';
 
 test('route validates station and reads observations only from the archive in production', async (t) => {
+  t.mock.method(rawWeatherHistory, 'save', async () => {});
   const originalFetch = globalThis.fetch;
   const originalLatest = rawWeatherHistory.latest;
   const originalEnv = process.env.NODE_ENV;
