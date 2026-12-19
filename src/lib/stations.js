@@ -3,6 +3,7 @@ export const stations = {
   '06039': { id: '06039', name: 'Galten', cityId: 'aarhus' },
   '06068': { id: '06068', name: 'Isenvad', cityId: 'silkeborg' },
   '05135': { id: '05135', name: 'Grønbæk', cityId: 'silkeborg' },
+  '05205': { id: '05205', name: 'Vestbirk', cityId: 'silkeborg' },
   '06049': { id: '06049', name: 'Hald Vest', cityId: 'langaa' },
   '06069': { id: '06069', name: 'Foulum', cityId: 'sparkaer' },
   '06060': { id: '06060', name: 'Flyvestation Karup', cityId: 'sparkaer' }

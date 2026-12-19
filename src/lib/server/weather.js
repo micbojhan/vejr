@@ -7,6 +7,7 @@ const observationParameters = [
   'temp_dry', 'precip_past1h', 'humidity', 'pressure_at_sea',
   'wind_speed', 'wind_dir', 'temp_dew', 'wind_gust_always_past1h'
 ];
+const additionalObservationParameters = ['wind_max', 'sun_last1h_glob', 'radia_glob_past1h'];
 
 async function fetchJson(url, fetchImpl) {
   const response = await fetchImpl(url, {
@@ -130,11 +131,12 @@ export async function fetchMetForecast(getJson, city, { includeAll = false } = {
   };
 }
 
-async function fetchObservations(fetchImpl, stationId = '06072', { wait, spacing = 0, random = Math.random } = {}) {
+async function fetchObservations(fetchImpl, stationId = '06072', { wait, spacing = 0, random = Math.random, includeAdditional = false } = {}) {
   const load = async () => {
     const observations = {};
     const errors = {};
-    for (const [index, parameterId] of observationParameters.entries()) {
+    const parameters = includeAdditional ? [...observationParameters, ...additionalObservationParameters] : observationParameters;
+    for (const [index, parameterId] of parameters.entries()) {
       if (index && wait && spacing > 0) await wait(spacing * (1 + random() * 2));
       try {
         observations[parameterId] = await fetchObservation(parameterId, stationId, fetchImpl, { wait, spacing, random });

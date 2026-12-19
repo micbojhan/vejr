@@ -141,7 +141,7 @@ export function createWeatherCollector({
   }
 
   async function collectStation(station) {
-    const result = await clients.fetchDmiObservations(station.id, { wait, spacing, random });
+    const result = await clients.fetchDmiObservations(station.id, { wait, spacing, random, includeAdditional: true });
     const hasObservation = Object.values(result.observations).some((observation) =>
       Number.isFinite(Date.parse(observation?.observed)) && Number.isFinite(observation?.value));
     if (!hasObservation) throw new Error(`DMI station ${station.id} indeholder ingen gyldige observationer${result.observationError ? `: ${result.observationError}` : ''}`);
