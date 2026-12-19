@@ -486,14 +486,19 @@ export function createForecastHistory({ directory = path.resolve('.env.forecast-
     });
   }
 
-  async function listForecasts({ city, targets, sources }) {
+  // Opting in permits the current hour, never future hours; snapshots still
+  // must have been saved strictly before each target.
+  async function listForecasts({ city, targets, sources, includeCurrentHour = false }) {
     identifier(city, 'city');
     if (!Array.isArray(sources) || !sources.length) throw new TypeError('Invalid sources');
     for (const source of sources) identifier(source, 'source');
     const current = now();
-    if (!Number.isFinite(current) || !Array.isArray(targets) || targets.length > 26 ||
+    if (!Number.isFinite(current) || typeof includeCurrentHour !== 'boolean' ||
+        !Array.isArray(targets) || targets.length > 26 ||
         targets.some((target) => !Number.isSafeInteger(target) || target % 3_600_000 !== 0 ||
-          target + 3_600_000 > current)) {
+          (includeCurrentHour
+            ? target > Math.floor(current / 3_600_000) * 3_600_000
+            : target + 3_600_000 > current))) {
       throw new TypeError('Invalid forecast query time');
     }
     const cutoff = current - RETENTION_MS;
