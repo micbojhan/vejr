@@ -1,5 +1,5 @@
 import { cities } from '../cities.js';
-import { parseOpenMeteoPoints } from './open-meteo-points.js';
+import { parseOpenMeteoDaily, parseOpenMeteoPoints } from './open-meteo-points.js';
 import { openMeteoHourlyVariables, openMeteoDailyVariables } from './open-meteo-forecast.js';
 import { fetchArchivedWeather, isWeatherArchiveOnly } from './raw-weather-fetch.js';
 
@@ -42,7 +42,12 @@ export function createIconClient(fetchImpl = fetchArchivedWeather, now = () => D
 
       const data = await response.json();
       const points = parseOpenMeteoPoints(data);
-      const result = { points, retrievedAt: response.headers.get('x-weather-source-fetched-at') ?? (archiveOnly ? null : new Date(now()).toISOString()) };
+      const daily = parseOpenMeteoDaily(data);
+      const result = {
+        points,
+        ...daily,
+        retrievedAt: response.headers.get('x-weather-source-fetched-at') ?? (archiveOnly ? null : new Date(now()).toISOString())
+      };
       if (!archiveOnly) cache.set(key, { data: result, cachedAt: now() });
       return result;
     })();

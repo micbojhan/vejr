@@ -1,21 +1,86 @@
 <script>
+  import { onMount } from 'svelte';
   import { combineForecasts, forecastMetrics, makeForecastGraph } from './forecast-comparison.js';
+  import { buildForecastPeriods } from './forecast-periods.js';
 
-  let { city, sources: availableSources, yrError, metError, metModelError, iconError, dmiError, dmiModelError, knmiError, ukmoError, europeanError, yrLoading, iconLoading, dmiLoading, dmiModelLoading, metModelLoading, europeanLoading, historyErrors = [] } = $props();
+  let { city, sources: availableSources, graphHistory, graphHistoryError, graphHistoryLoading, longForecast, dailyForecasts = [], yrError, metError, metModelError, iconError, dmiError, dmiModelError, knmiError, ukmoError, europeanError, yrLoading, iconLoading, dmiLoading, dmiModelLoading, metModelLoading, europeanLoading, historyErrors = [] } = $props();
 
-  let rows = $derived(combineForecasts(availableSources));
-  let sources = $derived(availableSources.filter((source) => rows.some((row) =>
+  let now = $state(Date.now());
+  let selectedPeriod = $state('centered');
+  onMount(() => {
+    const timer = setInterval(() => { now = Date.now(); }, 60_000);
+    return () => clearInterval(timer);
+  });
+  let graphSources = $derived.by(() => {
+    const sources = availableSources.map((source) => ({ ...source, points: source.points.filter((point) =>
+      Date.parse(point.time) >= now) }));
+    for (const source of graphHistory?.sources ?? []) {
+      const points = (graphHistory?.points ?? []).flatMap((point) => {
+        const value = point.values[source.id];
+        return value ? [{ time: point.time, ...value.metrics, savedAt: value.savedAt }] : [];
+      });
+      if (!points.length) continue;
+      const existing = sources.find((item) => item.id === source.id);
+      if (existing) existing.points = [...points, ...existing.points];
+      else sources.push({ ...source, points });
+    }
+    return sources;
+  });
+  let futureSources = $derived(availableSources.map((source) => ({
+    ...source, precipitationInterval: ['yr', 'dmi'].includes(source.id) ? undefined : 'following-hour',
+    points: source.points.filter((point) => Date.parse(point.time) >= now)
+  })));
+  let periods = $derived(buildForecastPeriods({ sources: futureSources, now, timeZone: city.timeZone }));
+  let buckets = $derived(selectedPeriod === 'threeDays' ? periods.threeDays
+    : ['7', '14', '21'].includes(selectedPeriod) ? periods.daily[selectedPeriod] : null);
+  let currentPeriod = $derived(selectedPeriod === 'tomorrow' ? periods.tomorrow
+    : selectedPeriod === 'dayAfterTomorrow' ? periods.dayAfterTomorrow : periods.centered);
+  let domain = $derived(buckets
+    ? { start: Date.parse(buckets[0].start), end: Date.parse(buckets.at(-1).end),
+      maxGap: (selectedPeriod === 'threeDays' ? 7 : 25) * 3_600_000 }
+    : { start: Date.parse(currentPeriod.start), end: Date.parse(currentPeriod.end) });
+  let selectedSources = $derived(buckets
+    ? futureSources.map((source) => ({
+      ...source, duplicateOf: [],
+      points: buckets.map((bucket) => ({
+        time: bucket.start, ...bucket.sources.find((item) => item.id === source.id)?.means,
+        precipitation: bucket.sources.find((item) => item.id === source.id)?.precipitation.total,
+        counts: {
+          ...bucket.sources.find((item) => item.id === source.id)?.counts,
+          precipitation: bucket.sources.find((item) => item.id === source.id)?.precipitation.count
+        }
+      }))
+    }))
+    : selectedPeriod === 'centered' ? graphSources : futureSources);
+  let rows = $derived.by(() => {
+    const combined = combineForecasts(selectedSources, now, domain.end, domain.start);
+    if (buckets) {
+      for (const row of combined) {
+        row.average = Object.fromEntries(forecastMetrics.map(({ key }) => [key, null]));
+      }
+    }
+    return combined;
+  });
+  let sources = $derived(selectedSources.filter((source) => rows.some((row) =>
     forecastMetrics.some(({ key }) => Number.isFinite(row.values[source.id]?.[key]))
   )));
   const linePriority = (id) => id === 'average' ? 2 : (id === 'yr' || id === 'dmi' ? 1 : 0);
   let charts = $derived(forecastMetrics.map((metric) => {
-    const graph = makeForecastGraph(rows, sources, metric.key);
+    const graph = makeForecastGraph(rows, sources, metric.key, domain);
     if (graph) graph.lines.sort((a, b) => linePriority(a.id) - linePriority(b.id));
-    return { ...metric, graph };
+    return { ...metric, label: buckets && metric.key === 'precipitation' ? 'Samlet nedbør i perioden' : metric.label, graph };
   }));
   let hasAverage = $derived(rows.some((row) => forecastMetrics.some(({ key }) => row.average[key] !== null)));
+  const periodLabels = {
+    centered: '12 timer før og efter nu', tomorrow: 'I morgen', dayAfterTomorrow: 'I overmorgen',
+    threeDays: 'Tre dage i dagdele', '7': '7 dage', '14': '14 dage', '21': '21 dage'
+  };
+  const partLabels = { night: 'nat', morning: 'morgen', noon: 'middag', afternoon: 'eftermiddag', evening: 'aften' };
+  let showDaily = $derived(['7', '14', '21'].includes(selectedPeriod));
 
   const number = (value) => Number.isFinite(value) ? value.toFixed(1) : '–';
+  const dailyValue = (source, point, field, unit) =>
+    source.data.dailyUnits?.[field] === unit ? number(point[field]) : '–';
   const dateTime = (time) => new Date(time).toLocaleString('da-DK', {
     timeZone: city.timeZone ?? 'Europe/Copenhagen',
     weekday: 'short',
@@ -23,11 +88,12 @@
     hour: '2-digit',
     minute: '2-digit'
   });
-  const hour = (time) => new Date(time).toLocaleString('da-DK', {
-    timeZone: city.timeZone ?? 'Europe/Copenhagen',
-    weekday: 'short',
-    hour: '2-digit'
-  });
+  const hour = (time) => new Date(time).toLocaleString('da-DK', buckets && selectedPeriod !== 'threeDays'
+    ? { timeZone: city.timeZone, day: 'numeric', month: 'short' }
+    : { timeZone: city.timeZone ?? 'Europe/Copenhagen', weekday: 'short', hour: '2-digit' });
+  const tickLabel = (time) => selectedPeriod === 'threeDays'
+    ? `${hour(time)} ${partLabels[buckets.find((bucket) => bucket.start === time)?.part] ?? ''}`
+    : hour(time);
 
   function scrollChart(event) {
     const region = event.currentTarget;
@@ -42,9 +108,24 @@
 </script>
 
 <section aria-labelledby="comparison-title">
-  <div class="heading"><h2 id="comparison-title">Sammenlign vejrudsigter</h2><span>Næste 24 timer</span></div>
+  <div class="heading"><h2 id="comparison-title">Sammenlign vejrudsigter</h2><span>{periodLabels[selectedPeriod]}</span></div>
   <div class="body">
-    <p>Kurverne viser prognoser for {city.name}. Den stiplede linje er et simpelt gennemsnit, kun hvor mindst to kilder har en værdi. Nedbør gælder den efterfølgende time.</p>
+    <label for="forecast-period">Vis periode</label>
+    <select id="forecast-period" bind:value={selectedPeriod}>
+      {#each Object.entries(periodLabels) as [value, label]}
+        <option {value}>{label}</option>
+      {/each}
+    </select>
+    <p>Kurverne viser prognoser for {city.name}. Den stiplede linje er et simpelt gennemsnit, kun hvor mindst to kilder har en værdi.</p>
+    {#if selectedPeriod === 'centered'}
+      <p class="note">Før nu vises gemte prognoser fra før den enkelte time, ikke faktiske målinger. Efter nu vises aktuelle prognoser. Manglende historik efterlades tom.</p>
+    {:else if buckets}
+      <p class="note">Hvert punkt er et simpelt gennemsnit af de tilgængelige prognosepunkter fra samme kilde i perioden. Kildernes antal og tidsafstand kan variere; det er ikke nødvendigvis et repræsentativt tidsvægtet gennemsnit. Der beregnes ikke gennemsnit på tværs af kilder for disse perioder. Nedbør summeres kun, når alle timer i perioden har en gyldig værdi. I dag vises kun fremtidige punkter.</p>
+    {:else}
+      <p class="note">Hele dagen i {city.timeZone}; hvert punkt er et faktisk prognosetidspunkt. Kilder med længere intervaller har huller, som ikke udfyldes. Nedbør gælder den efterfølgende time, hvor den findes.</p>
+    {/if}
+    {#if graphHistoryLoading}<p role="status">Henter gemt grafhistorik...</p>{/if}
+    {#if graphHistoryError}<p class="notice" role="status">Gemt grafhistorik kunne ikke hentes: {graphHistoryError}</p>{/if}
     <p class="note">Præcist identiske værdier fra beslægtede kilder skjules og tælles kun én gang for samme tidspunkt og måling. Værdier fra andre kilder bevares, også når de tilfældigvis er ens.</p>
     <p class="note">Modellerne er ikke nødvendigvis statistisk uafhængige. “Føles som” kan være beregnet forskelligt. Perioder og enheder for Yr og DMI's hjemmeside-data bygger på undersøgelser af brugen, ikke officiel dokumentation af disse endpoints. Yr bidrager kun med temperatur, vind og nedbør; DMI's tryk, skydække og “føles som” indgår ikke, da felterne ikke er tilstrækkeligt verificeret. DMI's stationsmålinger er observationer og indgår ikke i prognosegennemsnittet. TV 2 og AccuWeather indgår ikke som selvstændige prognoser.</p>
     <p class="note">Når siden henter data, gemmes prognoser og tilgængelige målinger til senere sammenligning. Der gives endnu ikke point eller ændres vægte: målingernes sted og tidsinterval skal først kunne sammenlignes retvisende med prognoserne.</p>
@@ -96,15 +177,19 @@
           {#if chart.graph}
             <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions Enable keyboard scrolling in the chart region. -->
             <div class="chart-scroll" tabindex="0" role="region" onkeydown={scrollChart} aria-label={`${chart.label}: rul vandret for at se alle tidspunkter`}>
-              <svg viewBox="0 0 980 195" role="img" aria-label={`${chart.label}, prognoser for de næste 24 timer`}>
+              <svg viewBox="0 0 980 195" role="img" aria-label={`${chart.label}, ${periodLabels[selectedPeriod]}`}>
                 {#each chart.graph.ticks as tick}
                   <line x1="60" y1={tick.y} x2="960" y2={tick.y} class="gridline" />
                   <text x="50" y={tick.y + 4} text-anchor="end">{number(tick.value)}</text>
                 {/each}
                 {#each chart.graph.timeTicks as tick}
                   <line x1={tick.x} y1="15" x2={tick.x} y2="155" class="gridline vertical" />
-                  <text x={tick.x} y="178" text-anchor="middle">{hour(tick.time)}</text>
+                  <text x={tick.x} y="178" text-anchor="middle">{tickLabel(tick.time)}</text>
                 {/each}
+                {#if selectedPeriod === 'centered'}
+                  <line x1="510" y1="15" x2="510" y2="155" class="now-line" />
+                  <text x="510" y="12" text-anchor="middle" class="now-label">Nu</text>
+                {/if}
                 {#each chart.graph.lines as line (line.id)}
                   <g class={{ 'average-line': line.id === 'average', 'highlight-line': line.id === 'yr' || line.id === 'dmi' }}>
                     {#if line.id === 'average'}
@@ -113,7 +198,7 @@
                     <path d={line.path} class="forecast-line" stroke={line.color} />
                     {#each line.points as point (point.time)}
                       <circle cx={point.x} cy={point.y} r={line.id === 'average' ? 3 : line.id === 'yr' || line.id === 'dmi' ? 2.5 : 1.8} fill={line.color}>
-                        <title>{line.label}: {dateTime(point.time)} – {number(point.value)} {chart.unit}</title>
+                        <title>{line.label}: {dateTime(point.time)} – {number(point.value)} {chart.unit}{point.savedAt ? ` · gemt ${dateTime(point.savedAt)}` : ''}</title>
                       </circle>
                     {/each}
                   </g>
@@ -125,14 +210,16 @@
               <div class="table-scroll">
                 <table>
                   <thead>
-                    <tr><th>Tidspunkt</th>{#each sources as source (source.id)}<th>{source.label}</th>{/each}<th>Gennemsnit</th></tr>
+                    <tr><th>Tidspunkt</th>{#each sources as source (source.id)}<th>{source.label}</th>{/each}{#if !buckets}<th>Gennemsnit</th>{/if}</tr>
                   </thead>
                   <tbody>
                     {#each rows as row (row.time)}
                       <tr>
-                        <th scope="row"><time datetime={row.time}>{dateTime(row.time)}</time></th>
-                        {#each sources as source (source.id)}<td>{number(row.values[source.id]?.[chart.key])}</td>{/each}
-                        <td>{number(row.average[chart.key])}</td>
+                        <th scope="row"><time datetime={row.time}>{dateTime(row.time)}</time>{#if selectedPeriod === 'threeDays'} · {partLabels[buckets.find((bucket) => bucket.start === row.time)?.part]}{/if}</th>
+                        {#each sources as source (source.id)}
+                          <td>{number(row.values[source.id]?.[chart.key])}{#if buckets && row.values[source.id]?.counts?.[chart.key]} <small>({row.values[source.id].counts[chart.key]} punkter)</small>{/if}</td>
+                        {/each}
+                        {#if !buckets}<td>{number(row.average[chart.key])}</td>{/if}
                       </tr>
                     {/each}
                   </tbody>
@@ -145,6 +232,53 @@
         </figure>
       {/each}
     {/if}
+    {#if showDaily}
+      <h3>Døgnprognoser fra kilderne</h3>
+      <p class="note">Disse perioder kommer direkte fra kilderne og holdes adskilt: Open-Meteo bruger UTC-døgn, mens MET Norways 24-timers perioder kan starte på et andet tidspunkt. Døgnene er derfor ikke nødvendigvis direkte sammenlignelige. Manglende værdier og kilder forbliver tomme.</p>
+      {#each dailyForecasts as source (source.id)}
+        {#if source.data.dailyError}
+          <p class="notice" role="status">{source.label}: døgnprognosen kunne ikke fortolkes: {source.data.dailyError}</p>
+        {:else}
+        <details>
+          <summary>{source.label}: døgnprognose</summary>
+          <div class="table-scroll">
+            <table>
+              <thead><tr><th>Periode, lokal tid</th><th>Min. °C</th><th>Maks. °C</th><th>Nedbør mm</th><th>Maks. vind m/s</th></tr></thead>
+              <tbody>
+                {#each source.data.daily.filter((day) => Date.parse(day.time) >= domain.start && Date.parse(day.time) < domain.end) as day (day.time)}
+                  <tr>
+                    <th scope="row">{dateTime(day.time)} – {dateTime(new Date(Date.parse(day.time) + 24 * 3_600_000).toISOString())}</th>
+                    <td>{dailyValue(source, day, 'temperature_2m_min', '°C')}</td>
+                    <td>{dailyValue(source, day, 'temperature_2m_max', '°C')}</td>
+                    <td>{dailyValue(source, day, 'precipitation_sum', 'mm')}</td>
+                    <td>{dailyValue(source, day, 'wind_speed_10m_max', 'm/s')}</td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+          </div>
+        </details>
+        {/if}
+      {/each}
+      {#if !dailyForecasts.length}<p class="note">Ingen døgnprognoser fra Open-Meteo er tilgængelige.</p>{/if}
+      {#if longForecast?.periods?.length}
+        <details>
+          <summary>MET Norway: 24-timers langtidsprognose</summary>
+          <div class="table-scroll">
+            <table>
+              <thead><tr><th>Periode, lokal tid</th><th>Min. °C</th><th>Maks. °C</th><th>Nedbør mm</th><th>Nedbørsrisiko %</th></tr></thead>
+              <tbody>
+                {#each longForecast.periods.filter((period) => Date.parse(period.start) >= domain.start && Date.parse(period.start) < domain.end) as period (period.start)}
+                  <tr><th scope="row">{dateTime(period.start)} – {dateTime(period.end)}</th><td>{number(period.minimum)}</td><td>{number(period.maximum)}</td><td>{number(period.precipitation)}</td><td>{number(period.precipitationProbability)}</td></tr>
+                {/each}
+              </tbody>
+            </table>
+          </div>
+        </details>
+      {:else}
+        <p class="note">MET Norways langtidsprognose er ikke tilgængelig.</p>
+      {/if}
+    {/if}
     <p class="attribution">Prognoser fra <a href="https://www.yr.no/">Yr</a>, <a href="https://api.met.no/">MET Norway</a>, <a href="https://www.dmi.dk/">DMI</a>, DWD, <a href="https://www.knmi.nl/">KNMI</a> og <a href="https://www.metoffice.gov.uk/">Met Office</a>; modellerne fra DWD, KNMI og Met Office leveres og bearbejdes af <a href="https://open-meteo.com/">Open-Meteo</a>. Data er bearbejdet og sammenlignet. MET Norway, KNMI og Open-Meteo: <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. Powered by Met Office data: <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>; beregninger baseret på Met Office-data skal deles på samme eller kompatible vilkår.</p>
   </div>
 </section>
@@ -155,6 +289,7 @@
   h2 { margin: 0; }
   .heading span, .note, .attribution { color: #b7c8dc; }
   .body { padding: 1rem; }
+  select { margin-left: .5rem; padding: .45rem; color: #eef6ff; background: #15273d; border: 1px solid #536d89; border-radius: 6px; }
   .note, .attribution { font-size: .85rem; }
   .source-details { color: #b7c8dc; font-size: .9rem; }
   .source-details li + li { margin-top: .5rem; }
@@ -174,6 +309,8 @@
   svg text { fill: #c1d0e0; font: 12px Segoe UI, sans-serif; }
   .gridline { stroke: #36506b; stroke-width: 1; }
   .gridline.vertical { opacity: .5; }
+  .now-line { stroke: #f9d776; stroke-dasharray: 4 4; stroke-width: 1.5; }
+  svg .now-label { fill: #f9d776; }
   .forecast-line { fill: none; stroke-width: 1.25; opacity: .7; }
   g:not(.highlight-line):not(.average-line) circle { opacity: .7; }
   .highlight-line .forecast-line { stroke-width: 2.75; opacity: 1; }

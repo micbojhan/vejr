@@ -26,6 +26,9 @@ test('produktionsklienterne arkiverer rå svar uden at afkorte timeprognosen', a
   const payload = {
     hourly_units: { ...units, wind_direction_10m: '°' },
     hourly: { ...extendedHourly, wind_direction_10m: [10, 20, 30, null], soil_temperature_0cm: [3, null, null, null] },
+    timezone: 'GMT',
+    timezone_abbreviation: 'GMT',
+    utc_offset_seconds: 0,
     daily_units: { time: 'unixtime', temperature_2m_max: '°C', uv_index_max: '' },
     daily: { time: [1797638400, 1797724800], temperature_2m_max: [5, null], uv_index_max: [null, null] }
   };
@@ -54,7 +57,14 @@ test('produktionsklienterne arkiverer rå svar uden at afkorte timeprognosen', a
     assert.equal(result.points.length, 4);
     assert.equal(result.points[2].temperature, 3);
     assert.equal(result.points[3].temperature, null);
-    assert.equal(Object.hasOwn(result, 'daily'), false);
+    assert.deepEqual(result.daily, [
+      { time: '2026-12-19T00:00:00.000Z', temperature_2m_max: 5, uv_index_max: null },
+      { time: '2026-12-20T00:00:00.000Z', temperature_2m_max: null, uv_index_max: null }
+    ]);
+    assert.deepEqual(result.dailyUnits, payload.daily_units);
+    assert.equal(result.timezone, 'GMT');
+    assert.equal(result.timezoneAbbreviation, 'GMT');
+    assert.equal(result.utcOffsetSeconds, 0);
   }
   assert.deepEqual(saved.map(({ resource }) => resource), [
     'forecast-dmi_harmonie_arome_europe', 'forecast-metno_nordic'
@@ -109,6 +119,51 @@ test('afviser en prognose uden nogen værdier', async () => {
     new Response(JSON.stringify({ hourly_units: units, hourly: emptyHourly }))
   );
   await assert.rejects(getForecast({ lat: 56.1572, lon: 10.2108 }), /ingen prognoseværdier/);
+});
+
+test('bevarer faktiske dagsværdier, manglende værdier og den returnerede horisont', async () => {
+  const city = { lat: 56.1572, lon: 10.2108 };
+  for (const horizon of [7, 14, 16]) {
+    const start = Date.parse('2026-03-25T00:00:00Z') / 1000;
+    const dailyTime = Array.from({ length: horizon }, (_, index) => start + index * 86400);
+    const getForecast = createMetModelClient(async () => new Response(JSON.stringify({
+      timezone: 'GMT',
+      timezone_abbreviation: 'GMT',
+      utc_offset_seconds: 0,
+      hourly_units: units,
+      hourly,
+      daily_units: { time: 'unixtime', temperature_2m_max: '°C', precipitation_sum: 'mm', sunrise: 'unixtime' },
+      daily: {
+        time: dailyTime,
+        temperature_2m_max: dailyTime.map((_, index) => index === 1 ? null : index + 2),
+        precipitation_sum: dailyTime.map((_, index) => index === 2 ? null : index / 10),
+        sunrise: dailyTime.map((time) => time + 6 * 3600)
+      }
+    })));
+    const result = await getForecast(city);
+    assert.equal(result.daily.length, horizon);
+    assert.equal(result.daily[0].time, '2026-03-25T00:00:00.000Z');
+    assert.equal(result.daily[1].time, '2026-03-26T00:00:00.000Z');
+    assert.equal(result.daily[4].time, '2026-03-29T00:00:00.000Z');
+    assert.equal(Date.parse(result.daily[5].time) - Date.parse(result.daily[4].time), 86400000);
+    assert.equal(result.daily[1].temperature_2m_max, null);
+    assert.equal(result.daily[2].precipitation_sum, null);
+    assert.equal(result.daily[0].sunrise, dailyTime[0] + 6 * 3600);
+    assert.equal(result.dailyUnits.sunrise, 'unixtime');
+    assert.equal(result.timezone, 'GMT');
+    assert.equal(result.utcOffsetSeconds, 0);
+  }
+});
+
+test('returnerer tom dagsserie når Open-Meteo ikke leverer daglige data', async () => {
+  const getForecast = createMetModelClient(async () => new Response(JSON.stringify({
+    hourly_units: units,
+    hourly
+  })));
+  const result = await getForecast({ lat: 56.1572, lon: 10.2108 });
+  assert.deepEqual(result.daily, []);
+  assert.equal(result.dailyError, 'Daglige Open-Meteo-data mangler eller er ugyldige.');
+  assert.equal(Object.hasOwn(result, 'dailyUnits'), false);
 });
 
 test('henter MET Nordic-modellen og genbruger cache for samme by', async () => {

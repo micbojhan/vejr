@@ -1,4 +1,4 @@
-import { parseOpenMeteoPoints } from './open-meteo-points.js';
+import { parseOpenMeteoDaily, parseOpenMeteoPoints } from './open-meteo-points.js';
 import { fetchArchivedWeather, isWeatherArchiveOnly } from './raw-weather-fetch.js';
 
 const cacheDuration = 30 * 60 * 1000;
@@ -86,13 +86,18 @@ export function createOpenMeteoForecastClient(model, modelName, fetchImpl = fetc
       if (!response.ok) throw new Error(`Open-Meteo svarede med HTTP ${response.status}`);
       const data = await response.json();
       const points = parseOpenMeteoPoints(data);
+      const daily = parseOpenMeteoDaily(data);
       if (!points.some((point) => [
         point.temperature, point.apparentTemperature, point.precipitation, point.windSpeed,
         point.cloudCover, point.humidity, point.pressure
       ].some(Number.isFinite))) {
         throw new Error(`${modelName} har ingen prognoseværdier for stedet`);
       }
-      const forecast = { points, retrievedAt: response.headers.get('x-weather-source-fetched-at') ?? (archiveOnly ? null : new Date(now()).toISOString()) };
+      const forecast = {
+        points,
+        ...daily,
+        retrievedAt: response.headers.get('x-weather-source-fetched-at') ?? (archiveOnly ? null : new Date(now()).toISOString())
+      };
       if (!archiveOnly) cache.set(key, { forecast, cachedAt: now() });
       return forecast;
     })();

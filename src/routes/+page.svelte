@@ -44,6 +44,9 @@
   let historicalForecast = $state([]);
   let historicalError = $state(null);
   let historicalLoading = $state(true);
+  let graphHistory = $state(null);
+  let graphHistoryError = $state(null);
+  let graphHistoryLoading = $state(true);
   let historyErrors = $derived([
     weather?.historyError, yrSite?.historyError, dmiSite?.historyError, iconForecast?.historyError,
     metModel?.historyError, dmiModel?.historyError, europeanForecasts?.historyError, climate?.historyError
@@ -58,6 +61,13 @@
     knmiForecast: europeanForecasts?.knmi?.data?.points,
     ukmoForecast: europeanForecasts?.ukmo?.data?.points
   }));
+  let dailyForecasts = $derived([
+    { id: 'icon', label: 'DWD ICON', data: iconForecast },
+    { id: 'met-model', label: 'MET Nordic', data: metModel },
+    { id: 'dmi-model', label: 'DMI HARMONIE', data: dmiModel },
+    { id: 'knmi', label: 'KNMI HARMONIE', data: europeanForecasts?.knmi?.data },
+    { id: 'ukmo', label: 'Met Office', data: europeanForecasts?.ukmo?.data }
+  ].filter((source) => source.data?.daily?.length || source.data?.dailyError));
   let forecastLoading = $derived((!weather && !error) || yrLoading || dmiLoading || iconLoading ||
     dmiModelLoading || metModelLoading || europeanLoading);
   let forecastErrors = $derived([
@@ -241,6 +251,20 @@
       }
     }
 
+    async function loadGraphHistory() {
+      try {
+        const response = await fetch(`/api/forecast-graph-history?city=${encodeURIComponent(city.id)}`);
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
+        if (!Array.isArray(result.points)) throw new Error('Ugyldigt svar fra grafhistorikken');
+        graphHistory = result;
+      } catch (cause) {
+        graphHistoryError = cause instanceof Error ? cause.message : 'Ukendt fejl';
+      } finally {
+        graphHistoryLoading = false;
+      }
+    }
+
     loadWeather();
     loadLongForecast();
     loadIconForecast();
@@ -259,6 +283,7 @@
     if (city.coverage?.knmi !== false || city.coverage?.ukmo !== false) loadEuropeanForecasts();
     else europeanLoading = false;
     loadHistoricalForecast();
+    loadGraphHistory();
   });
 </script>
 
@@ -347,6 +372,11 @@
     <div class="comparison">
       <ForecastCharts
         {historyErrors}
+        {graphHistory}
+        {graphHistoryError}
+        {graphHistoryLoading}
+        {longForecast}
+        {dailyForecasts}
         {city}
         sources={forecastSources}
         metError={error}

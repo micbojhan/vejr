@@ -35,13 +35,21 @@ test('tilpasser nedbør fra foregående til efterfølgende time og cacher svaret
         cloud_cover: [70, 80, 90],
         relative_humidity_2m: [60, 65, 70],
         pressure_msl: [1000, 1001, 1002]
-      }
+      },
+      timezone: 'GMT',
+      timezone_abbreviation: 'GMT',
+      utc_offset_seconds: 0,
+      daily_units: { time: 'unixtime', precipitation_sum: 'mm' },
+      daily: { time: [1797638400], precipitation_sum: [2.4] }
     }));
   }, () => now);
 
   const [first, concurrent] = await Promise.all([fetchForecast(), fetchForecast()]);
   assert.deepEqual(first, concurrent);
   assert.equal(first.points[0].precipitation, 0.8);
+  assert.deepEqual(first.daily, [{ time: '2026-12-19T00:00:00.000Z', precipitation_sum: 2.4 }]);
+  assert.deepEqual(first.dailyUnits, { time: 'unixtime', precipitation_sum: 'mm' });
+  assert.equal(first.timezone, 'GMT');
   assert.equal(first.points[1].precipitation, null);
   assert.equal(first.points[2].precipitation, null);
   assert.equal(calls, 1);

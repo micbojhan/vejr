@@ -10,8 +10,10 @@ import { createDmiCapabilitiesClient } from '../src/lib/server/dmi-capabilities.
 import { createDmiMapClient, dmiMapAreas, dmiMapIds, newDmiMapIds } from '../src/lib/server/dmi-map.js';
 import { recordHistory } from '../src/lib/server/history-recording.js';
 import { createRawWeatherHistory } from '../src/lib/server/raw-weather-history.js';
+import { createArchivedWeatherFetch } from '../src/lib/server/raw-weather-fetch.js';
 import { createRainAlertClient } from '../src/lib/server/rain-alert.js';
 import { createWeatherCollector } from '../src/lib/server/weather-collector.js';
+import { createYrSiteClient } from '../src/lib/server/yr-site.js';
 import { stations } from '../src/lib/stations.js';
 import { cities } from '../src/lib/cities.js';
 
@@ -117,6 +119,38 @@ test('collects all active JSON weather resources and municipality observations',
   await collector.runOnce();
   assert.equal(fixture.calls.length, 15);
   assert.equal(fixture.getPruned(), 2);
+});
+
+test('collector stores Yr celestial responses using its live context', async (t) => {
+  const dir = await mkdtemp(path.resolve('.env.yr-collector-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const archive = createRawWeatherHistory({ directory: dir });
+  const now = () => Date.parse('2026-12-20T00:00:00Z');
+  const celestial = { days: [{ date: '2026-12-20T00:00:00+01:00', sun: { events: [] }, moon: { events: [] } }] };
+  const calls = [];
+  const fetchImpl = createArchivedWeatherFetch({
+    archive, now,
+    fetchImpl: async (url) => {
+      calls.push(url);
+      const body = url.includes('/celestialeventsmultipledays') ? celestial
+        : url.includes('/forecast') ? { status: { code: 'Ok' }, shortIntervals: [
+          { start: '2026-12-20T01:00:00+01:00', end: '2026-12-20T02:00:00+01:00', temperature: { value: 5 } }
+        ], longIntervals: [], dayIntervals: [] }
+        : url.includes('/warnings') ? { status: { code: 'Ok' }, warnings: [] }
+        : { id: '2-2624652', name: 'Aarhus', position: { lat: 56, lon: 10 }, timeZone: 'Europe/Copenhagen' };
+      return Response.json(body);
+    }
+  });
+  const fixture = fixtures();
+  fixture.clients.getYrSite = createYrSiteClient({
+    fetchImpl, archive, now, cache: createDmiSiteCache({ directory: dir, now })
+  });
+  const collector = createWeatherCollector(fixture.options);
+  await collector.runOnce();
+  assert.equal(calls.filter((url) => url.includes('/celestialeventsmultipledays')).length, 1);
+  const saved = await archive.latest({ source: 'yr', resource: 'celestial', city: 'aarhus' });
+  assert.deepEqual(JSON.parse(saved.payloadJson), celestial);
+  assert.deepEqual(fixture.errors, []);
 });
 
 test('saves the full MET forecast rather than only the plotted points', async () => {

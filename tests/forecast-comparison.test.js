@@ -138,3 +138,19 @@ test('placerer tidspunkter efter den faktiske tidsafstand', () => {
   assert.equal(graph.lines[0].points[1].x, 285);
   assert.match(graph.lines[0].path, /^M[^M]+ M/);
 });
+
+test('et fast tidsvindue holder nu i midten selv ved manglende historik', () => {
+  const now = Date.parse('2026-12-19T14:00:00Z');
+  const sources = [{ id: 'met', label: 'MET', color: '#fff', points: [
+    { time: '2026-12-19T12:00:00Z', temperature: 1 },
+    { time: '2026-12-19T14:00:00Z', temperature: 2 },
+    { time: '2026-12-19T20:00:00Z', temperature: 3 }
+  ] }];
+  const start = now - 12 * 3_600_000;
+  const end = now + 12 * 3_600_000;
+  const rows = combineForecasts(sources, now, end, start);
+  const graph = makeForecastGraph(rows, sources, 'temperature', { start, end });
+  assert.equal(rows.length, 3);
+  assert.equal(graph.lines[0].points[1].x, 510);
+  assert.equal(graph.lines[0].points[0].x, 435);
+});

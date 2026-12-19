@@ -35,8 +35,7 @@ export function createForecastSources({
   ];
 }
 
-export function combineForecasts(sources, now = Date.now(), end = Math.floor(now / 3_600_000) * 3_600_000 + 24 * 3_600_000) {
-  const start = Math.floor(now / 3_600_000) * 3_600_000;
+export function combineForecasts(sources, now = Date.now(), end = Math.floor(now / 3_600_000) * 3_600_000 + 24 * 3_600_000, start = Math.floor(now / 3_600_000) * 3_600_000) {
   const sourcePoints = sources.map((source) => ({
     id: source.id,
     duplicateOf: source.duplicateOf ?? [],
@@ -72,7 +71,7 @@ export function combineForecasts(sources, now = Date.now(), end = Math.floor(now
   });
 }
 
-export function makeForecastGraph(rows, sources, metric) {
+export function makeForecastGraph(rows, sources, metric, domain) {
   const series = [
     ...sources.map((source) => ({ id: source.id, label: source.label, color: source.color })),
     { id: 'average', label: 'Gennemsnit', color: '#ffffff' }
@@ -95,8 +94,8 @@ export function makeForecastGraph(rows, sources, metric) {
     const value = maximum - (maximum - minimum) * index / 4;
     return { value, y: 15 + index * 35 };
   });
-  const firstTime = Date.parse(rows[0].time);
-  const lastTime = Date.parse(rows[rows.length - 1].time);
+  const firstTime = domain?.start ?? Date.parse(rows[0].time);
+  const lastTime = domain?.end ?? Date.parse(rows[rows.length - 1].time);
   const xForTime = (time) => lastTime === firstTime ? 60 : 60 + (Date.parse(time) - firstTime) * 900 / (lastTime - firstTime);
   const timeTicks = rows
     .filter((row, index) => index % 4 === 0 || index === rows.length - 1)
@@ -113,13 +112,13 @@ export function makeForecastGraph(rows, sources, metric) {
         return;
       }
       const time = Date.parse(row.time);
-      if (previousTime !== undefined && time - previousTime > 3_600_000) drawing = false;
+      if (previousTime !== undefined && time - previousTime > (domain?.maxGap ?? 3_600_000)) drawing = false;
       const x = xForTime(row.time);
       const y = 15 + (maximum - value) * 140 / (maximum - minimum);
       path += `${drawing ? ' L' : ' M'}${x.toFixed(2)},${y.toFixed(2)}`;
       drawing = true;
       previousTime = time;
-      points.push({ x, y, value, time: row.time });
+      points.push({ x, y, value, time: row.time, savedAt: row.values[source.id]?.savedAt });
     });
     return { ...source, path: path.trim(), points };
   });
