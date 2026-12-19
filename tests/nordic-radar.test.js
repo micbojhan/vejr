@@ -50,15 +50,64 @@ test('deler radarens persistente cache efter genstart og genvaliderer ved Expire
 
 test('cacher ikke et ugyldigt radarsvar', async (t) => {
   const directory = await createCacheDirectory(t);
+  let now = 1_000_000;
   let calls = 0;
   const client = createNordicRadarClient(async () => {
     calls++;
     return calls === 1
       ? new Response('not a gif', { headers: { 'Content-Type': 'image/gif' } })
       : new Response(gif, { headers: { 'Content-Type': 'image/gif' } });
-  }, undefined, { directory });
+  }, () => now, { directory });
 
   await assert.rejects(client(), /ugyldigt GIF-radarbillede/);
+  await assert.rejects(client(), /cooldown is active/);
+  assert.equal(calls, 1);
+  now += 5 * 60_000;
   assert.deepEqual((await client()).image, gif);
+  assert.equal(calls, 2);
+});
+
+test('et gyldigt GIF med ugyldig Expires fejler lukket', async (t) => {
+  const directory = await createCacheDirectory(t);
+  let calls = 0;
+  const fetchImpl = async () => {
+    calls++;
+    return new Response(gif, {
+      headers: { 'Content-Type': 'image/gif', Expires: 'not-a-date' }
+    });
+  };
+  const firstClient = createNordicRadarClient(fetchImpl, () => 1_000_000, { directory });
+  await assert.rejects(firstClient(), /did not establish valid upstream cache deadlines/);
+
+  const restartedClient = createNordicRadarClient(fetchImpl, () => 10_000_000_000, { directory });
+  await assert.rejects(restartedClient(), /upstream deadlines could not be established/);
+  assert.equal(calls, 1);
+});
+
+test('radarens Retry-After-cooldown deles efter genstart', async (t) => {
+  let now = 1_000_000;
+  const directory = await createCacheDirectory(t);
+  let calls = 0;
+  const fetchImpl = async () => {
+    calls++;
+    return calls === 1
+      ? new Response('', {
+        status: 429,
+        headers: {
+          'Retry-After': '600',
+          Expires: new Date(now + 300_000).toUTCString()
+        }
+      })
+      : new Response(gif, { headers: { 'Content-Type': 'image/gif' } });
+  };
+  const firstClient = createNordicRadarClient(fetchImpl, () => now, { directory });
+  await assert.rejects(firstClient(), /HTTP 429/);
+
+  const restartedClient = createNordicRadarClient(fetchImpl, () => now, { directory });
+  now += 600_000 - 1;
+  await assert.rejects(restartedClient(), /cooldown is active/);
+  assert.equal(calls, 1);
+  now++;
+  assert.deepEqual((await restartedClient()).image, gif);
   assert.equal(calls, 2);
 });

@@ -7,17 +7,18 @@ const maxDate = 8.64e15;
 
 function retryAfterAt(value, currentTime) {
   const retryAfter = value?.trim();
-  if (!retryAfter) return 0;
+  if (!retryAfter) return null;
   if (/^\d+$/.test(retryAfter)) {
     const seconds = Number(retryAfter);
     if (!Number.isSafeInteger(seconds)) return maxDate;
     return Math.min(maxDate, currentTime + seconds * 1000);
   }
   const date = Date.parse(retryAfter);
-  return Number.isNaN(date) ? 0 : date;
+  return Number.isNaN(date) ? null : date;
 }
 
 async function syncDirectory(directory) {
+  // Node has no portable directory-fsync operation on Windows; production runs in Docker/Linux.
   if (process.platform === 'win32') return;
   const handle = await open(directory, 'r');
   try {
@@ -27,19 +28,38 @@ async function syncDirectory(directory) {
   }
 }
 
+function storedPrevious(record) {
+  if (record.hasPrevious === undefined) return undefined;
+  if (typeof record.hasPrevious !== 'boolean' ||
+      (record.hasPrevious && (!Object.hasOwn(record, 'previousPayload') ||
+        !(record.previousLastModified === null || typeof record.previousLastModified === 'string')))) {
+    throw new Error('MET cache is invalid; refusing an upstream request');
+  }
+  return record.hasPrevious
+    ? { payload: record.previousPayload, lastModified: record.previousLastModified }
+    : undefined;
+}
+
+function previousFields(previous) {
+  return previous
+    ? { hasPrevious: true, previousPayload: previous.payload, previousLastModified: previous.lastModified }
+    : { hasPrevious: false };
+}
+
 export function createMetCacheStore({
   directory = path.resolve('.env.met-cache'),
   now = Date.now,
   failureCooldown = 30 * 60 * 1000
 } = {}) {
   const pending = new Map();
-  if (!Number.isFinite(failureCooldown) || failureCooldown < 0) {
-    throw new RangeError('MET cache failure cooldown must be a non-negative duration');
+  if (!Number.isFinite(failureCooldown) || failureCooldown <= 0) {
+    throw new RangeError('MET cache failure cooldown must be a positive duration');
   }
 
   async function run(url, load) {
     const key = createHash('sha256').update(url).digest('hex');
     await mkdir(directory, { recursive: true, mode: 0o700 });
+    await syncDirectory(path.dirname(directory));
     const lock = path.join(directory, `${key}.lock`);
     const file = path.join(directory, `${key}.json`);
     let acquired = false;
@@ -85,6 +105,7 @@ export function createMetCacheStore({
         }
       }
 
+      let previousResponse;
       if (previous !== undefined) {
         if (!previous || previous.version !== 1 || previous.url !== url) {
           throw new Error('MET cache is invalid; refusing an upstream request');
@@ -95,6 +116,12 @@ export function createMetCacheStore({
           }
           throw new Error('MET cache contains an interrupted request with unknown upstream deadlines; administrator review is required');
         }
+        if (previous.state === 'blocked') {
+          if (!Number.isFinite(previous.blockedAt)) {
+            throw new Error('MET cache is invalid; refusing an upstream request');
+          }
+          throw new Error('MET cache is fail-closed because upstream deadlines could not be established; administrator review is required');
+        }
         if (previous.state === 'cooldown') {
           if (!Number.isFinite(previous.retryAt)) {
             throw new Error('MET cache is invalid; refusing an upstream request');
@@ -102,6 +129,7 @@ export function createMetCacheStore({
           if (now() < previous.retryAt) {
             throw new Error(`MET cache cooldown is active until ${new Date(Math.min(previous.retryAt, maxDate)).toISOString()}`);
           }
+          previousResponse = storedPrevious(previous);
         } else if (previous.state === undefined || previous.state === 'success') {
           if (!Number.isFinite(previous.expiresAt) ||
               !(previous.lastModified === null || typeof previous.lastModified === 'string') ||
@@ -109,26 +137,75 @@ export function createMetCacheStore({
             throw new Error('MET cache is invalid; refusing an upstream request');
           }
           if (now() < previous.expiresAt) return previous;
+          previousResponse = previous;
         } else {
           throw new Error('MET cache is invalid; refusing an upstream request');
         }
       }
 
+      const retainedResponse = previousFields(previousResponse);
+      // Persist the in-progress state before starting I/O so a crash cannot trigger an immediate retry.
       release = false;
-      await write({ version: 1, url, state: 'in-progress', startedAt: now() });
+      await write({ version: 1, url, state: 'in-progress', startedAt: now(), ...retainedResponse });
 
       let failureDeadline = 0;
+      let responseObserved = false;
+      let unknownFailureDeadline = false;
       const policy = {
         observeResponse(headers) {
-          const expires = Date.parse(headers.get('Expires') ?? '');
-          const retryAfter = retryAfterAt(headers.get('Retry-After'), now());
-          if (!Number.isNaN(expires)) failureDeadline = Math.max(failureDeadline, expires);
-          failureDeadline = Math.max(failureDeadline, retryAfter);
+          responseObserved = true;
+          const expiresHeader = headers.get('Expires');
+          if (expiresHeader !== null) {
+            const expires = Date.parse(expiresHeader);
+            if (Number.isNaN(expires)) unknownFailureDeadline = true;
+            else failureDeadline = Math.max(failureDeadline, expires);
+          }
+          const retryAfterHeader = headers.get('Retry-After');
+          if (retryAfterHeader !== null) {
+            const retryAfter = retryAfterAt(retryAfterHeader, now());
+            if (retryAfter === null) unknownFailureDeadline = true;
+            else failureDeadline = Math.max(failureDeadline, retryAfter);
+          }
         }
       };
 
+      async function persistBlocked() {
+        await write({ version: 1, url, state: 'blocked', blockedAt: now(), ...retainedResponse });
+        release = true;
+      }
+
+      async function persistFailure() {
+        if (!responseObserved || unknownFailureDeadline) {
+          try {
+            await persistBlocked();
+          } catch (cacheError) {
+            throw new Error('MET failure deadline could not be established or persisted; refusing further upstream requests', { cause: cacheError });
+          }
+          return;
+        }
+        const retryAt = Math.max(now() + failureCooldown, failureDeadline);
+        try {
+          await write({ version: 1, url, state: 'cooldown', retryAt, ...retainedResponse });
+          release = true;
+        } catch (cacheError) {
+          throw new Error('MET failure cooldown could not be persisted; refusing further upstream requests', { cause: cacheError });
+        }
+      }
+
+      let updated;
       try {
-        const updated = await load(previous, policy);
+        updated = await load(previousResponse, policy);
+      } catch (error) {
+        await persistFailure();
+        throw error;
+      }
+
+      if (!responseObserved || unknownFailureDeadline) {
+        await persistBlocked();
+        throw new Error('MET response did not establish valid upstream cache deadlines; administrator review is required');
+      }
+
+      try {
         if (!updated || !Number.isFinite(updated.expiresAt) ||
             !(updated.lastModified === null || typeof updated.lastModified === 'string') ||
             !Object.hasOwn(updated, 'payload')) {
@@ -139,13 +216,7 @@ export function createMetCacheStore({
         release = true;
         return record;
       } catch (error) {
-        const retryAt = Math.max(now() + failureCooldown, failureDeadline);
-        try {
-          await write({ version: 1, url, state: 'cooldown', retryAt });
-          release = true;
-        } catch (cacheError) {
-          throw new Error('MET failure cooldown could not be persisted; refusing further upstream requests', { cause: cacheError });
-        }
+        await persistFailure();
         throw error;
       }
     } finally {
