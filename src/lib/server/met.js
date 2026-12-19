@@ -6,11 +6,11 @@ const userAgent = 'Vejr-lokal-dashboard/1.0 (https://github.com/micbojhan/vejr)'
 const minimumCacheTime = 30 * 60 * 1000;
 
 export function createMetClient(fetchImpl = fetch, now = () => Date.now(), { directory = path.resolve('.env.met-cache') } = {}) {
-  const getCached = createMetCacheStore({ directory, now });
+  const getCached = createMetCacheStore({ directory, now, failureCooldown: minimumCacheTime });
 
   return async function fetchMetJson(url) {
     const archiveOnly = isWeatherArchiveOnly();
-    const load = async (previous) => {
+    const load = async (previous, { observeResponse = () => {} } = {}) => {
       const headers = {
         Accept: 'application/geo+json, application/json',
         'User-Agent': userAgent
@@ -21,6 +21,7 @@ export function createMetClient(fetchImpl = fetch, now = () => Date.now(), { dir
         headers,
         signal: AbortSignal.timeout(20_000)
       });
+      observeResponse(response.headers);
       if (!response.ok && response.status !== 304) {
         throw new Error(`${url.host} svarede med HTTP ${response.status}`);
       }

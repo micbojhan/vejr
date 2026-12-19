@@ -6,13 +6,14 @@ const userAgent = 'Vejr-lokal-dashboard/1.0 (https://github.com/micbojhan/vejr)'
 const minimumCacheTime = 5 * 60 * 1000;
 
 export function createNordicRadarClient(fetchImpl = fetch, now = () => Date.now(), { directory = path.resolve('.env.met-cache') } = {}) {
-  const getCached = createMetCacheStore({ directory, now });
+  const getCached = createMetCacheStore({ directory, now, failureCooldown: minimumCacheTime });
 
   return async function fetchNordicRadar() {
-    const record = await getCached(url, async (previous) => {
+    const record = await getCached(url, async (previous, { observeResponse }) => {
       const headers = { Accept: 'image/gif', 'User-Agent': userAgent };
       if (previous?.lastModified) headers['If-Modified-Since'] = previous.lastModified;
       const response = await fetchImpl(url, { headers, signal: AbortSignal.timeout(20000) });
+      observeResponse(response.headers);
       if (response.status !== 304 && !response.ok) throw new Error(`MET Norway svarede med HTTP ${response.status}`);
       if (response.status === 304 && !previous) throw new Error('MET Norway returnerede 304 uden et cachet billede');
       if (response.status === 203) console.warn('MET Norway angiver, at radar-API’et er forældet');
