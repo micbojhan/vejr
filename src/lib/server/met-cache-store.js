@@ -9,21 +9,29 @@ const interruptedCooldown = 30 * 60 * 1000;
 
 function retryAfterAt(value, currentTime) {
   const retryAfter = value?.trim();
-  if (!retryAfter) return 0;
+  if (!retryAfter) return null;
   if (/^\d+$/.test(retryAfter)) {
     const seconds = Number(retryAfter);
     if (!Number.isSafeInteger(seconds)) return maxDate;
     return Math.min(maxDate, currentTime + seconds * 1000);
   }
   const date = Date.parse(retryAfter);
-  return Number.isNaN(date) ? 0 : date;
+  return Number.isNaN(date) ? null : date;
 }
 
 function previousResponse(record) {
-  const previous = record.previous;
+  let previous = record.previous;
+  if (previous === undefined && record.hasPrevious !== undefined) {
+    if (typeof record.hasPrevious !== 'boolean') {
+      throw new Error('MET cache is invalid; refusing an upstream request');
+    }
+    if (record.hasPrevious) {
+      previous = { payload: record.previousPayload, lastModified: record.previousLastModified };
+    }
+  }
   if (previous === undefined) return undefined;
   if (!previous || typeof previous !== 'object' ||
-      !Object.hasOwn(previous, 'payload') ||
+      !Object.hasOwn(previous, 'payload') || previous.payload === undefined ||
       !(previous.lastModified === null || typeof previous.lastModified === 'string')) {
     throw new Error('MET cache is invalid; refusing an upstream request');
   }
@@ -110,7 +118,12 @@ export function createMetCacheStore({
         if (!previous || previous.version !== 1 || previous.url !== url) {
           throw new Error('MET cache is invalid; refusing an upstream request');
         }
-        if (previous.state === 'in-progress') {
+        if (previous.state === 'blocked') {
+          if (!Number.isFinite(previous.blockedAt)) {
+            throw new Error('MET cache is invalid; refusing an upstream request');
+          }
+          throw new Error('MET cache has a legacy blocked state; administrator review is required');
+        } else if (previous.state === 'in-progress') {
           if (!Number.isFinite(previous.startedAt) ||
               (previous.notBefore !== undefined && !Number.isFinite(previous.notBefore))) {
             throw new Error('MET cache is invalid; refusing an upstream request');
@@ -147,13 +160,25 @@ export function createMetCacheStore({
       write({ version: 1, url, state: 'in-progress', startedAt, previous: savedPrevious });
 
       let failureDeadline = 0;
+      let responseObserved = false;
+      let invalidHeaders = false;
       const policy = {
         async observeResponse(headers) {
-          const expires = Date.parse(headers.get('Expires') ?? '');
-          const retryAfter = retryAfterAt(headers.get('Retry-After'), now());
-          if (!Number.isNaN(expires)) failureDeadline = Math.max(failureDeadline, expires);
-          failureDeadline = Math.max(failureDeadline, retryAfter);
+          responseObserved = true;
+          const expiresHeader = headers.get('Expires');
+          if (expiresHeader !== null) {
+            const expires = Date.parse(expiresHeader);
+            if (Number.isNaN(expires)) invalidHeaders = true;
+            else failureDeadline = Math.max(failureDeadline, expires);
+          }
+          const retryAfterHeader = headers.get('Retry-After');
+          if (retryAfterHeader !== null) {
+            const retryAfter = retryAfterAt(retryAfterHeader, now());
+            if (retryAfter === null) invalidHeaders = true;
+            else failureDeadline = Math.max(failureDeadline, retryAfter);
+          }
           write({ version: 1, url, state: 'in-progress', startedAt, notBefore: failureDeadline, previous: savedPrevious });
+          if (invalidHeaders) throw new Error('MET returned invalid Expires or Retry-After headers');
         }
       };
 
@@ -168,7 +193,8 @@ export function createMetCacheStore({
         write(record);
         return record;
       } catch (error) {
-        const retryAt = Math.max(now() + failureCooldown, failureDeadline);
+        const unknownDeadline = !responseObserved || invalidHeaders ? now() + interruptedCooldown : 0;
+        const retryAt = Math.max(now() + failureCooldown, failureDeadline, unknownDeadline);
         try {
           write({ version: 1, url, state: 'cooldown', retryAt, previous: savedPrevious });
         } catch (cacheError) {

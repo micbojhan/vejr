@@ -92,3 +92,62 @@ test('bevarer det seneste radarbillede til genvalidering efter en midlertidig fe
   assert.deepEqual((await restarted()).image, gif);
   assert.equal(calls, 3);
 });
+
+test('radarens Retry-After-cooldown deles efter genstart', async (t) => {
+  const directory = await createCacheDirectory(t);
+  let now = 1_000_000;
+  let calls = 0;
+  const fetchImpl = async () => {
+    calls++;
+    return calls === 1
+      ? new Response('', { status: 429, headers: { 'Retry-After': '600' } })
+      : new Response(gif, { headers: { 'Content-Type': 'image/gif' } });
+  };
+  await assert.rejects(createNordicRadarClient(fetchImpl, () => now, { directory })(), /HTTP 429/);
+  const restarted = createNordicRadarClient(fetchImpl, () => now, { directory });
+  now += 599_999;
+  await assert.rejects(restarted(), /cooldown/);
+  assert.equal(calls, 1);
+  now++;
+  assert.deepEqual((await restarted()).image, gif);
+  assert.equal(calls, 2);
+});
+
+test('radartimeout før headers giver 30 minutters cooldown før genforsøg', async (t) => {
+  const directory = await createCacheDirectory(t);
+  let now = 0;
+  let calls = 0;
+  const client = createNordicRadarClient(async () => {
+    calls++;
+    if (calls === 1) throw new Error('request timeout');
+    return new Response(gif, { headers: { 'Content-Type': 'image/gif' } });
+  }, () => now, { directory });
+  await assert.rejects(client(), /request timeout/);
+  now += 1_799_999;
+  await assert.rejects(client(), /cooldown/);
+  assert.equal(calls, 1);
+  now++;
+  assert.deepEqual((await client()).image, gif);
+  assert.equal(calls, 2);
+});
+
+test('ugyldig radarudløbstid afvises og en gyldig Retry-After respekteres', async (t) => {
+  const directory = await createCacheDirectory(t);
+  let now = 0;
+  let calls = 0;
+  const client = createNordicRadarClient(async () => {
+    calls++;
+    return calls === 1
+      ? new Response(gif, { headers: {
+        'Content-Type': 'image/gif', Expires: 'invalid', 'Retry-After': '7200'
+      } })
+      : new Response(gif, { headers: { 'Content-Type': 'image/gif' } });
+  }, () => now, { directory });
+  await assert.rejects(client(), /invalid Expires or Retry-After/);
+  now += 7_199_999;
+  await assert.rejects(client(), /cooldown/);
+  assert.equal(calls, 1);
+  now++;
+  assert.deepEqual((await client()).image, gif);
+  assert.equal(calls, 2);
+});

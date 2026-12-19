@@ -69,6 +69,54 @@ test('venter efter et fejlsvar og genoptager derefter MET-forespørgsler', async
   assert.equal(calls, 2);
 });
 
+test('fejl-cooldown overholder både Retry-After og Expires efter genstart', async (t) => {
+  const directory = await createCacheDirectory(t);
+  let now = 1_000_000;
+  let calls = 0;
+  const fetchImpl = async () => {
+    calls++;
+    return calls === 1
+      ? new Response('', {
+        status: 429,
+        headers: {
+          'Retry-After': new Date(now + 7_200_000).toUTCString(),
+          Expires: new Date(now + 3_600_000).toUTCString()
+        }
+      })
+      : Response.json({ ok: true });
+  };
+  const url = new URL('https://api.met.no/weatherapi/subseasonal/1.0/complete');
+  await assert.rejects(createMetClient(fetchImpl, () => now, { directory })(url), /HTTP 429/);
+  const restarted = createMetClient(fetchImpl, () => now, { directory });
+  now += 7_199_999;
+  await assert.rejects(restarted(url), /cooldown/);
+  assert.equal(calls, 1);
+  now++;
+  assert.deepEqual(await restarted(url), { ok: true });
+  assert.equal(calls, 2);
+});
+
+test('ugyldige cacheheaders giver en eksplicit fejl og mindst 30 minutters cooldown', async (t) => {
+  const directory = await createCacheDirectory(t);
+  let now = 1_000_000;
+  let calls = 0;
+  const fetchImpl = async () => {
+    calls++;
+    return calls === 1
+      ? Response.json({ value: 42 }, { headers: { Expires: 'invalid', 'Retry-After': 'invalid' } })
+      : Response.json({ value: 7 });
+  };
+  const url = new URL('https://api.met.no/weatherapi/locationforecast/2.0/complete');
+  await assert.rejects(createMetClient(fetchImpl, () => now, { directory })(url), /invalid Expires or Retry-After/);
+  const restarted = createMetClient(fetchImpl, () => now, { directory });
+  now += 1_799_999;
+  await assert.rejects(restarted(url), /cooldown/);
+  assert.equal(calls, 1);
+  now++;
+  assert.deepEqual(await restarted(url), { value: 7 });
+  assert.equal(calls, 2);
+});
+
 test('genbruger ikke en gammel Last-Modified efter et nyt svar uden headeren', async (t) => {
   let now = 0;
   const directory = await createCacheDirectory(t);
@@ -153,6 +201,45 @@ test('importerer eksisterende JSON-cache til SQLite uden ekstra leverandørkald'
   } finally {
     db.close();
   }
+  assert.equal(calls, 0);
+});
+
+test('importerer den anden agents cooldown og bevarer svaret til genvalidering', async (t) => {
+  const directory = await createCacheDirectory(t);
+  const url = new URL('https://api.met.no/weatherapi/locationforecast/2.0/complete?lat=55.0&lon=12.0');
+  const key = createHash('sha256').update(url.toString()).digest('hex');
+  await writeFile(path.join(directory, `${key}.json`), JSON.stringify({
+    version: 1, url: url.toString(), state: 'cooldown', retryAt: 2_000_000,
+    hasPrevious: true, previousPayload: { value: 42 },
+    previousLastModified: 'Sat, 19 Dec 2026 12:00:00 GMT'
+  }));
+  let now = 1_999_999;
+  let calls = 0;
+  const client = createMetClient(async (_url, options) => {
+    calls++;
+    assert.equal(options.headers['If-Modified-Since'], 'Sat, 19 Dec 2026 12:00:00 GMT');
+    return new Response(null, { status: 304 });
+  }, () => now, { directory });
+  await assert.rejects(client(url), /cooldown/);
+  assert.equal(calls, 0);
+  now++;
+  assert.deepEqual(await client(url), { value: 42 });
+  assert.equal(calls, 1);
+});
+
+test('bevarer en importeret blokeret tilstand til administratorgennemgang', async (t) => {
+  const directory = await createCacheDirectory(t);
+  const url = new URL('https://api.met.no/weatherapi/locationforecast/2.0/complete');
+  const key = createHash('sha256').update(url.toString()).digest('hex');
+  await writeFile(path.join(directory, `${key}.json`), JSON.stringify({
+    version: 1, url: url.toString(), state: 'blocked', blockedAt: 1_000_000
+  }));
+  let calls = 0;
+  const client = createMetClient(async () => {
+    calls++;
+    return Response.json({ value: 1 });
+  }, () => 10_000_000, { directory });
+  await assert.rejects(client(url), /legacy blocked state/);
   assert.equal(calls, 0);
 });
 
