@@ -1,5 +1,5 @@
 export const climateMapIds = Object.freeze([
-  '601', '212', '101', '112', '122', '201', '401', '301', '302', '305', '371', '504', '680'
+  '601', '212', '101', '112', '122', '201', '401', '301', '302', '305', '371', '504', '680', '906'
 ]);
 
 export function getClimateMaps(date = new Date()) {
@@ -13,7 +13,7 @@ export function getClimateMaps(date = new Date()) {
   const names = [
     'Nedbør', 'Tørkeindeks', 'Middeltemperatur', 'Maksimumtemperatur', 'Minimumtemperatur',
     'Luftfugtighed', 'Lufttryk', 'Middelvind', 'Højeste middelvind', 'Højeste vindstød',
-    'Vindretning', 'Solskin', 'Lyn'
+    'Vindretning', 'Solskin', 'Lyn', 'DMI-kort 906'
   ];
 
   return {

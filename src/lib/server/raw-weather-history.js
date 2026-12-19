@@ -1,4 +1,4 @@
-import { mkdir, open } from 'node:fs/promises';
+import { access, mkdir, open } from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
@@ -176,6 +176,39 @@ export function createRawWeatherHistory({ directory = path.resolve('.env.forecas
     });
   }
 
+  // Request-only reader: never creates directories/tables, prunes, or snapshots.
+  // Include every archived page and distinct fetch, not only latest(base key).
+  async function listActualSnapshots({ source, resources, start, end }) {
+    if (!['dmi-observation', 'dmi-climate'].includes(source) ||
+        !Array.isArray(resources) || !resources.length) throw new TypeError('Invalid actual resources');
+    for (const { base, compact } of resources) {
+      identifier(base, 'resource');
+      identifier(compact, 'resource');
+    }
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start > end) {
+      throw new TypeError('Invalid actual time range');
+    }
+    const databasePath = path.join(root, 'history.sqlite');
+    try { await access(databasePath); }
+    catch (error) {
+      if (error.code === 'ENOENT') return [];
+      throw error;
+    }
+    const db = new DatabaseSync(databasePath, { readOnly: true });
+    try {
+      db.exec('PRAGMA busy_timeout = 10000');
+      if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'raw_weather_snapshots'").get()) return [];
+      const matches = resources.map(() => '(resource = ? OR resource GLOB ? OR resource GLOB ?)').join(' OR ');
+      const args = resources.flatMap(({ base, compact }) => [base, `${base}-offset-[0-9]*`, `${compact}-[0-9A-Za-z]*`]);
+      return db.prepare(`SELECT DISTINCT resource, source_fetched_at AS fetchedAt, payload_json AS payloadJson
+        FROM raw_weather_snapshots WHERE source = ? AND city IS NULL AND (${matches})
+          AND archived_at >= ? AND archived_at <= ?
+          AND julianday(source_fetched_at) >= julianday(?) AND julianday(source_fetched_at) <= julianday(?)
+        ORDER BY source_fetched_at, resource, payload_json`)
+        .all(source, ...args, end - RETENTION_MS, end, new Date(start).toISOString(), new Date(end).toISOString());
+    } finally { db.close(); }
+  }
+
   async function cleanup() {
     const cutoff = archiveTime().getTime() - RETENTION_MS;
     return withDatabase((db) => ({
@@ -247,7 +280,7 @@ export function createRawWeatherHistory({ directory = path.resolve('.env.forecas
     });
   }
 
-  return { save, list, latest, cleanup, snapshotLatest, nextDmiMapLocation };
+  return { save, list, latest, listActualSnapshots, cleanup, snapshotLatest, nextDmiMapLocation };
 }
 
 export const rawWeatherHistory = createRawWeatherHistory();

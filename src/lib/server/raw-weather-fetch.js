@@ -95,6 +95,19 @@ function identity(input, strict = false) {
   } else if (hostname === 'api.rainviewer.com' && pathname === '/public/weather-maps.json') {
     source = 'rainviewer';
     resource = 'timeline';
+  } else if (hostname === 'opendataapi.dmi.dk' &&
+      /^\/v2\/(metObs|oceanObs)\/collections\/station\/items$/.test(pathname)) {
+    const type = pathname.split('/')[2];
+    if (params.getAll('status').length !== 1 || params.get('status') !== 'Active' ||
+        params.getAll('datetime').length !== 1 || !Number.isFinite(Date.parse(params.get('datetime')))) return undefined;
+    const offsets = params.getAll('offset');
+    if (offsets.length > 1 || (offsets.length && !/^\d+$/.test(offsets[0]))) {
+      throw new Error('Invalid DMI station metadata page offset');
+    }
+    const offset = offsets.length ? Number(offsets[0]) : 0;
+    if (!Number.isSafeInteger(offset)) throw new Error('Invalid DMI station metadata page offset');
+    source = 'dmi-station-metadata';
+    resource = `${type === 'metObs' ? 'met' : 'ocean'}-station${offset ? `-offset-${offset}` : ''}`;
   } else if (hostname === 'opendataapi.dmi.dk' && pathname === '/v2/metObs/collections/observation/items') {
     const station = params.get('stationId');
     const parameter = params.get('parameterId');

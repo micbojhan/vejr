@@ -8,6 +8,7 @@ test('bruger den danske dato til alle DMI-dagskort ved årsskiftet', () => {
   assert.equal(climate.date, '2027-01-01');
   assert.deepEqual(climate.maps.map((map) => map.id), climateMapIds);
   assert.equal(climate.maps[0].url, 'https://www.dmi.dk/fileadmin/tkdata/KlGridDK/grid_maps/day/601/interpolated_1/2027/01/20270101.png');
+  assert.equal(climate.maps.find((map) => map.id === '906').url, 'https://www.dmi.dk/fileadmin/tkdata/KlGridDK/grid_maps/day/906/interpolated_1/2027/01/20270101.png');
   assert.ok(climate.maps.every((map) => map.url.endsWith('/2027/01/20270101.png')));
 });
 
