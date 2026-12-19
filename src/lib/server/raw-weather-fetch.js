@@ -92,6 +92,19 @@ function identity(input, strict = false) {
     if (!safePart(station) || !safePart(parameter) || `observation-${station}-${parameter}`.length > 64) return undefined;
     source = 'dmi-observation';
     resource = `observation-${station}-${parameter}`;
+    const offsets = params.getAll('offset');
+    if (offsets.length > 1 || (offsets.length && !/^\d+$/.test(offsets[0]))) {
+      throw new Error('Invalid DMI observation page offset');
+    }
+    const offset = offsets.length ? Number(offsets[0]) : 0;
+    if (!Number.isSafeInteger(offset)) throw new Error('Invalid DMI observation page offset');
+    if (offset > 0) {
+      const pageResource = `${resource}-offset-${offset}`;
+      resource = pageResource.length <= 64
+        ? pageResource
+        : `p-${station}-${parameter}-${compactOffset(offset)}`;
+      if (resource.length > 64) throw new Error('Invalid DMI observation page identity');
+    }
   } else if (hostname === 'opendataapi.dmi.dk' && pathname === '/v2/climateData/collections/municipalityValue/items') {
     const municipality = params.get('municipalityId');
     const parameter = params.get('parameterId');

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createObservationClient, fetchWeather } from '../src/lib/server/weather.js';
+import { createObservationClient, fetchMetForecast, fetchWeather } from '../src/lib/server/weather.js';
 import { runWithLiveWeather } from '../src/lib/server/raw-weather-fetch.js';
 
 function response(data, status = 200) {
@@ -146,6 +146,40 @@ test('udvider prognosen til 50 punkter uden at ændre de første 24 eller hente 
   assert.deepEqual(result.forecastExtended[25], expected(25));
   assert.deepEqual(result.forecastExtended[49], expected(49));
   assert.deepEqual(result.dailyForecast.at(-1), { date: '2027-03-29', minimum: 46, maximum: 54 });
+});
+
+test('giver indsamleren hele MET-prognosen uden at udvide visningens plot', async () => {
+  const start = Date.parse('2027-03-27T00:00:00Z');
+  const timeseries = Array.from({ length: 60 }, (_, index) => ({
+    time: new Date(start + index * 3_600_000).toISOString(),
+    data: { instant: { details: { air_temperature: index } } }
+  }));
+  const result = await fetchMetForecast(async () => ({ properties: { timeseries } }),
+    { lat: 56, lon: 10 }, { includeAll: true });
+  assert.equal(result.forecast.length, 24);
+  assert.equal(result.forecastExtended.length, 50);
+  assert.equal(result.forecastAll.length, 60);
+  assert.equal(result.forecastAll.at(-1).temperature, 59);
+});
+
+test('henter alle sider med stationsmålinger og beholder den nyeste værdi', async () => {
+  const offsets = [];
+  const waits = [];
+  const client = createObservationClient(async (url) => {
+    if (url.searchParams.get('parameterId') !== 'temp_dry') return response({ features: [] });
+    const offset = Number(url.searchParams.get('offset') ?? 0);
+    offsets.push(offset);
+    const features = offset < 2 ? [{ properties: {
+      stationId: '06072', parameterId: 'temp_dry', value: 10 - offset, observed: '2026-12-19T13:00:00Z'
+    } }] : [];
+    return response({ features, links: [{ rel: 'next' }] });
+  });
+  const result = await runWithLiveWeather(() => client('06072', {
+    wait: async (delay) => waits.push(delay), spacing: 1000, random: () => 0
+  }));
+  assert.deepEqual(offsets, [0, 1, 2]);
+  assert.equal(result.observations.temp_dry.value, 10);
+  assert.equal(waits.length, 9);
 });
 
 test('rapporterer fejl separat når begge datakilder fejler', async () => {

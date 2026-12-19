@@ -369,6 +369,25 @@ test('climate pages retain distinct bounded identities without archiving query c
   assert.ok(longResources.every((resource) => resource.startsWith('p-')));
 });
 
+test('archives observation pages separately and rejects ambiguous offsets', async () => {
+  const records = [];
+  const wrapped = createArchivedWeatherFetch({
+    fetchImpl: async () => new Response('{}'),
+    archive: { save: async (record) => records.push(record) }
+  });
+  const base = 'https://opendataapi.dmi.dk/v2/metObs/collections/observation/items?stationId=06072&parameterId=temp_dry';
+  await runWithLiveWeather(async () => {
+    await wrapped(base);
+    await wrapped(`${base}&offset=1000`);
+    for (const offset of ['-1', '1e3', '9007199254740992', '1&offset=2']) {
+      await assert.rejects(wrapped(`${base}&offset=${offset}`), /Invalid DMI observation page offset/);
+    }
+  });
+  assert.deepEqual(records.map(({ resource }) => resource), [
+    'observation-06072-temp_dry', 'observation-06072-temp_dry-offset-1000'
+  ]);
+});
+
 test('rejects ambiguous or invalid climate offsets rather than archiving a wrong page', async () => {
   const records = [];
   const wrapped = createArchivedWeatherFetch({

@@ -1,3 +1,22 @@
+<script module>
+  export function validDmiFrames(frames) {
+    const validTime = (time) => Number.isSafeInteger(time) && time >= 0 && Number.isFinite(new Date(time).getTime());
+    return Array.isArray(frames) && frames.every((frame, index) => {
+      if (!frame || !validTime(frame.time) || typeof frame.capturedAt !== 'string' ||
+        !Number.isFinite(Date.parse(frame.capturedAt)) ||
+        (index > 0 && frame.time < frames[index - 1].time)) return false;
+      if (frame.kind === 'observation') {
+        return frame.url === `/api/dmi-radar-frames/${frame.time}`;
+      }
+      if (frame.kind === 'forecast') {
+        return validTime(frame.referenceTime) &&
+          frame.url === `/api/dmi-radar-frames/forecast-${frame.referenceTime}-${frame.time}`;
+      }
+      return false;
+    });
+  }
+</script>
+
 <script>
   import { onMount } from 'svelte';
   import { dev } from '$app/environment';
@@ -34,6 +53,7 @@
   const displayDmiFrameTime = (milliseconds) => new Date(milliseconds).toLocaleString('da-DK', {
     timeZone: 'Europe/Copenhagen', weekday: 'short', hour: '2-digit', minute: '2-digit'
   });
+  const dmiFrameLabel = (frame) => `${frame.kind === 'forecast' ? 'Fremskrivning (prognose)' : 'Observation'} – ${displayDmiFrameTime(frame.time)}`;
 
   function showFrame(nextIndex) {
     if (!timeline || !radarLayer) return;
@@ -86,13 +106,11 @@
       const response = await fetch('/api/dmi-radar-frames');
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
-      if (!Array.isArray(result.frames) || result.frames.some((frame) =>
-        !Number.isSafeInteger(frame?.time) || typeof frame?.capturedAt !== 'string' ||
-        typeof frame?.url !== 'string' || !/^\/api\/dmi-radar-frames\/\d+$/.test(frame.url)
-      )) throw new Error('DMI returnerede en ugyldig radartidslinje');
+      if (!validDmiFrames(result?.frames)) throw new Error('DMI returnerede en ugyldig radartidslinje');
       if (destroyed || document.hidden) return;
       dmiFrames = result.frames;
-      dmiFrameIndex = Math.max(0, dmiFrames.length - 1);
+      const lastObservation = dmiFrames.findLastIndex((frame) => frame.kind === 'observation');
+      dmiFrameIndex = lastObservation >= 0 ? lastObservation : Math.max(0, dmiFrames.length - 1);
       dmiFrameImageError = false;
       dmiFramesError = null;
       if (dmiFrames.length < 2) stopDmiAnimation();
@@ -231,19 +249,23 @@
   <div class="comparison">
     <article>
       <h4>DMI – dansk radar</h4>
+      <p class="note">Tidslinjen viser observationer og eventuelle fremskrivninger. Fremskrivning er en prognose, ikke en måling.</p>
       {#if dmiFramesError}
-        <p class="notice" role="status">DMI’s historiske radarkort kunne ikke hentes.</p>
+        <p class="notice" role="status">DMI’s radartidslinje kunne ikke hentes.</p>
       {:else if dmiFrames.length}
-        <img src={dmiFrames[dmiFrameIndex].url} alt={`DMI-radar ${displayDmiFrameTime(dmiFrames[dmiFrameIndex].time)}`} loading="lazy" onerror={() => dmiFrameImageError = true} />
+        <img src={dmiFrames[dmiFrameIndex].url} alt={`DMI-radar: ${dmiFrameLabel(dmiFrames[dmiFrameIndex])}`} loading="lazy" onerror={() => dmiFrameImageError = true} />
         <div class="dmi-controls">
           <button onclick={toggleDmiAnimation} disabled={dmiFrames.length < 2}>{dmiPlaying ? 'Pause' : 'Afspil'}</button>
           <label for="dmi-radar-time">Tidspunkt</label>
-          <input id="dmi-radar-time" type="range" min="0" max={dmiFrames.length - 1} step="1" value={dmiFrameIndex} disabled={dmiFrames.length < 2} oninput={(event) => { stopDmiAnimation(); dmiFrameIndex = Number(event.currentTarget.value); dmiFrameImageError = false; }} />
-          <output for="dmi-radar-time">{displayDmiFrameTime(dmiFrames[dmiFrameIndex].time)}</output>
+          <input id="dmi-radar-time" type="range" min="0" max={dmiFrames.length - 1} step="1" value={dmiFrameIndex} aria-valuetext={dmiFrameLabel(dmiFrames[dmiFrameIndex])} disabled={dmiFrames.length < 2} oninput={(event) => { stopDmiAnimation(); dmiFrameIndex = Number(event.currentTarget.value); dmiFrameImageError = false; }} />
+          <output for="dmi-radar-time" aria-live="polite">{dmiFrameLabel(dmiFrames[dmiFrameIndex])}</output>
         </div>
+        {#if dmiFrames[dmiFrameIndex].kind === 'forecast'}
+          <p class="note">Prognosens referencetid: {displayDmiFrameTime(dmiFrames[dmiFrameIndex].referenceTime)}.</p>
+        {/if}
         {#if dmiFrameImageError}<p class="notice" role="status">DMI-radarbilledet kunne ikke vises.</p>{/if}
       {:else if dmiFramesLoading}
-        <p class="note" role="status">Henter arkiverede radarbilleder …</p>
+        <p class="note" role="status">Henter DMI-radarbilleder …</p>
       {:else}
         <p class="note" role="status">Der er endnu ikke arkiveret DMI-radarbilleder. Indsamlingen gemmer ét nyt billede cirka hvert 15. minut i 24 timer.</p>
       {/if}
@@ -256,7 +278,7 @@
       <a href={`https://www.yr.no/nb/kart/radar/2-${city.yrId}`}>Åbn radaren for {city.name} hos Yr</a>
     </article>
   </div>
-  <p class="note">DMI og MET Norways kort er separate visninger. De er ikke lagt oven i hinanden eller behandlet som uafhængige prognoser. <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>.</p>
+  <p class="note">DMI og MET Norways kort er separate visninger og er ikke lagt oven i hinanden. MET Norways animation viser observationer, ikke en prognose. <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>.</p>
   <p class="note"><a href="https://vejr.tv2.dk/radar-fra-dmi-nedboer-i-danmark-lige-nu">Radar hos TV 2 Vejr</a> · <a href="https://www.accuweather.com/da/dk/aarhus/124594/weather-radar/124594">Radar for Aarhus hos AccuWeather</a></p>
   <p class="note">Andre vejrkort åbnes separat og indgår ikke i dette radarlag: <a href="https://www.buienradar.nl/">Buienradar</a> · <a href="https://www.wetteronline.de/">WetterOnline</a> · <a href="https://www.meteo.be/">Belgiske RMI/KMI</a> · <a href="https://www.smhi.se/">SMHI</a>.</p>
 </section>

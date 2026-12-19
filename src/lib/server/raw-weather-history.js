@@ -216,7 +216,7 @@ export function createRawWeatherHistory({ directory = path.resolve('.env.forecas
             SELECT id, source, resource, city, source_fetched_at, ROW_NUMBER() OVER (
               PARTITION BY source, resource, city ORDER BY archived_at DESC, id DESC
             ) AS position
-            FROM raw_weather_snapshots WHERE archived_at < ? AND source != 'dmi-map'
+            FROM raw_weather_snapshots WHERE archived_at < ?
           ) AS candidate
           WHERE candidate.position = 1 AND NOT EXISTS (
             SELECT 1 FROM raw_weather_snapshots AS current

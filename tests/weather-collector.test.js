@@ -119,6 +119,17 @@ test('collects all active JSON weather resources and municipality observations',
   assert.equal(fixture.getPruned(), 2);
 });
 
+test('saves the full MET forecast rather than only the plotted points', async () => {
+  const fixture = fixtures();
+  const complete = [...points, { time: '2026-12-24T13:00:00Z', temperature: 7 }];
+  fixture.clients.fetchMetForecast = async () => ({
+    forecastExtended: points, forecastAll: complete, forecastUpdatedAt: forecast.retrievedAt
+  });
+  await createWeatherCollector(fixture.options).runOnce();
+  const met = fixture.saved.flatMap((entry) => entry.forecasts ?? []).find((entry) => entry.source === 'met');
+  assert.deepEqual(met.points, complete);
+});
+
 test('collects global sources for Hurghada without DMI or Nordic-only jobs', async () => {
   const fixture = fixtures();
   fixture.options.places = [cities.hurghada];
@@ -275,6 +286,54 @@ test('randomizes job order and spacing to spread requests', async () => {
   assert.ok(secondWaits.every((ms) => ms > 2_900 && ms < 3_000));
 });
 
+test('continues collecting other sources while a large radar series is downloading', async () => {
+  const fixture = fixtures();
+  fixture.options.mapEnabled = true;
+  fixture.options.mapSpacing = 0;
+  fixture.options.wait = async () => {};
+  fixture.options.mapClient = { area: async () => {}, capabilities: async () => {}, forecast: async () => {} };
+  fixture.options.nextMapLocation = async () => newDmiMapIds[0];
+  let release;
+  let otherStarted;
+  const other = new Promise((resolve) => { otherStarted = resolve; });
+  fixture.clients.collectDmiRadarFrame = () => new Promise((resolve) => { release = resolve; });
+  fixture.clients.fetchRadarTimeline = async () => { otherStarted(); };
+  const running = createWeatherCollector(fixture.options).runOnce();
+  await other;
+  assert.equal(typeof release, 'function');
+  release();
+  await running;
+});
+
+test('samples cached JSON every 15 minutes even while a collection round is running', async (t) => {
+  const fixture = fixtures();
+  const timers = [];
+  t.mock.method(globalThis, 'setTimeout', (callback, delay) => {
+    const timer = { callback, delay, unref() {} };
+    timers.push(timer);
+    return timer;
+  });
+  t.mock.method(globalThis, 'clearTimeout', () => {});
+  let release;
+  let started;
+  const startedPromise = new Promise((resolve) => { started = resolve; });
+  fixture.options.spacing = 1;
+  fixture.options.wait = () => new Promise((resolve) => { release = resolve; started(); });
+  let snapshots = 0;
+  fixture.options.snapshotCached = async () => { snapshots++; };
+  const collector = createWeatherCollector(fixture.options);
+  collector.start();
+  assert.equal(timers[1].delay, 15 * 60_000);
+  const collecting = timers[0].callback();
+  await startedPromise;
+  await timers[1].callback();
+  assert.equal(snapshots, 1);
+  assert.equal(timers[2].delay, 15 * 60_000);
+  collector.stop();
+  release();
+  await collecting;
+});
+
 test('stores all city forecasts and municipality observations in SQLite', async (t) => {
   const dir = await mkdtemp(path.resolve('.env.collector-test-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -389,6 +448,32 @@ test('collects DMI image frames through the persistent 15-minute collector coold
   assert.equal(imageCollections, 2);
 });
 
+test('preserves radar Retry-After across collection rounds', async (t) => {
+  const dir = await mkdtemp(path.resolve('.env.collector-dmi-retry-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const fixture = fixtures();
+  let time = Date.parse('2026-12-19T13:00:00Z');
+  let calls = 0;
+  fixture.clients.collectDmiRadarFrame = async (policy) => {
+    calls++;
+    policy.setMinimumDelay(60 * 60_000);
+    throw new Error('DMI HTTP 429');
+  };
+  const create = () => createWeatherCollector({
+    ...fixture.options, mapEnabled: true, mapSpacing: 0, wait: async () => {},
+    mapClient: { area: async () => {}, capabilities: async () => {}, forecast: async () => {} },
+    nextMapLocation: async () => newDmiMapIds[0],
+    cache: createDmiSiteCache({ directory: dir, now: () => time })
+  });
+  await create().runOnce();
+  time += 15 * 60_000;
+  await create().runOnce();
+  assert.equal(calls, 1);
+  time += 45 * 60_000;
+  await create().runOnce();
+  assert.equal(calls, 2);
+});
+
 test('rotates all new map locations across restarts, caches each resource and archives only actual responses', async (t) => {
   const dir = await mkdtemp(path.resolve('.env.collector-map-test-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -446,10 +531,11 @@ test('rotates all new map locations across restarts, caches each resource and ar
   assert.ok(forecasts.every((id) => newDmiMapIds.includes(id)));
   rows = await history.list({ source: 'dmi-map' });
   const beforeSnapshot = rows.length;
+  const resources = new Set(rows.map((row) => row.resource)).size;
   await history.save({ source: 'other', resource: 'forecast', fetchedAt: new Date(time).toISOString(), payload: { ok: true } });
   time += 16 * 60_000;
-  assert.equal((await history.snapshotLatest()).created, 1);
-  assert.equal((await history.list({ source: 'dmi-map' })).length, beforeSnapshot);
+  assert.equal((await history.snapshotLatest()).created, resources + 1);
+  assert.equal((await history.list({ source: 'dmi-map' })).length, beforeSnapshot + resources);
   assert.equal((await history.list({ source: 'other' })).length, 2);
   time += 31 * 24 * 60 * 60_000;
   await history.cleanup();

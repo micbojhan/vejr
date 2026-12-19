@@ -143,14 +143,15 @@ test('snapshots unchanged cached data once per UTC quarter-hour without changing
   await store.save({ ...base, city: null, payload: { global: true } });
   await store.save({ ...base, source: 'other', payload: { source: true } });
   await store.save({ ...base, resource: 'other', payload: { other: true } });
+  await store.save({ ...base, source: 'dmi-map', resource: 'forecast-123', payload: { all: [1, 2] } });
   assert.deepEqual(await store.snapshotLatest(), { created: 0 });
 
   time = Date.parse('2026-03-29T22:45:00Z');
-  assert.deepEqual(await store.snapshotLatest(), { created: 4 });
+  assert.deepEqual(await store.snapshotLatest(), { created: 5 });
   assert.deepEqual(await store.snapshotLatest(), { created: 0 });
   time = Date.parse('2026-03-29T23:15:00Z');
   await store.save({ ...base, resource: 'other', payload: { fresh: true } });
-  assert.deepEqual(await store.snapshotLatest(), { created: 3 });
+  assert.deepEqual(await store.snapshotLatest(), { created: 4 });
   assert.deepEqual(await store.snapshotLatest(), { created: 0 });
   const rows = await store.list();
   const city = rows.filter((row) => row.source === 's' && row.city === 'c' && row.resource === 'r');
@@ -161,9 +162,13 @@ test('snapshots unchanged cached data once per UTC quarter-hour without changing
   assert.equal(rows.filter((row) => row.city === null).length, 3);
   assert.equal(rows.filter((row) => row.source === 'other').length, 3);
   assert.equal(rows.filter((row) => row.resource === 'other').length, 3);
+  const map = rows.filter((row) => row.source === 'dmi-map');
+  assert.equal(map.length, 3);
+  assert.equal(map[2].fetchedAt, base.fetchedAt);
+  assert.deepEqual(JSON.parse(map[2].payloadJson), { all: [1, 2] });
 
   time = Date.parse('2026-03-30T00:00:00Z');
-  assert.deepEqual(await store.snapshotLatest(), { created: 4 });
+  assert.deepEqual(await store.snapshotLatest(), { created: 5 });
   const next = (await store.list({ source: 's', resource: 'r', city: 'c' })).at(-1);
   assert.equal(next.fetchedAt, base.fetchedAt);
   assert.deepEqual(JSON.parse(next.payloadJson), { version: 2 });

@@ -24,24 +24,37 @@ async function fetchJson(url, fetchImpl) {
   return response.json();
 }
 
-async function fetchObservation(parameterId, stationId, fetchImpl) {
+async function fetchObservation(parameterId, stationId, fetchImpl, { wait, spacing = 0, random = Math.random } = {}) {
   const url = new URL('https://opendataapi.dmi.dk/v2/metObs/collections/observation/items');
   const now = Date.now();
   url.search = new URLSearchParams({
     stationId,
     parameterId,
-    limit: '100',
+    limit: '1000',
     sortorder: 'observed,DESC',
     datetime: `${new Date(now - 24 * 60 * 60 * 1000).toISOString()}/${new Date(now).toISOString()}`
   });
 
-  const data = await fetchJson(url, fetchImpl);
-  if (!Array.isArray(data.features)) {
-    throw new Error('DMI returnerede et ugyldigt observationssvar');
+  let first;
+  let offset = 0;
+  for (let page = 0; page < 20; page++) {
+    if (page) {
+      if (wait && spacing > 0) await wait(spacing * (1 + random() * 2));
+      url.searchParams.set('offset', String(offset));
+    }
+    const data = await fetchJson(url, fetchImpl);
+    if (!Array.isArray(data.features) || data.features.length > 1000) {
+      throw new Error('DMI returnerede et ugyldigt observationssvar');
+    }
+    if (!page) first = data.features[0];
+    offset += data.features.length;
+    const hasNext = Array.isArray(data.links) && data.links.some((link) => link?.rel === 'next');
+    if (isObservationArchiveOnly() || !data.features.length || (!hasNext && data.features.length < 1000)) break;
+    if (page === 19) throw new Error('DMI-observationer overskred sidegrænsen');
   }
-  if (data.features.length === 0) return null;
+  if (!first) return null;
 
-  const properties = data.features[0].properties ?? {};
+  const properties = first.properties ?? {};
   if (properties.stationId !== stationId ||
       (properties.parameterId != null && properties.parameterId !== parameterId)) {
     throw new Error('DMI returnerede en observation for en anden station eller parameter');
@@ -59,7 +72,7 @@ async function fetchObservation(parameterId, stationId, fetchImpl) {
   };
 }
 
-export async function fetchMetForecast(getJson, city) {
+export async function fetchMetForecast(getJson, city, { includeAll = false } = {}) {
   const url = new URL('https://api.met.no/weatherapi/locationforecast/2.0/complete');
   url.search = new URLSearchParams({ lat: String(city.lat), lon: String(city.lon) });
   const data = await getJson(url);
@@ -68,7 +81,7 @@ export async function fetchMetForecast(getJson, city) {
     throw new Error('MET Norway returnerede et ugyldigt prognosesvar');
   }
 
-  const forecastExtended = timeseries.filter((series) => series.time != null).slice(0, 50).map((series) => {
+  const forecastAll = timeseries.filter((series) => series.time != null).map((series) => {
     const details = series.data?.instant?.details ?? {};
     const nextHour = series.data?.next_1_hours?.details ?? {};
     return {
@@ -109,8 +122,9 @@ export async function fetchMetForecast(getJson, city) {
   }
 
   return {
-    forecast: forecastExtended.slice(0, 24),
-    forecastExtended,
+    forecast: forecastAll.slice(0, 24),
+    forecastExtended: forecastAll.slice(0, 50),
+    ...(includeAll ? { forecastAll } : {}),
     dailyForecast: [...days.values()].slice(0, 10),
     forecastUpdatedAt: data.properties.meta?.updated_at ?? null
   };
@@ -123,7 +137,7 @@ async function fetchObservations(fetchImpl, stationId = '06072', { wait, spacing
     for (const [index, parameterId] of observationParameters.entries()) {
       if (index && wait && spacing > 0) await wait(spacing * (1 + random() * 2));
       try {
-        observations[parameterId] = await fetchObservation(parameterId, stationId, fetchImpl);
+        observations[parameterId] = await fetchObservation(parameterId, stationId, fetchImpl, { wait, spacing, random });
       } catch (error) {
         errors[parameterId] = error.message;
       }

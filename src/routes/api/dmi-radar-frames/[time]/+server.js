@@ -1,13 +1,19 @@
 import { dmiRadarFrameStore } from '../../../../lib/server/dmi-radar-frames.js';
 
 export async function GET({ params }) {
-  if (!/^\d{1,15}$/.test(params.time)) {
+  const observation = /^\d{1,15}$/.test(params.time) ? Number(params.time) : null;
+  const forecast = /^forecast-(\d{1,15})-(\d{1,15})$/.exec(params.time);
+  const referenceTime = forecast ? Number(forecast[1]) : null;
+  const forecastTime = forecast ? Number(forecast[2]) : null;
+  if ((observation === null && !forecast) ||
+      (observation !== null && !Number.isSafeInteger(observation)) ||
+      (forecast && (!Number.isSafeInteger(referenceTime) || !Number.isSafeInteger(forecastTime)))) {
     return new Response('Ugyldigt tidspunkt.', { status: 400 });
   }
-  const time = Number(params.time);
-  if (!Number.isSafeInteger(time)) return new Response('Ugyldigt tidspunkt.', { status: 400 });
   try {
-    const image = await dmiRadarFrameStore.get(time);
+    const image = forecast
+      ? await dmiRadarFrameStore.getForecast(forecastTime, referenceTime)
+      : await dmiRadarFrameStore.get(observation);
     if (!image) return new Response('Radarbilledet findes ikke længere.', { status: 404 });
     return new Response(image, {
       headers: {

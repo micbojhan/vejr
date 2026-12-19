@@ -39,7 +39,7 @@ export function createWeatherCollector({
     collectDmiMapImages, collectDmiClimateMaps,
     collectDmiRadarFrame,
     fetchRadarTimeline,
-    fetchMetForecast: (city) => fetchMetForecast(fetchMetJson, city)
+    fetchMetForecast: (city) => fetchMetForecast(fetchMetJson, city, { includeAll: true })
   },
   save = recordHistory,
   prune = async () => {
@@ -64,6 +64,15 @@ export function createWeatherCollector({
   let running = false;
   let stopped = false;
   let timer;
+  let snapshotTimer;
+
+  async function saveCachedSnapshot() {
+    try {
+      await snapshotCached();
+    } catch (error) {
+      logger.error('Kunne ikke gemme cachet vejrhistorik:', error);
+    }
+  }
 
   async function saveData(city, data) {
     const failures = await save({ city: city.id, ...data });
@@ -85,7 +94,7 @@ export function createWeatherCollector({
   async function collectMet(city) {
     const forecast = await clients.fetchMetForecast(city);
     await saveForecast(city, 'met', {
-      points: forecast.forecastExtended, issuedAt: forecast.forecastUpdatedAt
+      points: forecast.forecastAll ?? forecast.forecastExtended, issuedAt: forecast.forecastUpdatedAt
     });
   }
 
@@ -177,7 +186,7 @@ export function createWeatherCollector({
     try {
       const result = await cache(key, async (policy) => {
         policy.setMinimumDelay(minimumJobInterval);
-        await run();
+        await run(policy);
         return { saved: true };
       });
       if (result.error) logger.error(`Vejrindsamling ${key}: ${result.error}`);
@@ -215,7 +224,7 @@ export function createWeatherCollector({
       if (hasDmiPlaces && mapEnabled) {
         scheduled.push(['collector-dmi-map-images', () => clients.collectDmiMapImages(), true]);
         scheduled.push(['collector-dmi-climate-maps', () => clients.collectDmiClimateMaps(), true]);
-        scheduled.push(['collector-dmi-radar-frame', () => clients.collectDmiRadarFrame(), true]);
+        scheduled.push(['collector-dmi-radar-frame', (policy) => clients.collectDmiRadarFrame(policy), true]);
         for (const [index, area] of dmiMapAreas.entries()) {
           scheduled.push([`collector-dmi-map-area-${index + 1}`, () => mapClient.area(area), true]);
         }
@@ -241,20 +250,25 @@ export function createWeatherCollector({
         const index = Math.floor(random() * (i + 1));
         [scheduled[i], scheduled[index]] = [scheduled[index], scheduled[i]];
       }
-      for (const [key, run, mapJob, direct] of scheduled) {
-        if (stopped) return true;
-        const delay = mapJob ? Math.max(spacing, mapSpacing) : spacing;
+      const radarIndex = scheduled.findIndex(([key]) => key === 'collector-dmi-radar-frame');
+      const radar = radarIndex < 0 ? undefined : scheduled.splice(radarIndex, 1)[0];
+      const radarRun = radar ? (async () => {
+        const delay = Math.max(spacing, mapSpacing);
         if (delay > 0) await wait(delay * (1 + random() * 2));
-        if (stopped) return true;
-        await runWithLiveWeather(() => direct ? run() : runJob(key, run));
-      }
-      if (!stopped && places.length) {
-        try {
-          await snapshotCached();
-        } catch (error) {
-          logger.error('Kunne ikke gemme cachet vejrhistorik:', error);
+        if (!stopped) await runWithLiveWeather(() => runJob(radar[0], radar[1]));
+      })().catch((error) => logger.error('Vejrindsamling radar kunne ikke gennemføres:', error)) : undefined;
+      try {
+        for (const [key, run, mapJob, direct] of scheduled) {
+          if (stopped) break;
+          const delay = mapJob ? Math.max(spacing, mapSpacing) : spacing;
+          if (delay > 0) await wait(delay * (1 + random() * 2));
+          if (stopped) break;
+          await runWithLiveWeather(() => direct ? run() : runJob(key, run));
         }
+      } finally {
+        await radarRun;
       }
+      if (!stopped && places.length) await saveCachedSnapshot();
       return true;
     } finally {
       running = false;
@@ -280,12 +294,26 @@ export function createWeatherCollector({
     }
     timer = setTimeout(cycle, 0);
     timer.unref();
+    if (places.length) {
+      const snapshotCycle = async () => {
+        snapshotTimer = undefined;
+        await saveCachedSnapshot();
+        if (!stopped) {
+          snapshotTimer = setTimeout(snapshotCycle, interval);
+          snapshotTimer.unref();
+        }
+      };
+      snapshotTimer = setTimeout(snapshotCycle, interval);
+      snapshotTimer.unref();
+    }
   }
 
   function stop() {
     stopped = true;
     if (timer !== undefined) clearTimeout(timer);
+    if (snapshotTimer !== undefined) clearTimeout(snapshotTimer);
     timer = undefined;
+    snapshotTimer = undefined;
   }
 
   return { runOnce, start, stop };

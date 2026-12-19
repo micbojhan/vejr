@@ -8,40 +8,66 @@ import { createDmiCapabilitiesClient, getDmiCapabilities } from './dmi-capabilit
 const serviceUrl = 'https://www.dmi.dk/ZoombareKort/map';
 const frameRetention = 24 * 60 * 60 * 1000;
 const maxSourceAge = 60 * 60 * 1000;
+const maxForecastAge = 30 * 60 * 1000;
 const maxImageBytes = 2 * 1024 * 1024;
 const bbox = '-130000,-3860000,220000,-3570000';
 
-function validDate(value, name) {
-  if (typeof value !== 'string' || !Number.isFinite(Date.parse(value))) {
-    throw new TypeError(`Invalid ${name}`);
-  }
-  return value;
-}
-
-function parseRadarFrameTime(xml, now) {
+function parseRadarFrames(xml, now) {
   const parsed = new XMLParser({ ignoreAttributes: false }).parse(xml);
   const layers = parsed.WMT_MS_Capabilities?.Capability?.Layer?.Layer;
-  const findLayer = (items) => {
+  const findLayer = (items, name) => {
     for (const layer of Array.isArray(items) ? items : [items]) {
       if (!layer) continue;
-      if (layer.Name === 'prectype') return layer;
-      const nested = findLayer(layer.Layer);
+      if (layer.Name === name) return layer;
+      const nested = findLayer(layer.Layer, name);
       if (nested) return nested;
     }
     return undefined;
   };
-  const layer = findLayer(layers);
-  const extents = Array.isArray(layer?.Extent) ? layer.Extent : [layer?.Extent];
-  const timeExtent = extents.find((extent) => extent?.['@_name'] === 'time');
-  const availableTimes = typeof timeExtent?.['#text'] === 'string'
-    ? timeExtent['#text'].split(',')
-    : [];
-  const latest = availableTimes
-    .map((time) => ({ time: time.trim(), value: Date.parse(time.trim()) }))
-    .filter(({ value }) => Number.isFinite(value) && value <= now && now - value <= maxSourceAge)
-    .sort((a, b) => b.value - a.value)[0];
-  if (!latest) throw new Error('DMI mangler et aktuelt observationstidspunkt for radarkortet');
-  return latest;
+  function extents(name) {
+    const value = findLayer(layers, name)?.Extent;
+    return Array.isArray(value) ? value : [value];
+  }
+  function times(items) {
+    const value = items.find((extent) => extent?.['@_name'] === 'time')?.['#text'];
+    if (typeof value !== 'string') throw new Error('DMI mangler tidspunkter for radarkortet');
+    const entries = value.split(',').map((item) => {
+      const time = item.trim();
+      const value = Date.parse(time);
+      if (!Number.isFinite(value)) throw new Error('DMI returnerede ugyldige radartidspunkter');
+      return { time, value };
+    });
+    return [...new Map(entries.map((entry) => [entry.value, entry])).values()]
+      .sort((a, b) => a.value - b.value);
+  }
+
+  const result = { observations: [], forecast: [], errors: [] };
+  try {
+    const observed = times(extents('prectype')).filter((item) => item.value <= now);
+    const latest = observed.at(-1);
+    if (!latest || now - latest.value > maxSourceAge) {
+      throw new Error('DMI mangler et aktuelt observationstidspunkt for radarkortet');
+    }
+    result.observations = observed;
+  } catch (error) {
+    result.errors.push(`observation: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  try {
+    const forecastExtents = extents('nowcast_radar');
+    const reference = forecastExtents.find((extent) => extent?.['@_name'] === 'reference_time')?.['@_default'];
+    const referenceTime = Date.parse(reference);
+    if (!Number.isFinite(referenceTime) || referenceTime > now || now - referenceTime > maxForecastAge) {
+      throw new Error('DMI mangler en aktuel radarfremskrivning');
+    }
+    const forecast = times(forecastExtents).filter((item) => item.value >= referenceTime);
+    if (!forecast.length) throw new Error('DMI mangler fremtidige radartidspunkter');
+    result.forecast = forecast;
+    result.reference = reference;
+    result.referenceTime = referenceTime;
+  } catch (error) {
+    result.errors.push(`fremskrivning: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  return result;
 }
 
 function validatePng(image) {
@@ -89,6 +115,15 @@ export function createDmiRadarFrameStore({ directory = path.resolve('.env.dmi-ra
         );
         CREATE INDEX IF NOT EXISTS dmi_radar_frames_captured_at
           ON dmi_radar_frames(captured_at);
+        CREATE TABLE IF NOT EXISTS dmi_radar_forecast_frames (
+          reference_time INTEGER NOT NULL,
+          source_time INTEGER NOT NULL,
+          captured_at INTEGER NOT NULL,
+          image BLOB NOT NULL,
+          PRIMARY KEY (reference_time, source_time)
+        );
+        CREATE INDEX IF NOT EXISTS dmi_radar_forecast_frames_captured_at
+          ON dmi_radar_forecast_frames(captured_at);
       `);
       return callback(db);
     } finally {
@@ -103,7 +138,8 @@ export function createDmiRadarFrameStore({ directory = path.resolve('.env.dmi-ra
   }
 
   function deleteExpired(db, cutoff) {
-    const deleted = Number(db.prepare('DELETE FROM dmi_radar_frames WHERE captured_at < ?').run(cutoff).changes);
+    const deleted = Number(db.prepare('DELETE FROM dmi_radar_frames WHERE captured_at < ?').run(cutoff).changes) +
+      Number(db.prepare('DELETE FROM dmi_radar_forecast_frames WHERE captured_at < ?').run(cutoff).changes);
     if (deleted) db.exec('PRAGMA incremental_vacuum');
     return deleted;
   }
@@ -130,16 +166,34 @@ export function createDmiRadarFrameStore({ directory = path.resolve('.env.dmi-ra
   }
 
   async function listRecent() {
-    const cutoff = currentTime() - frameRetention;
+    const now = currentTime();
+    const cutoff = now - frameRetention;
     return withDatabase((db) => {
       deleteExpired(db, cutoff);
       const rows = db.prepare(`SELECT source_time, captured_at FROM dmi_radar_frames
         WHERE captured_at >= ? ORDER BY source_time`).all(cutoff);
-      return rows.map((row) => ({
+      const observations = rows.map((row) => ({
         time: row.source_time,
         capturedAt: new Date(row.captured_at).toISOString(),
+        kind: 'observation',
         url: `/api/dmi-radar-frames/${row.source_time}`
       }));
+      const forecastRows = db.prepare(`SELECT source_time, reference_time, captured_at FROM (
+        SELECT source_time, reference_time, captured_at,
+          ROW_NUMBER() OVER (PARTITION BY source_time ORDER BY reference_time DESC) AS position
+        FROM dmi_radar_forecast_frames
+        WHERE source_time > ? AND reference_time <= ? AND reference_time >= ?
+          AND captured_at >= ?
+      ) WHERE position = 1 ORDER BY source_time`)
+        .all(now, now, now - maxForecastAge, cutoff);
+      const forecasts = forecastRows.map((row) => ({
+        time: row.source_time,
+        capturedAt: new Date(row.captured_at).toISOString(),
+        kind: 'forecast',
+        referenceTime: row.reference_time,
+        url: `/api/dmi-radar-frames/forecast-${row.reference_time}-${row.source_time}`
+      }));
+      return [...observations, ...forecasts];
     });
   }
 
@@ -164,50 +218,117 @@ export function createDmiRadarFrameStore({ directory = path.resolve('.env.dmi-ra
     });
   }
 
-  return { save, listRecent, get, has, cleanup };
+  async function saveForecast({ time, referenceTime, capturedAt = currentTime(), image } = {}) {
+    if (!Number.isSafeInteger(time) || time < 0 || !Number.isSafeInteger(referenceTime) ||
+        referenceTime < 0 || time < referenceTime) throw new TypeError('Invalid forecast time');
+    const archiveTime = currentTime();
+    if (!Number.isFinite(capturedAt) || capturedAt < archiveTime - frameRetention || capturedAt > archiveTime) {
+      throw new TypeError('Invalid capture time');
+    }
+    if (!(Buffer.isBuffer(image) || image instanceof Uint8Array)) throw new TypeError('Invalid frame image');
+    const bytes = validatePng(Buffer.from(image));
+    return withDatabase((db) => {
+      deleteExpired(db, archiveTime - frameRetention);
+      const inserted = Number(db.prepare(`INSERT OR IGNORE INTO dmi_radar_forecast_frames
+        (reference_time, source_time, captured_at, image) VALUES (?, ?, ?, ?)`)
+        .run(referenceTime, time, capturedAt, bytes).changes);
+      return { saved: inserted === 1 };
+    });
+  }
+
+  async function hasForecast(time, referenceTime) {
+    if (!Number.isSafeInteger(time) || time < 0 || !Number.isSafeInteger(referenceTime) || referenceTime < 0) return false;
+    const cutoff = currentTime() - frameRetention;
+    return withDatabase((db) => {
+      deleteExpired(db, cutoff);
+      return Boolean(db.prepare(`SELECT 1 FROM dmi_radar_forecast_frames
+        WHERE source_time = ? AND reference_time = ? AND captured_at >= ?`).get(time, referenceTime, cutoff));
+    });
+  }
+
+  async function getForecast(time, referenceTime) {
+    if (!Number.isSafeInteger(time) || time < 0 || !Number.isSafeInteger(referenceTime) || referenceTime < 0) return null;
+    const cutoff = currentTime() - frameRetention;
+    return withDatabase((db) => {
+      deleteExpired(db, cutoff);
+      const row = db.prepare(`SELECT image FROM dmi_radar_forecast_frames
+        WHERE source_time = ? AND reference_time = ? AND captured_at >= ?`).get(time, referenceTime, cutoff);
+      return row ? Buffer.from(row.image) : null;
+    });
+  }
+
+  return { save, listRecent, get, has, saveForecast, hasForecast, getForecast, cleanup };
 }
 
 export function createDmiRadarFrameCollector({
   fetchImpl = (...args) => fetch(...args),
   store = dmiRadarFrameStore,
   getCapabilities = createDmiCapabilitiesClient({ fetchImpl }),
-  now = Date.now
+  now = Date.now,
+  wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)),
+  random = Math.random,
+  spacing = 5_000
 } = {}) {
-  return async function collectDmiRadarFrame() {
+  return async function collectDmiRadarFrame(policy) {
     await store.cleanup();
     const { xml } = await getCapabilities();
     if (typeof xml !== 'string') throw new Error('DMI WMS capabilities er utilgængelige');
-    const frame = parseRadarFrameTime(xml, now());
-    if (await store.has(frame.value)) return { saved: false, time: frame.value, duplicate: true };
-    const url = new URL(serviceUrl);
-    url.search = new URLSearchParams({
-      SERVICE: 'WMS',
-      VERSION: '1.1.1',
-      REQUEST: 'GetMap',
-      FORMAT: 'image/png',
-      TRANSPARENT: 'false',
-      TIME: frame.time,
-      LAYERS: 'prectype',
-      WIDTH: '512',
-      HEIGHT: '512',
-      SRS: 'EPSG:3575',
-      BBOX: bbox
-    });
-    const response = await fetchImpl(url, {
-      headers: { Accept: 'image/png' },
-      signal: AbortSignal.timeout(10_000)
-    });
-    const contentLength = Number(response.headers.get('content-length'));
-    if (!response.ok || !response.headers.get('content-type')?.toLowerCase().startsWith('image/png') ||
-        (Number.isFinite(contentLength) && contentLength > maxImageBytes)) {
-      throw new Error(`DMI returnerede ikke et gyldigt radarbillede (HTTP ${response.status})`);
+    const { observations, forecast, reference, referenceTime, errors } = parseRadarFrames(xml, now());
+    const frames = [
+      ...forecast.map((frame) => ({ ...frame, kind: 'forecast' })),
+      ...observations.reverse().map((frame) => ({ ...frame, kind: 'observation' }))
+    ];
+    let attempts = 0;
+    let saved = 0;
+    const failures = [...errors];
+    for (const frame of frames) {
+      let throttled = false;
+      try {
+        const exists = frame.kind === 'observation'
+          ? await store.has(frame.value)
+          : await store.hasForecast(frame.value, referenceTime);
+        if (exists) continue;
+        if (attempts > 0) await wait(spacing * (1 + random() * 2));
+        attempts++;
+        const url = new URL(serviceUrl);
+        url.search = new URLSearchParams({
+          SERVICE: 'WMS', VERSION: '1.1.1', REQUEST: 'GetMap', FORMAT: 'image/png',
+          TRANSPARENT: 'false', TIME: frame.time,
+          ...(frame.kind === 'forecast' ? { REFERENCE_TIME: reference } : {}),
+          LAYERS: frame.kind === 'forecast' ? 'nowcast_radar' : 'prectype',
+          WIDTH: '512', HEIGHT: '512', SRS: 'EPSG:3575', BBOX: bbox
+        });
+        const response = await fetchImpl(url, {
+          headers: { Accept: 'image/png' },
+          signal: AbortSignal.timeout(10_000)
+        });
+        if (response.status === 429 || response.status === 503) {
+          throttled = true;
+          const retryAfter = response.headers.get('retry-after');
+          if (retryAfter && /^\d+$/.test(retryAfter)) {
+            policy?.setMinimumDelay(Number(retryAfter) * 1000);
+          } else if (retryAfter && Number.isFinite(Date.parse(retryAfter))) {
+            policy?.setExpiresAt(Date.parse(retryAfter));
+          }
+          throw new Error(`DMI afviste radarforespørgslen midlertidigt (HTTP ${response.status})`);
+        }
+        const contentLength = Number(response.headers.get('content-length'));
+        if (!response.ok || !response.headers.get('content-type')?.toLowerCase().startsWith('image/png') ||
+            (Number.isFinite(contentLength) && contentLength > maxImageBytes)) {
+          throw new Error(`DMI returnerede ikke et gyldigt radarbillede (HTTP ${response.status})`);
+        }
+        const image = validatePng(Buffer.from(await response.arrayBuffer()));
+        const result = frame.kind === 'observation'
+          ? await store.save({ time: frame.value, capturedAt: now(), image })
+          : await store.saveForecast({ time: frame.value, referenceTime, capturedAt: now(), image });
+        if (result.saved) saved++;
+      } catch (error) {
+        failures.push(`${frame.kind} ${frame.time}: ${error instanceof Error ? error.message : String(error)}`);
+        if (throttled) break;
+      }
     }
-    const image = validatePng(Buffer.from(await response.arrayBuffer()));
-    if (Date.parse(frame.time) <= now() - frameRetention) {
-      throw new Error('DMI’s radarbillede er for gammelt til at blive arkiveret');
-    }
-    const result = await store.save({ time: frame.value, capturedAt: now(), image });
-    return { ...result, time: frame.value };
+    if (failures.length) throw new AggregateError(failures.map((message) => new Error(message)), failures.join('; '));
+    return { saved, attempts };
   };
 }
 
