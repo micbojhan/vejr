@@ -234,7 +234,7 @@ test('collects each station once independently of cities and persists separate s
   assert.deepEqual(records.map((entry) => entry.observations[0].source).sort(),
     Object.keys(stations).map((id) => id === '06072' ? 'dmi-odum-06072' : `dmi-station-${id}`).sort());
   await collector.runOnce();
-  assert.equal(fixture.calls.filter(([name]) => name === 'station').length, 7);
+  assert.equal(fixture.calls.filter(([name]) => name === 'station').length, Object.keys(stations).length);
 });
 
 test('persists partial observations and enforces station cooldown after errors across restarts', async (t) => {

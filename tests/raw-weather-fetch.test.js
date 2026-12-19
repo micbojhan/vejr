@@ -17,6 +17,40 @@ import { fetchRadarTimeline } from '../src/lib/server/rainviewer.js';
 
 const fetchedAt = '2026-12-19T12:34:56.000Z';
 
+test('station metadata archive identities separate observation type and page', async () => {
+  const saved = [];
+  const wrapped = createArchivedWeatherFetch({
+    archive: { save: async (record) => saved.push(record) },
+    archiveOnly: () => false,
+    now: () => Date.parse(fetchedAt),
+    fetchImpl: async () => Response.json({ full: ['payload'] })
+  });
+  const base = (type) => `https://opendataapi.dmi.dk/v2/${type}/collections/station/items?status=Active&limit=1000&datetime=${encodeURIComponent(fetchedAt)}`;
+  for (const url of [base('metObs'), `${base('metObs')}&offset=2`, base('oceanObs'), `${base('oceanObs')}&offset=2`]) {
+    await wrapped(url);
+  }
+  assert.deepEqual(saved.map(({ source, resource }) => [source, resource]), [
+    ['dmi-station-metadata', 'met-station'],
+    ['dmi-station-metadata', 'met-station-offset-2'],
+    ['dmi-station-metadata', 'ocean-station'],
+    ['dmi-station-metadata', 'ocean-station-offset-2']
+  ]);
+  assert.deepEqual(saved[0].payload, { full: ['payload'] });
+  for (const offset of ['', '-1', '1e3', '9007199254740992', '1&offset=2']) {
+    await assert.rejects(wrapped(`${base('metObs')}&offset=${offset}`), /Invalid DMI station metadata page offset/);
+  }
+  const archived = createArchivedWeatherFetch({
+    archiveOnly: () => true,
+    archive: { latest: async (details) => ({ fetchedAt, payloadJson: JSON.stringify(details) }) },
+    fetchImpl: async () => { throw new Error('network called'); }
+  });
+  assert.equal((await (await archived(`${base('oceanObs')}&offset=2`)).json()).resource, 'ocean-station-offset-2');
+  for (const url of [base('metObs').replace('Active', 'Inactive'), `${base('metObs')}&offset=1&offset=2`,
+    `${base('metObs')}&stationId=123`, base('metObs').replace('limit=1000', 'limit=10')]) {
+    assert.equal((await archived(url)).status, 503);
+  }
+});
+
 test('archives all station parameters separately and serves them without live requests in production', async (t) => {
   const dir = await mkdtemp(path.resolve('.env.station-archive-test-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
