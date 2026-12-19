@@ -22,7 +22,7 @@ test('centered window is exactly twelve elapsed hours each way and half-open', (
 test('new centered windows and local yesterday and today have the requested boundaries', () => {
   const now = Date.parse('2026-10-25T23:30:00Z');
   const periods = buildForecastPeriods(options([], now));
-  for (const [period, hours] of [[periods.centered18, 18], [periods.centered24, 24]]) {
+  for (const [period, hours] of [[periods.centered3, 3], [periods.centered18, 18], [periods.centered24, 24]]) {
     assert.equal(period.start, iso(now - hours * hour));
     assert.equal(period.end, iso(now + hours * hour));
   }

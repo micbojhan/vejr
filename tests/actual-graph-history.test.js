@@ -203,7 +203,7 @@ test('route matches page defaults and explicit station selection; municipality n
 });
 
 test('uses the exact twelve-hour UTC window at ten-minute precision across midnight and DST', async () => {
-  for (const clock of ['2026-03-29T04:00:00Z', '2026-10-25T04:30:00Z', '2026-12-20T00:30:00Z']) {
+  for (const clock of ['2026-03-29T04:00:00Z', '2026-10-25T04:30:00Z', '2026-12-20T00:33:00Z']) {
     const end = Date.parse(clock);
     const start = Math.ceil((end - 12 * 3_600_000) / 600_000) * 600_000;
     const history = { listActualSnapshots: async (query) => {

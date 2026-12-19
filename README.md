@@ -24,6 +24,8 @@ npm start
 
 ### Docker på MeLE
 
+Se også [Docker-manualen til agenter](docs/docker-manual.md) for krav, konfiguration og drift.
+
 Kopiér projektet til serveren, og kør i projektmappen:
 
 ```sh
@@ -201,7 +203,7 @@ De komplette JSON-svar, som faktisk modtages fra tjenesterne, gemmes i tabellen 
 
 DMI's radar-, satellit-, lufttryks- og døgnkortbilleder gemmes separat i `.env.dmi-radar-frames` og `.env.dmi-map-images` i højst ét døgn plus tiden til næste oprydning. Radar-, satellit- og lufttryksbilleder kan afspilles enkeltvis i browseren; døgnkortene vises som dagsbilleder. Radarindsamleren henter alle aktuelle tidspunkter, som DMI oplyser for observationer og fremskrivning, også uden for 90-minuttersvinduet. Billederne hentes ét ad gangen med tilfældige pauser på 5–15 sekunder, og allerede gemte billeder fra samme tidspunkt og prognosekørsel genbruges. Radaren indsamles sideløbende med de øvrige job, så en lang billedserie ikke blokerer dem; en hel runde venter dog på begge dele. En indsamling forsøges tidligst 15 minutter efter den forrige, også ved fejl; første indsamling kan tage lang tid. Ved HTTP 429 eller 503 stoppes billedhentningen, og et eventuelt `Retry-After` overholdes. Fremskrivninger med et mere end 30 minutter gammelt udgivelsestidspunkt vises ikke, og manglende billeder kan give huller. Satellit og lufttryk hentes højst én gang pr. runde; døgnkort genforsøges tidligst efter seks timer, hvis de ikke er tilgængelige. RainViewer- og OpenStreetMap-fliser arkiveres ikke.
 
-Rå snapshots, herunder vejrkortets JSON og metadata, slettes 30 dage efter arkivering. Da et komplet svar kan indeholde tidligere observationer, kan observationernes egne datoer være ældre end arkivdatoen. En rå kopi ændres ikke efterfølgende; den eksisterende bearbejdede historik nedenfor fjerner derimod gamle observations- og prognosepunkter. Beregn pladsforbruget og overvåg diskpladsen: komplette svar for flere dage og byer fylder væsentligt mere end de bearbejdede snapshots.
+Rå snapshots, herunder vejrkortets JSON og metadata, slettes 30 dage efter arkivering. , kan observationernes egne datoer være ældre end arkivdatoen. En rå kopi ændres ikke efterfølgende; den eksisterende bearbejdede historik nedenfor fjerner derimod gamle observations- og prognosepunkter. Beregn pladsforbruget og overvåg diskpladsen: komplette svar for flere dage og byer fylder væsentligt mere end de bearbejdede snapshots.
 
 Vejrkortets vedhæftede forespørgsler omfatter områdeafgrænsningerne `7/52.9/59.0/3.9/16.6`, `9/55.5/57.0/8.5/11.5` og `9/55.5/57.1/8.2/11.2`, WMS-metadata og 147 forskellige sted-id'er; gentagne URL'er og id'er tælles kun én gang. Tre stedprognoser dækkes allerede af byindsamlingen. De øvrige 144 steder indsamles med højst 20 pr. runde og tilfældige pauser; rækkefølgen huskes ved genstart, så en fuld gennemgang kræver mindst otte runder. Yderligere id'er opdages ikke automatisk.
 
@@ -224,6 +226,8 @@ Råarkivet bruges under udvikling og er grundlag for senere analyse; ved normal 
 - Sol og lyn: `bright_sunshine`, `no_lightning_strikes`.
 
 Stationsklimaværdier hentes ved bagudindlæsning med `https://opendataapi.dmi.dk/v2/climateData/collections/stationValue/items?stationId={station-id}&parameterId={parameter-id}&datetime={fra}/{til}&sortorder=from,DESC&limit=20000`. Parametrene er `min_temp`, `mean_temp`, `max_temp_w_date`, `mean_relative_hum`, `max_wind_speed_10min`, `max_wind_speed_3sec`, `mean_wind_dir` og `acc_precip`. Svarene gemmes som rå data og vises ikke som stationens ti-minutters observationer.
+
+De oplyste adresser indeholdt også Danmarks Miljøportals `https://vandah.miljoeportal.dk/api/water-levels?stationId=02001038&from={fra}&to={til}`. Det er ikke et DMI-endpoint og indsamles ikke; vandstand er ikke integreret i vejrhistorikkens grafer.
 
 De observerede tidsopløsninger og eksempler på tilhørende `datetime`-intervaller i UTC var:
 
@@ -292,6 +296,8 @@ Disse adresser supplerer mønstrene ovenfor. De er oplyst som eksempler og er ik
 | URL / mønster | Formål | Eksempel |
 | --- | --- | --- |
 | `https://www.dmi.dk/dmidk_byvejrWS/rest/json/Danmark/DK/land` | Landsdata. | [Danmark](https://www.dmi.dk/dmidk_byvejrWS/rest/json/Danmark/DK/land) |
+| `https://www.dmi.dk/NinJo2DmiDk/ninjo2dmidk?cmd=obj&wmo={stations-id}` | Oplyst stationsressource, ikke indsamlet. | [Ødum](https://www.dmi.dk/NinJo2DmiDk/ninjo2dmidk?cmd=obj&wmo=06072) |
+| `https://www.dmi.dk/NinJo2DmiDk/ninjo2dmidk?cmd=obj&south={syd}&north={nord}&west={vest}&east={øst}` | Oplyst områderessource, ikke indsamlet. | [Danmark](https://www.dmi.dk/NinJo2DmiDk/ninjo2dmidk?cmd=obj&south=54.1&north=57.9&west=5.5&east=17.9) |
 | `https://www.dmi.dk/NinJo2DmiDk/ninjo2dmidk?cmd=llj&lon={lon}&lat={lat}&hrs={timer}` | Prognose for koordinater. | [10,23° øst, 56,16° nord, 24 timer](https://www.dmi.dk/NinJo2DmiDk/ninjo2dmidk?cmd=llj&lon=10.23&lat=56.16&hrs=24) |
 | `https://www.dmi.dk/dmidk_byvejrWS/rest/location/area/{zoom}/{syd}/{nord}/{vest}/{øst}` | Steder inden for et kortudsnit. | [Oplyst Danmark-udsnit](https://www.dmi.dk/dmidk_byvejrWS/rest/location/area/7/52.8/59.1/5.4/18.1) |
 | `https://www.dmi.dk/dmidk_byvejrWS/rest/texts.json/{id}` | Vejrtekster for et sted. | [Silkeborg](https://www.dmi.dk/dmidk_byvejrWS/rest/texts.json/2614030) · [Aarhus](https://www.dmi.dk/dmidk_byvejrWS/rest/texts.json/2624652) |
