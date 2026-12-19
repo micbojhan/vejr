@@ -1,9 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, open, readFile, rename, rm, rmdir } from 'node:fs/promises';
+import { mkdir, open, readFile, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 
 const pause = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 const maxDate = 8.64e15;
+const interruptedCooldown = 30 * 60 * 1000;
 
 function retryAfterAt(value, currentTime) {
   const retryAfter = value?.trim();
@@ -40,24 +42,34 @@ export function createMetCacheStore({
   async function run(url, load) {
     const key = createHash('sha256').update(url).digest('hex');
     await mkdir(directory, { recursive: true, mode: 0o700 });
-    const lock = path.join(directory, `${key}.lock`);
     const file = path.join(directory, `${key}.json`);
-    let acquired = false;
-    for (let attempt = 0; attempt < 300; attempt++) {
-      try {
-        await mkdir(lock, { mode: 0o700 });
-        acquired = true;
-        break;
-      } catch (error) {
-        if (error.code !== 'EEXIST') throw error;
-        await pause(100);
-      }
-    }
-    if (!acquired) {
-      throw new Error('MET cache lock unavailable; an interrupted request or failed cache write may need administrator attention');
+    const legacyLock = path.join(directory, `${key}.lock`);
+    try {
+      await stat(legacyLock);
+      throw new Error('MET cache has a legacy lock; stop older processes and investigate it before removing it');
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
     }
 
-    let release = true;
+    const lock = new DatabaseSync(path.join(directory, `${key}.lock.sqlite`));
+    let acquired = false;
+    try {
+      for (let attempt = 0; attempt < 300; attempt++) {
+        try {
+          lock.exec('BEGIN IMMEDIATE');
+          acquired = true;
+          break;
+        } catch (error) {
+          if (error.code !== 'ERR_SQLITE_ERROR' || (error.errcode & 255) !== 5) throw error;
+          await pause(100);
+        }
+      }
+      if (!acquired) throw new Error('MET cache lock unavailable after 30 seconds');
+    } catch (error) {
+      lock.close();
+      throw error;
+    }
+
     async function write(record) {
       const temporary = path.join(directory, `${key}.${randomUUID()}.new`);
       let handle;
@@ -90,40 +102,47 @@ export function createMetCacheStore({
           throw new Error('MET cache is invalid; refusing an upstream request');
         }
         if (previous.state === 'in-progress') {
-          if (!Number.isFinite(previous.startedAt)) {
+          if (!Number.isFinite(previous.startedAt) ||
+              (previous.notBefore !== undefined && !Number.isFinite(previous.notBefore))) {
             throw new Error('MET cache is invalid; refusing an upstream request');
           }
-          throw new Error('MET cache contains an interrupted request with unknown upstream deadlines; administrator review is required');
+          const retryAt = Math.max(previous.startedAt + interruptedCooldown, previous.notBefore ?? 0);
+          if (now() < retryAt) {
+            throw new Error(`MET cache interrupted request cooldown is active until ${new Date(Math.min(retryAt, maxDate)).toISOString()}`);
+          }
+          previous = undefined;
         }
-        if (previous.state === 'cooldown') {
+        if (previous?.state === 'cooldown') {
           if (!Number.isFinite(previous.retryAt)) {
             throw new Error('MET cache is invalid; refusing an upstream request');
           }
           if (now() < previous.retryAt) {
             throw new Error(`MET cache cooldown is active until ${new Date(Math.min(previous.retryAt, maxDate)).toISOString()}`);
           }
-        } else if (previous.state === undefined || previous.state === 'success') {
+          previous = undefined;
+        } else if (previous && (previous.state === undefined || previous.state === 'success')) {
           if (!Number.isFinite(previous.expiresAt) ||
               !(previous.lastModified === null || typeof previous.lastModified === 'string') ||
               !Object.hasOwn(previous, 'payload')) {
             throw new Error('MET cache is invalid; refusing an upstream request');
           }
           if (now() < previous.expiresAt) return previous;
-        } else {
+        } else if (previous) {
           throw new Error('MET cache is invalid; refusing an upstream request');
         }
       }
 
-      release = false;
-      await write({ version: 1, url, state: 'in-progress', startedAt: now() });
+      const startedAt = now();
+      await write({ version: 1, url, state: 'in-progress', startedAt });
 
       let failureDeadline = 0;
       const policy = {
-        observeResponse(headers) {
+        async observeResponse(headers) {
           const expires = Date.parse(headers.get('Expires') ?? '');
           const retryAfter = retryAfterAt(headers.get('Retry-After'), now());
           if (!Number.isNaN(expires)) failureDeadline = Math.max(failureDeadline, expires);
           failureDeadline = Math.max(failureDeadline, retryAfter);
+          await write({ version: 1, url, state: 'in-progress', startedAt, notBefore: failureDeadline });
         }
       };
 
@@ -136,20 +155,22 @@ export function createMetCacheStore({
         }
         const record = { ...updated, version: 1, url, state: 'success' };
         await write(record);
-        release = true;
         return record;
       } catch (error) {
         const retryAt = Math.max(now() + failureCooldown, failureDeadline);
         try {
           await write({ version: 1, url, state: 'cooldown', retryAt });
-          release = true;
         } catch (cacheError) {
           throw new Error('MET failure cooldown could not be persisted; refusing further upstream requests', { cause: cacheError });
         }
         throw error;
       }
     } finally {
-      if (release) await rmdir(lock);
+      try {
+        lock.exec('ROLLBACK');
+      } finally {
+        lock.close();
+      }
     }
   }
 

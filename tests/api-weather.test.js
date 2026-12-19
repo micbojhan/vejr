@@ -114,8 +114,10 @@ test('returns archived measurements when MET fails, and separate errors when bot
   });
   process.env.NODE_ENV = 'production';
   let dmiNetwork = 0;
+  let metNetwork = 0;
   globalThis.fetch = async (url) => {
     if (url.hostname === 'opendataapi.dmi.dk') dmiNetwork++;
+    if (url.hostname === 'api.met.no') metNetwork++;
     return new Response('', { status: 503 });
   };
   let available = true;
@@ -145,7 +147,8 @@ test('returns archived measurements when MET fails, and separate errors when bot
   const data = await failed.json();
   assert.deepEqual(data.observations, {});
   assert.equal(data.updatedAt, null);
-  assert.match(data.forecastError, /HTTP 503/);
+  assert.match(data.forecastError, /cooldown/);
   assert.match(data.observationError, /kunne ikke hentes/);
   assert.equal(dmiNetwork, 0);
+  assert.equal(metNetwork, 1);
 });

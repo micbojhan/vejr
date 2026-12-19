@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { once } from 'node:events';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
 import { createMetClient } from '../src/lib/server/met.js';
+import { createMetCacheStore } from '../src/lib/server/met-cache-store.js';
 
 async function createCacheDirectory(t) {
   const directory = await mkdtemp(path.resolve('.env.met-cache-test-'));
@@ -46,17 +49,21 @@ test('overholder udløbstid, deler samtidige kald og genvaliderer med Last-Modif
   assert.equal(requests.length, 3);
 });
 
-test('cacher ikke et fejlsvar', async (t) => {
+test('venter efter et fejlsvar og genoptager derefter MET-forespørgsler', async (t) => {
   const directory = await createCacheDirectory(t);
+  let now = 0;
   let calls = 0;
   const getJson = createMetClient(async () => {
     calls++;
     return calls === 1
       ? new Response('', { status: 503 })
       : new Response(JSON.stringify({ ok: true }));
-  }, undefined, { directory });
+  }, () => now, { directory });
   const url = new URL('https://api.met.no/weatherapi/subseasonal/1.0/complete');
   await assert.rejects(getJson(url), /HTTP 503/);
+  await assert.rejects(getJson(url), /cooldown/);
+  assert.equal(calls, 1);
+  now += 1_800_000;
   assert.deepEqual(await getJson(url), { ok: true });
   assert.equal(calls, 2);
 });
@@ -158,4 +165,70 @@ test('afviser en beskadiget persistent cache uden at omgå den med et leverandø
 
   await assert.rejects(client(url), /MET cache is unreadable/);
   assert.equal(calls, 0);
+});
+
+test('genoptager et afbrudt kald efter 30 minutter uden kendt udløbstid', async (t) => {
+  const directory = await createCacheDirectory(t);
+  const url = 'https://api.met.no/weatherapi/locationforecast/2.0/complete';
+  const key = createHash('sha256').update(url).digest('hex');
+  await writeFile(path.join(directory, `${key}.json`), JSON.stringify({
+    version: 1, url, state: 'in-progress', startedAt: 1_000_000
+  }));
+  let now = 2_799_999;
+  let calls = 0;
+  const get = createMetCacheStore({ directory, now: () => now });
+  const load = async () => {
+    calls++;
+    return { payload: 42, expiresAt: now + 60_000, lastModified: null };
+  };
+  await assert.rejects(get(url, load), /interrupted request cooldown/);
+  assert.equal(calls, 0);
+  now++;
+  assert.equal((await get(url, load)).payload, 42);
+  assert.equal(calls, 1);
+});
+
+test('frigiver låsen ved procesnedbrud og overholder gemt Expires før nyt kald', async (t) => {
+  const directory = await createCacheDirectory(t);
+  const url = 'https://api.met.no/weatherapi/locationforecast/2.0/complete';
+  const moduleUrl = new URL('../src/lib/server/met-cache-store.js', import.meta.url).href;
+  const script = `
+    import { createMetCacheStore } from ${JSON.stringify(moduleUrl)};
+    const get = createMetCacheStore({ directory: process.argv[1], now: () => 1_000_000 });
+    await get(${JSON.stringify(url)}, async (_previous, policy) => {
+      await policy.observeResponse(new Headers({ Expires: new Date(4_600_000).toUTCString() }));
+      process.stdout.write('ready\\n');
+      setInterval(() => {}, 1000);
+      await new Promise(() => {});
+    });
+  `;
+  const child = spawn(process.execPath, ['--input-type=module', '--eval', script, directory], {
+    stdio: ['ignore', 'pipe', 'pipe']
+  });
+  t.after(() => {
+    if (child.exitCode === null && child.signalCode === null) child.kill();
+  });
+  const exit = once(child, 'exit');
+  await Promise.race([
+    once(child.stdout, 'data'),
+    exit.then(([code]) => { throw new Error(`child exited before acquiring lock: ${code}`); })
+  ]);
+
+  let now = 2_800_000;
+  let calls = 0;
+  const get = createMetCacheStore({ directory, now: () => now });
+  const load = async () => {
+    calls++;
+    return { payload: 42, expiresAt: now + 60_000, lastModified: null };
+  };
+  const pending = get(url, load);
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  assert.equal(calls, 0);
+  child.kill();
+  await exit;
+  await assert.rejects(pending, /interrupted request cooldown/);
+  assert.equal(calls, 0);
+  now = 4_600_000;
+  assert.equal((await get(url, load)).payload, 42);
+  assert.equal(calls, 1);
 });

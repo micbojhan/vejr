@@ -13,7 +13,7 @@ export function createNordicRadarClient(fetchImpl = fetch, now = () => Date.now(
       const headers = { Accept: 'image/gif', 'User-Agent': userAgent };
       if (previous?.lastModified) headers['If-Modified-Since'] = previous.lastModified;
       const response = await fetchImpl(url, { headers, signal: AbortSignal.timeout(20000) });
-      observeResponse(response.headers);
+      await observeResponse(response.headers);
       if (response.status !== 304 && !response.ok) throw new Error(`MET Norway svarede med HTTP ${response.status}`);
       if (response.status === 304 && !previous) throw new Error('MET Norway returnerede 304 uden et cachet billede');
       if (response.status === 203) console.warn('MET Norway angiver, at radar-API’et er forældet');

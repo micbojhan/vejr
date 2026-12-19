@@ -48,17 +48,21 @@ test('deler radarens persistente cache efter genstart og genvaliderer ved Expire
   assert.equal(requests.length, 3);
 });
 
-test('cacher ikke et ugyldigt radarsvar', async (t) => {
+test('genoptager radar efter et ugyldigt svar og cooldown', async (t) => {
   const directory = await createCacheDirectory(t);
+  let now = 0;
   let calls = 0;
   const client = createNordicRadarClient(async () => {
     calls++;
     return calls === 1
       ? new Response('not a gif', { headers: { 'Content-Type': 'image/gif' } })
       : new Response(gif, { headers: { 'Content-Type': 'image/gif' } });
-  }, undefined, { directory });
+  }, () => now, { directory });
 
   await assert.rejects(client(), /ugyldigt GIF-radarbillede/);
+  await assert.rejects(client(), /cooldown/);
+  assert.equal(calls, 1);
+  now += 300_000;
   assert.deepEqual((await client()).image, gif);
   assert.equal(calls, 2);
 });

@@ -21,7 +21,7 @@ export function createMetClient(fetchImpl = fetch, now = () => Date.now(), { dir
         headers,
         signal: AbortSignal.timeout(20_000)
       });
-      observeResponse(response.headers);
+      await observeResponse(response.headers);
       if (!response.ok && response.status !== 304) {
         throw new Error(`${url.host} svarede med HTTP ${response.status}`);
       }
