@@ -35,6 +35,22 @@ function createClient(fetchImpl, now) {
   return createRainAlertClient(fetchImpl, now, { getCapabilities });
 }
 
+test('udvikling læser capabilities fra arkivet uden netværkskald og rapporterer manglende arkiv', async () => {
+  let requests = 0;
+  const snapshot = { payloadJson: JSON.stringify({ xml: capabilities() }), fetchedAt: reference };
+  const options = {
+    archiveOnly: () => true,
+    fetchImpl: async () => { requests++; throw new Error('unexpected network call'); },
+    archive: { latest: async () => snapshot }
+  };
+  const client = createDmiCapabilitiesClient(options);
+  assert.deepEqual(await client(), { xml: capabilities(), fetchedAt: reference });
+  assert.equal(requests, 0);
+  const missing = createDmiCapabilitiesClient({ ...options, archive: { latest: async () => null } });
+  await assert.rejects(missing(), /archive is unavailable/);
+  assert.equal(requests, 0);
+});
+
 test('genkender DMI-nedbørsfarve uden at forveksle havfarven med nedbør', () => {
   assert.equal(containsRain(dry), false);
   assert.equal(containsRain(wet), true);

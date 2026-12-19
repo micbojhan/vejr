@@ -344,7 +344,7 @@
     {/if}
   </p>
   {#if dev}
-    <p class="dev-notice" role="status">Udviklingstilstand: Prognoserne kommer fra gemte databasedata og kan være forældede. Automatisk indsamling sker separat.</p>
+    <p class="archive-notice" role="status">Prognoserne kommer fra gemte databasedata og kan være forældede. Automatisk indsamling sker separat.</p>
   {/if}
   <Navigation {city} {station} {selectedStation} />
 </header>
@@ -500,11 +500,7 @@
 
     <article class="card full">
       <div class="card-header"><h2>Meteogram</h2><small>Yr / Norsk Meteorologisk Institutt</small></div>
-      {#if dev}
-        <p class="card-body" role="status">Yrs meteogram er ikke tilgængeligt i udviklingstilstand.</p>
-      {:else}
-        <img class="weather-image" src={`https://www.yr.no/nb/innhold/2-${city.yrId}/meteogram.svg`} alt={`Meteogram for ${city.name}`} />
-      {/if}
+      <img class="weather-image" src={`https://www.yr.no/nb/innhold/2-${city.yrId}/meteogram.svg`} alt={`Meteogram for ${city.name}`} />
       <div class="card-body links">
         <a href={`https://www.yr.no/nb/v%C3%A6rvarsel/daglig-tabell/2-${city.yrId}`}>Se hele vejrudsigten for {city.name} hos Yr</a>
         {#if city.id === 'aarhus'}
@@ -554,7 +550,7 @@
   h1, h2, h3, p { margin-top: 0; }
   h1 { margin-bottom: .25rem; }
   header p { color: var(--muted); }
-  header .dev-notice { color: #ffd78c; font-size: .9rem; }
+  header .archive-notice { color: #ffd78c; font-size: .9rem; }
   main { max-width: 1160px; margin: 0 auto; padding: 0 1.25rem 3rem; }
   .grid { display: grid; grid-template-columns: repeat(12, 1fr); gap: 1rem; }
   .card { grid-column: span 4; min-width: 0; overflow: hidden; border: 1px solid var(--border); border-radius: 14px; background: rgba(16, 29, 47, .96); box-shadow: 0 14px 38px rgba(0, 0, 0, .18); }

@@ -19,7 +19,6 @@
 
 <script>
   import { onMount } from 'svelte';
-  import { dev } from '$app/environment';
   import 'leaflet/dist/leaflet.css';
 
   let { city } = $props();
@@ -154,10 +153,6 @@
       if (initializing || map || document.hidden) return;
       initializing = true;
       try {
-        if (dev) {
-          await loadTimeline();
-          return;
-        }
         const module = await import('leaflet');
         if (destroyed || document.hidden) return;
         leaflet = module.default;
@@ -208,7 +203,7 @@
     loadDmiFrames();
     const timer = setInterval(() => {
       loadDmiFrames();
-      if (dev || map) loadTimeline();
+      if (map) loadTimeline();
     }, 10 * 60 * 1000);
     document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
@@ -226,9 +221,6 @@
   <h2 id="radar-overview-title">Nedbørsradar – Danmark og Europa</h2>
   <p>Se nedbøren bevæge sig mod Danmark på et samlet europæisk radarkort. Kortet viser <strong>tidligere observationer</strong>, ikke en prognose.</p>
   <p class="note">RainViewer samler radarer fra flere lande og angiver blandt andre DMI, Meteorologisk institutt og tyske DWD som kilder. Dækningen kan variere; mørke områder angiver manglende radardækning. Kortets tidspunkt er billedets genereringstid, ikke nødvendigvis måletiden for alle radarer.</p>
-  {#if dev}
-    <p class="notice" role="status">RainViewers radarkort og baggrundskortet er ikke tilgængelige i udviklingstilstand.</p>
-  {:else}
   <div class="radar-map" bind:this={mapElement} role="region" aria-label={`Europæisk radarkort med ${city.name} markeret`}></div>
   <div class="controls">
     <button onclick={toggleAnimation} disabled={!timeline}>{playing ? 'Pause' : 'Afspil'}</button>
@@ -243,8 +235,6 @@
   {#if coverageError}<p class="notice" role="status">Dækningslaget kunne ikke hentes; det er ukendt, hvor radarerne dækker.</p>{/if}
   {#if baseMapError}<p class="notice" role="status">Baggrundskortet kunne ikke hentes.</p>{/if}
   <p class="note">Radarkort: <a href="https://www.rainviewer.com/">RainViewer</a> · Baggrundskort: <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>. <a href="https://www.rainviewer.com/sources.html">Se RainViewers datakilder</a>.</p>
-  {/if}
-
   <h3>Sammenlign DMI og MET Norway / Yr</h3>
   <div class="comparison">
     <article>

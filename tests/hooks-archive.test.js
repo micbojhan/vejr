@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createServer } from 'vite';
 
-test('Vite development hooks block binary radar and unclassified external fetches', async (t) => {
+test('Vite development hooks permit radar endpoints but block unclassified external fetches', async (t) => {
   const server = await createServer({
     configFile: false,
     appType: 'custom',
@@ -14,21 +14,21 @@ test('Vite development hooks block binary radar and unclassified external fetche
     }]
   });
   t.after(() => server.close());
-  const { handle, handleFetch } = await server.ssrLoadModule('/src/hooks.server.js');
+  const { handle = ({ event, resolve }) => resolve(event), handleFetch } = await server.ssrLoadModule('/src/hooks.server.js');
   let calls = 0;
   const resolve = async () => { calls++; return new Response('normal'); };
   for (const pathname of ['/api/rain-alert', '/api/nordic-radar/']) {
     const response = await handle({ event: { url: new URL(`http://localhost${pathname}`) }, resolve });
-    assert.equal(response.status, 503);
-    assert.match((await response.json()).error, /unavailable/i);
+    assert.equal(response.status, 200);
+    assert.equal(await response.text(), 'normal');
   }
-  assert.equal(calls, 0);
+  assert.equal(calls, 2);
   const event = { url: new URL('http://localhost/') };
   const network = async () => { calls++; return new Response('network'); };
   const blocked = await handleFetch({ event, request: new Request('https://unclassified.example/data'), fetch: network });
   assert.equal(blocked.status, 503);
-  assert.equal(calls, 0);
+  assert.equal(calls, 2);
   const internal = await handleFetch({ event, request: new Request('http://localhost/api/weather'), fetch: network });
   assert.equal(await internal.text(), 'network');
-  assert.equal(calls, 1);
+  assert.equal(calls, 3);
 });
