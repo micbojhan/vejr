@@ -1,0 +1,73 @@
+# Docker-manual til Vejr
+
+Denne manual beskriver den eksisterende opsætning til en agent, der skal installere eller drive Vejr med Docker Compose. Kør kommandoerne fra projektets rodmappe. Kontrollér altid de aktuelle filer `compose.yaml` og `Dockerfile`, hvis manualen og opsætningen er blevet ændret uafhængigt af hinanden.
+
+## Krav og opbygning
+
+- En vært med Docker Engine, Docker Compose-pluginet og internetadgang til at hente baseimage, npm-pakker og vejrdata. Browseren skal desuden kunne tilgå visse eksterne kort- og billedtjenester.
+- Tilstrækkelig vedvarende diskplads. Rå vejrdata gemmes i 30 dage og kan fylde adskillige snese GB; SQLite-filen bliver ikke nødvendigvis mindre ved automatisk oprydning. Overvåg pladsforbruget.
+- `compose.yaml`, `Dockerfile`, `package.json`, `package-lock.json`, `vite.config.js` og `src/` skal være til stede i projektkopien.
+
+Compose starter én service, `weather`. Docker bygger SvelteKit-applikationen med Node.js 24 og starter dens Node-adapter på `0.0.0.0:3000` inde i containeren. Runtime-containeren kører som brugeren `node` (UID/GID 1000), med `/data` som arbejdsmappe og en navngiven volume monteret dér. En separat databasecontainer, PHP-server og cron-job er ikke en del af opsætningen. De ældre PHP-filer er ikke produktionsappen.
+
+Kør kun én instans af servicen, så den automatiske indsamling ikke duplikeres. Indsamlingen starter ved serverstart og fortsætter, selv om ingen har siden åben.
+
+## Start og kontrol
+
+```sh
+docker compose config
+docker compose up -d --build
+docker compose ps
+docker compose logs --tail=100 weather
+```
+
+Åbn `http://localhost:3000/` på Docker-værten. Standardbindingen er kun `127.0.0.1:3000` på værten; containerens port er altid 3000 i den eksisterende Compose-konfiguration. Hvis Docker-værten er en anden maskine, skal adgang ske via en reverse proxy, en sikker tunnel eller en bevidst ændret netværksbinding.
+
+Kontrollér både, at siden svarer, og at loggen ikke viser vedvarende indsamlings- eller lagringsfejl. Et HTTP-svar alene beviser ikke, at alle eksterne datakilder eller den automatiske indsamling fungerer. Et nyt, tomt volumen indeholder ingen historik, og indsamling af kort og målinger kan tage tid; leverandørfejl eller manglende data kan også give huller.
+
+Følg loggen med `docker compose logs -f weather`; afslut logvisningen med Ctrl+C. For at opdatere efter ændringer i projektet køres `docker compose up -d --build` igen. `docker compose down` stopper og fjerner containeren, men beholder som udgangspunkt volumenet.
+
+## Konfiguration
+
+Compose læser disse valgfrie variabler fra shellmiljøet eller en `.env`-fil i projektmappen:
+
+| Variabel | Standard | Betydning |
+| --- | --- | --- |
+| `VEJR_BIND_ADDRESS` | `127.0.0.1` | Værtens IP-adresse til portbindingen. `0.0.0.0` eksponerer porten på alle IPv4-netværksinterfaces. |
+| `VEJR_PORT` | `3000` | Værtens port; porten inde i containeren er stadig 3000. |
+| `ORIGIN` | Ikke sat | Appens præcise eksterne origin, f.eks. `https://vejr.example.dk`, når den tilgås via en offentlig reverse proxy. |
+| `WEATHER_COLLECTION_ENABLED` | Ikke sat; indsamling aktiv | Den præcise værdi `0` slår automatisk indsamling fra. Oprydning fortsætter, og sideforespørgsler kan stadig gemme historik. |
+
+Eksempel på `.env` ved en lokal reverse proxy:
+
+```dotenv
+VEJR_BIND_ADDRESS=127.0.0.1
+VEJR_PORT=3000
+ORIGIN=https://vejr.example.dk
+```
+
+Erstat origin med den faktiske adresse, inklusive `http` eller `https` og eventuel ikke-standardport, men uden sti. Konfigurér reverse proxy, TLS og firewall separat; de følger ikke med Compose-filen. Undlad at eksponere porten på netværket uden at have taget stilling til adgangsbeskyttelse. Efter ændringer anvendes konfigurationen med `docker compose up -d`; brug `docker compose config` til at kontrollere de opløste værdier.
+
+## Data, backup og flytning
+
+Volumenet `weather-data` monteres på `/data`. Compose giver normalt det faktiske volumen et projektnavn som præfiks; kontrollér det med `docker compose config`, især hvis projektmappen eller Compose-projektnavnet ændres. Et andet projektnavn kan give et nyt, tomt volumen.
+
+Data placeres relativt til `/data`, blandt andet:
+
+- `.env.forecast-history/history.sqlite`: historik og rå vejrdata.
+- `.env.dmi-radar-frames/` og `.env.dmi-map-images/`: arkiverede radarbilleder og øvrige kort.
+- Øvrige `.env.*`-mapper: persistente caches og koordinering af indsamlingsjob.
+
+Disse mapper er applikationsdata, ikke miljøvariabelfiler. Eksisterende lokale data importeres ikke automatisk til Docker-volumenet. Ved flytning skal relevante databasefiler **og** cachemapper flyttes sammen med en konsistent backup og være tilgængelige for UID/GID 1000. Kontrollér ejerskab og rettigheder før opstart; overskriv ikke eksisterende data uden først at sikre dem.
+
+Tag en SQLite-sikker backup, eller stop serveren og kopiér hele datavolumenet konsistent, inklusive eventuelle SQLite-sidefiler. Test også, at backup kan gendannes. `docker compose down -v` sletter Compose-volumenet og dermed de gemte data: brug ikke kommandoen uden udtrykkelig accept og en verificeret backup.
+
+Kommandoen `npm run backfill:dmi` er ikke installeret i produktionscontaineren. Bagudindlæsning kræver en kildekopi med adgang til den ønskede database; se projektets README før brug. Undgå samtidig almindelig indsamling, hvis DMI-forespørgslerne skal køre sekventielt.
+
+## Drift og fejlsøgning
+
+- **Porten er optaget eller siden kan ikke nås:** Kontrollér `docker compose ps`, binding og `VEJR_PORT` med `docker compose config`, samt reverse proxy og firewall. Ændr værtsporten, ikke containerporten.
+- **Containeren genstarter eller data kan ikke gemmes:** Undersøg `docker compose logs --tail=100 weather`, ledig diskplads og rettigheder til `/data`. Servicen har `restart: unless-stopped`; genstart er ikke det samme som en fungerende applikation.
+- **Manglende eller gamle data:** Kontrollér loggen, udgående internetforbindelse og leverandørernes tilgængelighed. Historik opbygges over tid, og indsamling sker ikke, mens serveren er stoppet. `WEATHER_COLLECTION_ENABLED=0` deaktiverer indsamlingen.
+- **Låst indsamling:** En efterladt `.lock` kan blokere et job. Undersøg låsen først; fjern den kun, når alle processer er stoppet, og der er gået mindst 30 minutter.
+- **Leverandørvilkår:** En ansvarlig person skal læse og acceptere MET Norways vilkår. MET-cachen er i hukommelsen og nulstilles ved genstart; README beskriver, at en delt, persistent cache kræves for at overholde opdateringsintervaller ved genstart eller flere processer. Den eksisterende Docker-opsætning løser ikke dette krav alene. Kontrollér også vilkårene for de øvrige tjenester inden drift.
