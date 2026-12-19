@@ -209,8 +209,9 @@ export function createRawWeatherHistory({ directory = path.resolve('.env.forecas
     } finally { db.close(); }
   }
 
-  async function cleanup() {
-    const cutoff = archiveTime().getTime() - RETENTION_MS;
+  async function cleanup({ retentionDays = 30 } = {}) {
+    if (![14, 30].includes(retentionDays)) throw new TypeError('Invalid retention');
+    const cutoff = archiveTime().getTime() - retentionDays * 24 * 60 * 60 * 1000;
     return withDatabase((db) => ({
       deleted: Number(db.prepare('DELETE FROM raw_weather_snapshots WHERE archived_at < ?').run(cutoff).changes)
     }));

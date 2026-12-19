@@ -2,7 +2,9 @@ import path from 'node:path';
 import { cities } from '../cities.js';
 import { stations } from '../stations.js';
 import { collectAdditionalCityFeeds, collectAdditionalGlobalFeeds } from './additional-weather-feeds.js';
+import { collectionStatus } from './collection-status.js';
 import { createDmiSiteCache } from './dmi-site-cache.js';
+import { getDiskRetention } from './disk-retention.js';
 import { collectDmiClimateDetails, getDmiClimate } from './dmi-climate.js';
 import { collectDmiStationMetadata } from './dmi-station-metadata.js';
 import { collectDmiClimateMaps, collectDmiMapImages, dmiMapImageStore } from './dmi-map-images.js';
@@ -31,7 +33,8 @@ const pause = (milliseconds) => new Promise((resolve) => setTimeout(resolve, mil
 export function createWeatherCollector({
   places = Object.values(cities),
   stationPlaces = Object.values(stations),
-  cache = createDmiSiteCache({ directory: path.resolve('.env.weather-collector-cache') }),
+  cache,
+  status = cache ? undefined : collectionStatus,
   clients = {
     collectAdditionalCityFeeds, collectAdditionalGlobalFeeds, collectDmiClimateDetails, collectDmiStationMetadata,
     getDmiClimate, getDmiSite, getYrSite, fetchDmiForecast, fetchKnmiForecast,
@@ -44,8 +47,9 @@ export function createWeatherCollector({
   },
   save = recordHistory,
   prune = async () => {
+    const { retentionDays } = await getDiskRetention();
     const results = await Promise.allSettled([
-      forecastHistory.cleanup(), rawWeatherHistory.cleanup(),
+      forecastHistory.cleanup({ retentionDays }), rawWeatherHistory.cleanup({ retentionDays }),
       dmiMapImageStore.cleanup(), dmiRadarFrameStore.cleanup()
     ]);
     const failures = results.filter((result) => result.status === 'rejected').map((result) => result.reason);
@@ -62,6 +66,7 @@ export function createWeatherCollector({
   now = Date.now,
   logger = console
 } = {}) {
+  const jobCache = cache ?? createDmiSiteCache({ directory: path.resolve('.env.weather-collector-cache') });
   let running = false;
   let stopped = false;
   let timer;
@@ -185,9 +190,16 @@ export function createWeatherCollector({
 
   async function runJob(key, run) {
     try {
-      const result = await cache(key, async (policy) => {
+      const result = await jobCache(key, async (policy) => {
         policy.setMinimumDelay(minimumJobInterval);
-        await run(policy);
+        try {
+          await run(policy);
+        } catch (error) {
+          try { await status?.record(key, false, now()); }
+          catch (statusError) { logger.error('Kunne ikke gemme indsamlingsstatus:', statusError); }
+          throw error;
+        }
+        await status?.record(key, true, now());
         return { saved: true };
       });
       if (result.error) logger.error(`Vejrindsamling ${key}: ${result.error}`);

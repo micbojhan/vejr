@@ -1,6 +1,7 @@
 <script>
   import { onMount } from 'svelte';
   import { dev } from '$app/environment';
+  import CollectionStatus from '../lib/CollectionStatus.svelte';
   import DmiOverview from '../lib/DmiOverview.svelte';
   import DmiClimate from '../lib/DmiClimate.svelte';
   import DmiMapImage from '../lib/DmiMapImage.svelte';
@@ -55,16 +56,26 @@
     weather?.historyError, yrSite?.historyError, dmiSite?.historyError, iconForecast?.historyError,
     metModel?.historyError, dmiModel?.historyError, europeanForecasts?.historyError, climate?.historyError
   ].filter(Boolean));
-  let forecastSources = $derived(createForecastSources({
-    yrForecast: yrSite?.forecast?.data?.points,
-    metForecast: weather?.forecastAll ?? weather?.forecastExtended ?? weather?.forecast,
-    metModelForecast: metModel?.points,
-    iconForecast: iconForecast?.points,
-    dmiForecast: dmiSite?.forecast?.data?.points,
-    dmiModelForecast: dmiModel?.points,
-    knmiForecast: europeanForecasts?.knmi?.data?.points,
-    ukmoForecast: europeanForecasts?.ukmo?.data?.points
-  }));
+  let forecastSources = $derived.by(() => {
+    const fetched = {
+      yr: yrSite?.forecast?.retrievedAt, dmi: dmiSite?.forecast?.retrievedAt,
+      'met-model': metModel?.retrievedAt, icon: iconForecast?.retrievedAt,
+      'dmi-model': dmiModel?.retrievedAt, knmi: europeanForecasts?.knmi?.data?.retrievedAt,
+      ukmo: europeanForecasts?.ukmo?.data?.retrievedAt
+    };
+    return createForecastSources({
+      yrForecast: yrSite?.forecast?.data?.points,
+      metForecast: weather?.forecastAll ?? weather?.forecastExtended ?? weather?.forecast,
+      metModelForecast: metModel?.points,
+      iconForecast: iconForecast?.points,
+      dmiForecast: dmiSite?.forecast?.data?.points,
+      dmiModelForecast: dmiModel?.points,
+      knmiForecast: europeanForecasts?.knmi?.data?.points,
+      ukmoForecast: europeanForecasts?.ukmo?.data?.points
+    }).map((source) => ({
+      ...source, points: source.points.map((point) => ({ ...point, retrievedAt: fetched[source.id] }))
+    }));
+  });
   let dailyForecasts = $derived([
     { id: 'icon', label: 'DWD ICON', data: iconForecast },
     { id: 'met-model', label: 'MET Nordic', data: metModel },
@@ -350,6 +361,7 @@
 </header>
 
 <main>
+  <CollectionStatus />
   {#if city.id === 'aarhus'}
     <RainAlert />
   {:else if hasDmiCoverage}

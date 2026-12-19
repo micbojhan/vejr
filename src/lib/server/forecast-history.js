@@ -366,8 +366,9 @@ export function createForecastHistory({ directory = path.resolve('.env.forecast-
     }));
   }
 
-  async function cleanup() {
-    const cutoff = Date.parse(archiveTime()) - RETENTION_MS;
+  async function cleanup({ retentionDays = 30 } = {}) {
+    if (![14, 30].includes(retentionDays)) throw new TypeError('Invalid retention');
+    const cutoff = Date.parse(archiveTime()) - retentionDays * 24 * 60 * 60 * 1000;
     const records = await scanLegacy();
     const legacyWithExpiredPoints = records.filter((item) =>
       Date.parse(item.record.savedAt) >= cutoff && retainRecentSamples(item.record, cutoff) !== item.record);
