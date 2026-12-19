@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { createForecastHistory, forecastHistory } from '../src/lib/server/forecast-history.js';
 import { getForecastGraphHistory } from '../src/lib/server/forecast-graph-history.js';
 import { GET } from '../src/routes/api/forecast-graph-history/+server.js';
@@ -219,4 +220,27 @@ test('route validates city, does not call upstream and reports archive errors', 
   const failed = await request('');
   assert.equal(failed.status, 500);
   assert.equal(failed.headers.get('cache-control'), 'no-store');
+});
+
+test('route reports corrupt snapshots for the current hour', async (t) => {
+  const dir = path.resolve(`.env.forecast-graph-corrupt-test-${process.pid}`);
+  await mkdir(dir, { recursive: true });
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  let clock = Date.parse('2026-02-01T01:30:00Z');
+  const store = createForecastHistory({ directory: dir, now: () => clock });
+  await store.saveForecast({ city: 'aarhus', source: 'yr', points: [
+    { time: '2026-02-01T02:00:00Z', temperature: 1 }
+  ] });
+  const db = new DatabaseSync(path.join(dir, 'history.sqlite'));
+  const record = JSON.parse(db.prepare('SELECT record FROM snapshots').get().record);
+  record.source = 'wrong';
+  db.prepare('UPDATE snapshots SET record = ?').run(JSON.stringify(record));
+  db.close();
+  clock = Date.parse('2026-02-01T02:30:00Z');
+  t.mock.method(Date, 'now', () => clock);
+  t.mock.method(forecastHistory, 'listForecasts', (query) => store.listForecasts(query));
+  const log = t.mock.method(console, 'error', () => {});
+  const response = await GET({ url: new URL('http://localhost/api/forecast-graph-history') });
+  assert.equal(response.status, 500);
+  assert.match(String(log.mock.calls[0].arguments[1]), /Invalid forecast history snapshot/);
 });
