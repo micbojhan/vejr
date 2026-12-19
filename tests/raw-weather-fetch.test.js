@@ -3,9 +3,9 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { createArchivedWeatherFetch, runWithLiveWeather } from '../src/lib/server/raw-weather-fetch.js';
+import { createArchivedWeatherFetch, fetchArchivedWeather, runWithLiveWeather } from '../src/lib/server/raw-weather-fetch.js';
 import { createRawWeatherHistory, rawWeatherHistory } from '../src/lib/server/raw-weather-history.js';
-import { createMetClient, fetchMetJson } from '../src/lib/server/met.js';
+import { createMetClient } from '../src/lib/server/met.js';
 import { createDmiSiteCache } from '../src/lib/server/dmi-site-cache.js';
 import { createIconClient } from '../src/lib/server/icon.js';
 import { createOpenMeteoForecastClient } from '../src/lib/server/open-meteo-forecast.js';
@@ -182,15 +182,17 @@ test('development live authorization is scoped to async collector context; produ
   }
 });
 
-test('MET cache continues working with archived responses and live 304 responses', async () => {
+test('MET cache continues working with archived responses and live 304 responses', async (t) => {
   let time = 0;
   let calls = 0;
+  const directory = await mkdtemp(path.resolve('.env.met-cache-test-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
   const fetcher = createArchivedWeatherFetch({
     archiveOnly: () => true,
     archive: { latest: async () => ({ payloadJson: '{"forecast":42}', fetchedAt }) },
     fetchImpl: async () => { throw new Error('network called'); }
   });
-  const met = createMetClient(fetcher, () => time);
+  const met = createMetClient(fetcher, () => time, { directory });
   const url = new URL('https://api.met.no/weatherapi/locationforecast/2.0/complete?lat=56.1572&lon=10.2108');
   assert.deepEqual(await met(url), { forecast: 42 });
   assert.deepEqual(await met(url), { forecast: 42 });
@@ -198,7 +200,7 @@ test('MET cache continues working with archived responses and live 304 responses
     calls++;
     return calls === 1 ? new Response('{"forecast":42}', { headers: { 'last-modified': 'Wed, 01 Jan 2025 00:00:00 GMT' } })
       : new Response(null, { status: 304 });
-  }, () => time);
+  }, () => time, { directory: path.join(directory, 'live') });
   assert.deepEqual(await liveMet(url), { forecast: 42 });
   time += 31 * 60 * 1000;
   assert.deepEqual(await liveMet(url), { forecast: 42 });
@@ -225,7 +227,7 @@ test('archive reads and misses do not poison collector caches or normalized hist
     if (!response.ok) throw new Error('archive unavailable');
     return response.json();
   };
-  const met = createMetClient(wrapped);
+  const met = createMetClient(wrapped, undefined, { directory: path.join(dir, 'met') });
   try {
     process.env.NODE_ENV = 'development';
     assert.match((await cache('test', load)).error, /unavailable/);
@@ -538,10 +540,13 @@ test('logs and rejects archive failures', async () => {
   }
 });
 
-test('production in-memory clients archive only actual upstream requests', async () => {
+test('production clients archive only actual upstream requests', async (t) => {
   const originalFetch = globalThis.fetch;
   const originalSave = rawWeatherHistory.save;
   const records = [];
+  const directory = await mkdtemp(path.resolve('.env.met-cache-test-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const getMetJson = createMetClient(fetchArchivedWeather, undefined, { directory });
   let requests = 0;
   const time = Math.floor(Date.now() / 1000);
   globalThis.fetch = async (input) => {
@@ -560,8 +565,8 @@ test('production in-memory clients archive only actual upstream requests', async
   rawWeatherHistory.save = async (record) => records.push(record);
   try {
     const url = new URL('https://api.met.no/weatherapi/locationforecast/2.0/complete?lat=56.1572&lon=10.2108');
-    await fetchMetJson(url);
-    await fetchMetJson(url);
+    await getMetJson(url);
+    await getMetJson(url);
     await runWithLiveWeather(async () => {
       await fetchDmiObservations();
       await fetchDmiObservations();

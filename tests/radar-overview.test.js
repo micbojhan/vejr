@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import path from 'node:path';
 import test from 'node:test';
 import { createRainviewerClient } from '../src/lib/server/rainviewer.js';
 import { createNordicRadarClient } from '../src/lib/server/nordic-radar.js';
@@ -9,6 +11,12 @@ const frames = Array.from({ length: 5 }, (_, i) => ({
   path: `/v2/radar/frame${i}`
 }));
 const response = (data) => new Response(JSON.stringify(data));
+
+async function createCacheDirectory(t) {
+  const directory = await mkdtemp(path.resolve('.env.met-radar-test-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  return directory;
+}
 
 test('henter og deler RainViewer-tidslinjen og bevarer seneste tidspunkt', async () => {
   let calls = 0;
@@ -36,9 +44,10 @@ test('afviser gamle, fejlformede eller usikre radartidslinjer', async () => {
   await assert.rejects(stale(), /for gammel/);
 });
 
-test('cacher og genvaliderer MET Norways GIF efter udløb', async () => {
+test('cacher og genvaliderer MET Norways GIF efter udløb', async (t) => {
   let time = now;
   let calls = 0;
+  const directory = await createCacheDirectory(t);
   const image = Buffer.from('GIF89a-test');
   const fetchRadar = createNordicRadarClient(async (url, options) => {
     calls++;
@@ -48,7 +57,7 @@ test('cacher og genvaliderer MET Norways GIF efter udløb', async () => {
     });
     assert.equal(options.headers['If-Modified-Since'], 'Sat, 19 Dec 2026 14:55:00 GMT');
     return new Response(null, { status: 304 });
-  }, () => time);
+  }, () => time, { directory });
   const [first, second] = await Promise.all([fetchRadar(), fetchRadar()]);
   assert.deepEqual(first.image, image);
   assert.deepEqual(first, second);
@@ -60,9 +69,10 @@ test('cacher og genvaliderer MET Norways GIF efter udløb', async () => {
   assert.equal(calls, 2);
 });
 
-test('afviser et MET-svar som ikke er et radarbillede', async () => {
+test('afviser et MET-svar som ikke er et radarbillede', async (t) => {
+  const directory = await createCacheDirectory(t);
   const fetchRadar = createNordicRadarClient(async () => new Response('error', {
     headers: { 'Content-Type': 'image/gif' }
-  }));
+  }), undefined, { directory });
   await assert.rejects(fetchRadar(), /ugyldigt/);
 });

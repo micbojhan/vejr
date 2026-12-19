@@ -1,17 +1,41 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { mkdtemp, rm } from 'node:fs/promises';
+import path from 'node:path';
+import { after, before, test } from 'node:test';
 import { cities, getCity } from '../src/lib/cities.js';
 import { load } from '../src/routes/+page.server.js';
-import { GET as weather } from '../src/routes/api/weather/+server.js';
-import { GET as longForecast } from '../src/routes/api/long-forecast/+server.js';
-import { GET as iconForecast } from '../src/routes/api/icon-forecast/+server.js';
-import { GET as dmiForecast } from '../src/routes/api/dmi-forecast/+server.js';
-import { GET as dmiSite } from '../src/routes/api/dmi-site/+server.js';
-import { GET as metModel } from '../src/routes/api/met-model/+server.js';
-import { GET as europeanForecasts } from '../src/routes/api/european-forecasts/+server.js';
-import { GET as rainAlert } from '../src/routes/api/rain-alert/+server.js';
 import { forecastHistory } from '../src/lib/server/forecast-history.js';
 import { rawWeatherHistory } from '../src/lib/server/raw-weather-history.js';
+
+let weather;
+let longForecast;
+let iconForecast;
+let dmiForecast;
+let dmiSite;
+let metModel;
+let europeanForecasts;
+let rainAlert;
+let cacheDirectory;
+let originalCwd;
+
+before(async () => {
+  originalCwd = process.cwd();
+  cacheDirectory = await mkdtemp(path.resolve('.env.cities-cache-test-'));
+  process.chdir(cacheDirectory);
+  ({ GET: weather } = await import('../src/routes/api/weather/+server.js'));
+  ({ GET: longForecast } = await import('../src/routes/api/long-forecast/+server.js'));
+  ({ GET: iconForecast } = await import('../src/routes/api/icon-forecast/+server.js'));
+  ({ GET: dmiForecast } = await import('../src/routes/api/dmi-forecast/+server.js'));
+  ({ GET: dmiSite } = await import('../src/routes/api/dmi-site/+server.js'));
+  ({ GET: metModel } = await import('../src/routes/api/met-model/+server.js'));
+  ({ GET: europeanForecasts } = await import('../src/routes/api/european-forecasts/+server.js'));
+  ({ GET: rainAlert } = await import('../src/routes/api/rain-alert/+server.js'));
+});
+
+after(async () => {
+  process.chdir(originalCwd);
+  await rm(cacheDirectory, { recursive: true, force: true });
+});
 
 const event = (query = '') => ({ url: new URL(`http://localhost/${query}`) });
 

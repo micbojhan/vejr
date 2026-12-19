@@ -1,8 +1,25 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
-import { GET } from '../src/routes/api/weather/+server.js';
+import { mkdtemp, rm } from 'node:fs/promises';
+import path from 'node:path';
+import { after, before, test } from 'node:test';
 import { rawWeatherHistory } from '../src/lib/server/raw-weather-history.js';
 import { stations } from '../src/lib/stations.js';
+
+let GET;
+let cacheDirectory;
+let originalCwd;
+
+before(async () => {
+  originalCwd = process.cwd();
+  cacheDirectory = await mkdtemp(path.resolve('.env.api-weather-cache-test-'));
+  process.chdir(cacheDirectory);
+  ({ GET } = await import('../src/routes/api/weather/+server.js'));
+});
+
+after(async () => {
+  process.chdir(originalCwd);
+  await rm(cacheDirectory, { recursive: true, force: true });
+});
 
 test('route validates station and reads observations only from the archive in production', async (t) => {
   t.mock.method(rawWeatherHistory, 'save', async () => {});
