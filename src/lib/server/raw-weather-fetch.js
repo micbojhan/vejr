@@ -100,7 +100,8 @@ function identity(input, strict = false) {
     const type = pathname.split('/')[2];
     if (params.getAll('status').length !== 1 || params.get('status') !== 'Active' ||
         params.getAll('datetime').length !== 1 || !Number.isFinite(Date.parse(params.get('datetime'))) ||
-        params.getAll('limit').length !== 1 || params.get('limit') !== '1000' ||
+        params.getAll('limit').length > 1 ||
+        (params.has('limit') && (!/^[1-9]\d{0,3}$/.test(params.get('limit')) || Number(params.get('limit')) > 1000)) ||
         params.getAll('api_key').length > 1 ||
         [...params.keys()].some((key) => !['status', 'datetime', 'limit', 'offset', 'api_key'].includes(key))) return undefined;
     const offsets = params.getAll('offset');
@@ -110,7 +111,8 @@ function identity(input, strict = false) {
     const offset = offsets.length ? Number(offsets[0]) : 0;
     if (!Number.isSafeInteger(offset)) throw new Error('Invalid DMI station metadata page offset');
     source = 'dmi-station-metadata';
-    resource = `${type === 'metObs' ? 'met' : 'ocean'}-station${offset ? `-offset-${offset}` : ''}`;
+    const pageSize = params.get('limit');
+    resource = `${type === 'metObs' ? 'met' : 'ocean'}-station${pageSize === '1000' ? '' : `-limit-${pageSize ?? 'default'}`}${offset ? `-offset-${offset}` : ''}`;
   } else if (hostname === 'opendataapi.dmi.dk' && pathname === '/v2/metObs/collections/observation/items') {
     const station = params.get('stationId');
     const parameter = params.get('parameterId');

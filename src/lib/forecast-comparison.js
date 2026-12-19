@@ -73,6 +73,60 @@ export function combineForecasts(sources, now = Date.now(), end = Math.floor(now
   });
 }
 
+export function compareHistoricalForecasts(rows, sources, metric, now) {
+  const candidates = sources.filter((source) => source.includeInAverage !== false &&
+    !(metric === 'precipitation' && ['yr', 'dmi'].includes(source.id)));
+
+  for (const referenceId of ['dmi-observation', 'dmi-municipality']) {
+    const reference = sources.find((source) => source.id === referenceId);
+    if (!reference) continue;
+    const comparable = rows.filter((row) => Date.parse(row.time) + 3_600_000 <= now &&
+      Number.isFinite(row.values[referenceId]?.[metric]));
+    const hasForecast = (row, source) => {
+      const value = row.values[source.id];
+      return Number.isFinite(value?.[metric]) && Number.isFinite(Date.parse(value.savedAt)) &&
+        Date.parse(value.savedAt) < Date.parse(row.time);
+    };
+    const eligible = candidates.filter((source) => comparable.filter((row) => hasForecast(row, source)).length >= 3);
+    if (eligible.length < 2) continue;
+    const common = comparable.filter((row) => eligible.every((source) => hasForecast(row, source)));
+    if (common.length < 3) continue;
+    const scores = eligible.map((source) => ({
+      source,
+      error: common.reduce((sum, row) =>
+        sum + Math.abs(row.values[source.id][metric] - row.values[referenceId][metric]), 0) / common.length
+    }));
+    const best = Math.min(...scores.map((score) => score.error));
+    return {
+      reference,
+      count: common.length,
+      times: common.map((row) => row.time),
+      winners: scores.filter((score) => Math.abs(score.error - best) < 1e-9)
+    };
+  }
+  return null;
+}
+
+export function makeAccuracyHighlights(graph, comparison, rows, metric) {
+  if (!graph || !comparison) return [];
+  const samples = new Set(comparison.times);
+  const rowsByTime = new Map(rows.map((row) => [row.time, row]));
+  return graph.lines.flatMap((line) => {
+    const points = line.points.filter((point) => samples.has(point.time) &&
+      comparison.winners.some(({ source }) =>
+        (source.id === line.id || source.duplicateOf?.includes(line.id)) &&
+        rowsByTime.get(point.time)?.values[source.id]?.[metric] === point.value));
+    if (!points.length) return [];
+    let previous;
+    const path = points.map((point) => {
+      const command = previous !== undefined && Date.parse(point.time) - previous === 3_600_000 ? 'L' : 'M';
+      previous = Date.parse(point.time);
+      return `${command}${point.x.toFixed(2)},${point.y.toFixed(2)}`;
+    }).join(' ');
+    return [{ id: line.id, color: line.color, path, points }];
+  });
+}
+
 export function makeForecastGraph(rows, sources, metric, domain) {
   const series = [
     ...sources.map((source) => ({ id: source.id, label: source.label, color: source.color })),

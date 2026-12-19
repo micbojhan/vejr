@@ -7,6 +7,29 @@ function response(data, status = 200) {
   return new Response(JSON.stringify(data), { status });
 }
 
+test('collector opt-in archives supplied extra station parameters with bounded pacing and partial errors', async () => {
+  const requests = [];
+  const waits = [];
+  const client = createObservationClient(async (url) => {
+    const parameterId = url.searchParams.get('parameterId');
+    requests.push(parameterId);
+    if (parameterId === 'wind_max') return response({}, 503);
+    return response({ features: [{
+      properties: { stationId: '06072', parameterId, observed: '2026-12-20T11:00:00Z', value: 0 }
+    }] });
+  });
+  const result = await runWithLiveWeather(() => client('06072', {
+    includeAdditional: true, spacing: 1000, random: () => 0, wait: async (ms) => waits.push(ms)
+  }));
+  assert.deepEqual(requests.slice(-3), ['wind_max', 'sun_last1h_glob', 'radia_glob_past1h']);
+  assert.equal(requests.filter((parameter) => parameter === 'wind_dir').length, 1);
+  assert.equal(requests.length, 11);
+  assert.deepEqual(waits, Array(10).fill(1000));
+  assert.equal(result.observations.sun_last1h_glob.value, 0);
+  assert.equal(result.observations.radia_glob_past1h.value, 0);
+  assert.match(result.observationError, /wind_max/);
+});
+
 test('samler observationer fra Ødum og op til 24 prognosetidspunkter', async () => {
   const requests = [];
   const result = await runWithLiveWeather(() => fetchWeather(async (url, options) => {

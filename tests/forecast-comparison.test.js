@@ -1,6 +1,73 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { combineForecasts, createForecastSources, makeForecastGraph } from '../src/lib/forecast-comparison.js';
+import { combineForecasts, compareHistoricalForecasts, createForecastSources, makeAccuracyHighlights, makeForecastGraph } from '../src/lib/forecast-comparison.js';
+
+function accuracyFixture() {
+  const start = Date.parse('2026-12-19T10:00:00Z');
+  const now = start + 5 * 3_600_000;
+  const points = (values) => values.map((value, index) => ({
+    time: new Date(start + index * 3_600_000).toISOString(),
+    savedAt: new Date(start - 3_600_000).toISOString(),
+    temperature: value, precipitation: value
+  }));
+  const sources = [
+    { id: 'yr', label: 'Yr', color: 'pink', points: points([2, 2, 2, 2, 0]) },
+    { id: 'met', label: 'MET', color: 'blue', duplicateOf: ['yr'], points: points([2, 2, 2, 2, 0]) },
+    { id: 'icon', label: 'ICON', color: 'orange', points: points([3, 3, 3, 3, 0]) },
+    { id: 'dmi-observation', label: 'Station', includeInAverage: false, points: points([1, 1, 1, 1, 0]) },
+    { id: 'dmi-municipality', label: 'Kommune', includeInAverage: false, points: points([3, 3, 3, 3, 0]) }
+  ];
+  const rawRows = () => combineForecasts(sources.map((source) => ({ ...source, duplicateOf: [] })), now, Infinity, start);
+  return { sources, rawRows, now, start };
+}
+
+test('fremhæver alle lige gode historiske prognoser, også visuelt skjulte dubletter', () => {
+  const { sources, rawRows, now, start } = accuracyFixture();
+  const comparison = compareHistoricalForecasts(rawRows(), sources, 'temperature', now - 1);
+  assert.equal(comparison.reference.id, 'dmi-observation');
+  assert.equal(comparison.count, 4);
+  assert.deepEqual(comparison.winners.map(({ source }) => source.id), ['yr', 'met']);
+  assert.equal(comparison.winners[0].error, 1);
+  const graph = makeForecastGraph(combineForecasts(sources, now, Infinity, start), sources, 'temperature');
+  const highlights = makeAccuracyHighlights(graph, comparison, rawRows(), 'temperature');
+  assert.deepEqual(highlights.map(({ id }) => id), ['yr']);
+  assert.equal(highlights[0].points.length, 4);
+  assert.match(highlights[0].path, /^M.+ L/);
+});
+
+test('bruger kun fælles afsluttede timer og falder tilbage til kommunen ved utilstrækkelig station', () => {
+  const { sources, rawRows, now } = accuracyFixture();
+  sources.find((source) => source.id === 'dmi-observation').points.splice(2);
+  sources.find((source) => source.id === 'icon').points[0].temperature = null;
+  const comparison = compareHistoricalForecasts(rawRows(), sources, 'temperature', now);
+  assert.equal(comparison.reference.id, 'dmi-municipality');
+  assert.equal(comparison.count, 4);
+  assert.equal(comparison.winners[0].source.id, 'icon');
+  assert.equal(comparison.winners[0].error, 0);
+});
+
+test('kræver mindst to prognoser og tre fælles timer og afviser for sene snapshots', () => {
+  const { sources, rawRows, now } = accuracyFixture();
+  sources.find((source) => source.id === 'icon').points.forEach((point) => { point.savedAt = point.time; });
+  sources.find((source) => source.id === 'met').points.splice(2);
+  assert.equal(compareHistoricalForecasts(rawRows(), sources, 'temperature', now), null);
+});
+
+test('fremhæver ikke kilder med forskellige tidspunkter uden tre fælles timer', () => {
+  const { sources, rawRows, now } = accuracyFixture();
+  sources.find((source) => source.id === 'yr').points.splice(0, 2);
+  sources.find((source) => source.id === 'met').points.splice(3);
+  sources.find((source) => source.id === 'icon').points.splice(3);
+  assert.equal(compareHistoricalForecasts(rawRows(), sources, 'temperature', now), null);
+});
+
+test('udelader Yr og DMI fra sammenligning af nedbør med usikre intervaller', () => {
+  const { sources, rawRows, now } = accuracyFixture();
+  const comparison = compareHistoricalForecasts(rawRows(), sources, 'precipitation', now);
+  assert.deepEqual(comparison.winners.map(({ source }) => source.id), ['met']);
+  const graph = makeForecastGraph(combineForecasts(sources, now, Infinity, now - 5 * 3_600_000), sources, 'precipitation');
+  assert.deepEqual(makeAccuracyHighlights(graph, comparison, rawRows(), 'precipitation').map(({ id }) => id), ['yr']);
+});
 
 test('kilderne matcher sammenligningsdiagrammet og udelader tomme kilder', () => {
   const points = [{ time: '2026-12-19T14:00:00Z' }];

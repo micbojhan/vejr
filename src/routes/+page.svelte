@@ -277,6 +277,7 @@
         if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
         if (!Array.isArray(result.sources) || !Array.isArray(result.errors)) throw new Error('Ugyldigt svar fra målehistorikken');
         actualHistory = result;
+        actualHistoryError = null;
       } catch (cause) {
         actualHistoryError = cause instanceof Error ? cause.message : 'Ukendt fejl';
       } finally {
@@ -303,7 +304,11 @@
     else europeanLoading = false;
     loadHistoricalForecast();
     loadGraphHistory();
-    if (hasDmiCoverage) loadActualHistory();
+    if (hasDmiCoverage) {
+      loadActualHistory();
+      const actualHistoryTimer = setInterval(loadActualHistory, 15 * 60_000);
+      return () => clearInterval(actualHistoryTimer);
+    }
   });
 </script>
 

@@ -51,6 +51,13 @@ function calculatedTime(value) {
   return iso(`${match[1]}${(match[2] ?? '').slice(0, 4)}${match[3] ?? 'Z'}`);
 }
 
+function decadePeriod(from, to) {
+  const end = new Date(from);
+  end.setUTCFullYear(end.getUTCFullYear() + 10);
+  // DMI's 2011–2020 reference values use an inclusive final second.
+  return Date.parse(to) === end.getTime() || Date.parse(to) + 1000 === end.getTime();
+}
+
 function parseResponse(payload, municipalityId, parameterId, resolution = 'hour', responseLimit = limit, paginated = false) {
   if (!object(payload) || payload.type !== 'FeatureCollection' || !Array.isArray(payload.features) ||
       !Number.isInteger(payload.numberReturned) || payload.numberReturned < 0 ||
@@ -75,19 +82,18 @@ function parseResponse(payload, municipalityId, parameterId, resolution = 'hour'
         !iso(p.from) || !iso(p.to) ||
         (resolution === 'hour' ? duration !== 3_600_000 : resolution === 'day'
           ? ![23, 24, 25].some((hours) => duration === hours * 3_600_000)
-          : duration <= 0 || new Date(p.to).getUTCFullYear() - new Date(p.from).getUTCFullYear() !== 10 ||
-            new Date(p.to).toISOString().slice(4) !== new Date(p.from).toISOString().slice(4)) ||
+          : !decadePeriod(p.from, p.to)) ||
         !Number.isFinite(p.value)) {
       throw new Error('Invalid DMI climate feature');
     }
-    for (const key of ['qcStatus', 'created', 'calculatedAt']) {
+    for (const key of ['qcStatus', 'created', 'calculatedAt', 'timePeriod', 'normalOrReference']) {
       if (p[key] !== undefined && p[key] !== null &&
-          (key === 'qcStatus' ? typeof p[key] !== 'string' : !calculatedTime(p[key]))) {
+          (['qcStatus', 'timePeriod', 'normalOrReference'].includes(key) ? typeof p[key] !== 'string' : !calculatedTime(p[key]))) {
         throw new Error('Invalid DMI climate feature metadata');
       }
     }
     const point = { from: p.from, to: p.to, value: p.value };
-    for (const key of ['qcStatus', 'created', 'calculatedAt']) {
+    for (const key of ['qcStatus', 'created', 'calculatedAt', 'timePeriod', 'normalOrReference']) {
       if (Object.hasOwn(p, key)) point[key] = p[key];
     }
     return point;

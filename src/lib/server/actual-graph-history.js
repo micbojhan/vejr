@@ -6,13 +6,15 @@ import { rawWeatherHistory } from './raw-weather-history.js';
 
 const HOUR = 3_600_000;
 const metrics = ['temperature', 'precipitation', 'windSpeed', 'humidity', 'pressure'];
-const stationParameters = { temp_dry: 'temperature', wind_speed: 'windSpeed', humidity: 'humidity', pressure_at_sea: 'pressure' };
-const municipalityParameters = { mean_temp: 'temperature', mean_wind_speed: 'windSpeed', mean_relative_hum: 'humidity', mean_pressure: 'pressure' };
+const stationParameters = { temp_dry: 'temperature', precip_past1h: 'precipitation', wind_speed: 'windSpeed', humidity: 'humidity', pressure_at_sea: 'pressure' };
+// DMI documents mean_pressure only as "Mean pressure", not sea-level pressure.
+const municipalityParameters = { mean_temp: 'temperature', acc_precip: 'precipitation', mean_wind_speed: 'windSpeed', mean_relative_hum: 'humidity' };
 const iso = (time) => new Date(time).toISOString();
 const object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 
 function validValue(metric, value) {
   return Number.isFinite(value) && (metric !== 'windSpeed' || value >= 0) &&
+    (metric !== 'precipitation' || value >= 0) &&
     (metric !== 'humidity' || (value >= 0 && value <= 100)) &&
     (metric !== 'pressure' || value > 0);
 }
@@ -31,6 +33,57 @@ function matchesResource(resource, { base, compact }) {
     (resource.startsWith(`${compact}-`) && /^[0-9A-Za-z]+$/.test(resource.slice(compact.length + 1)));
 }
 
+function collectionQuery(payload) {
+  const self = Array.isArray(payload.links) ? payload.links.find((link) => link?.rel === 'self') : undefined;
+  try {
+    const url = new URL(self.href);
+    return `${url.origin}${url.pathname}?${JSON.stringify([...url.searchParams]
+      .filter(([key]) => key !== 'offset').sort(([ak, av], [bk, bv]) => ak.localeCompare(bk) || av.localeCompare(bv)))}`;
+  } catch { return undefined; }
+}
+
+function checkPagination(entry, entries, source, errors, visited = new Set()) {
+  if (visited.has(entry)) return;
+  visited.add(entry);
+  const { payload, resource } = entry;
+  if (!payload.features.length && entry.row.resource !== resource.base) return;
+  const warning = `${source.label}: ${resource.parameter}: en arkiveret side mangler eller kan ikke knyttes til den valgte hentning; serien kan have huller.`;
+  if (payload.links !== undefined && !Array.isArray(payload.links)) {
+    errors.add(`${source.label}: ${resource.parameter}: ugyldige sidelinks for den valgte hentning.`);
+    return;
+  }
+  for (const link of payload.links ?? []) {
+    if (link?.rel !== 'next') continue;
+    let next;
+    try { next = new URL(link.href); } catch { /* Report unresolved pagination. */ }
+    if (entry.query !== undefined &&
+        collectionQuery({ links: [{ rel: 'self', href: link.href }] }) !== entry.query) {
+      errors.add(warning);
+      continue;
+    }
+    const offset = next?.searchParams.get('offset');
+    const digits = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
+    let compactOffset = '';
+    if (next?.searchParams.getAll('offset').length === 1 &&
+        /^[1-9]\d*$/.test(offset ?? '') && Number.isSafeInteger(Number(offset))) {
+      for (let value = BigInt(offset); value > 0n; value /= 62n) compactOffset = digits[Number(value % 62n)] + compactOffset;
+    }
+    const basePage = `${resource.base}-offset-${offset}`;
+    const compactPage = `${resource.compact}-${compactOffset}`;
+    // The resource key alone is insufficient: pagination keys are reused on
+    // every collection round. Match the actual query, or exact fetch timestamp
+    // when the archived response has no self link.
+    const page = compactOffset && entries.find((candidate) =>
+      (candidate.row.resource === basePage || candidate.row.resource === compactPage) &&
+      (entry.query !== undefined ? candidate.query === entry.query && candidate.fetched >= entry.fetched
+        : candidate.query === undefined && candidate.fetched === entry.fetched));
+    if (!page) errors.add(warning);
+    else if (visited.has(page)) errors.add(warning);
+    else checkPagination(page, entries, source, errors, visited);
+  }
+  visited.delete(entry);
+}
+
 async function readSource(source, id, parameters, municipality, { now, start, history, errors }) {
   const resources = resourcesFor(id, parameters, municipality);
   let rows;
@@ -44,7 +97,8 @@ async function readSource(source, id, parameters, municipality, { now, start, hi
   }
   const selected = new Map();
   const seen = new Set();
-  const available = new Set(rows.map((row) => row.resource));
+  const entries = [];
+  const latestRoots = new Map();
   for (const row of rows) {
     const resource = resources.find((item) => matchesResource(row.resource, item));
     if (!resource) continue;
@@ -61,24 +115,11 @@ async function readSource(source, id, parameters, municipality, { now, start, hi
       errors.add(`${source.label}: ${resource.parameter}: ugyldig arkiveret samling.`);
       continue;
     }
-    if (payload.links !== undefined && !Array.isArray(payload.links)) {
-      errors.add(`${source.label}: ${resource.parameter}: ugyldige sidelinks.`);
-    }
-    for (const link of Array.isArray(payload.links) ? payload.links : []) {
-      if (link?.rel !== 'next') continue;
-      let next;
-      try { next = new URL(link.href); } catch { /* Report incomplete pagination below. */ }
-      const offset = next?.searchParams.get('offset');
-      const digits = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
-      let compactOffset = '';
-      if (/^[1-9]\d*$/.test(offset ?? '') && Number.isSafeInteger(Number(offset))) {
-        for (let value = BigInt(offset); value > 0n; value /= 62n) compactOffset = digits[Number(value % 62n)] + compactOffset;
-      }
-      const basePage = `${resource.base}-offset-${offset}`;
-      const pageResource = basePage.length <= 64 ? basePage : `${resource.compact}-${compactOffset}`;
-      if (!compactOffset || !available.has(pageResource)) {
-        errors.add(`${source.label}: ${resource.parameter}: en arkiveret side mangler; serien kan have huller.`);
-      }
+    const entry = { row, payload, resource, fetched, query: collectionQuery(payload) };
+    entries.push(entry);
+    if (row.resource === resource.base &&
+        (!latestRoots.has(resource.parameter) || fetched > latestRoots.get(resource.parameter).fetched)) {
+      latestRoots.set(resource.parameter, entry);
     }
     const candidates = new Map();
     for (const feature of payload.features) {
@@ -88,8 +129,10 @@ async function readSource(source, id, parameters, municipality, { now, start, hi
         errors.add(`${source.label}: ${resource.parameter}: ugyldig station, kommune eller parameter i arkivet.`);
         continue;
       }
-      const time = forecastTimestamp(municipality ? p.from : p.observed);
-      const to = municipality ? forecastTimestamp(p.to) : time;
+      const metric = parameters[resource.parameter];
+      const observed = forecastTimestamp(municipality ? p.from : p.observed);
+      const time = !municipality && metric === 'precipitation' ? observed - HOUR : observed;
+      const to = municipality ? forecastTimestamp(p.to) : observed;
       if (!Number.isFinite(time) || !Number.isFinite(to)) {
         errors.add(`${source.label}: ${resource.parameter}: ugyldigt måletidspunkt.`);
         continue;
@@ -97,15 +140,17 @@ async function readSource(source, id, parameters, municipality, { now, start, hi
       // Do not round ten-minute measurements or move hourly means to period end.
       if (time < start || time > now || time % HOUR !== 0 || to > now || to > fetched ||
           (municipality && to - time !== HOUR)) continue;
-      const metric = parameters[resource.parameter];
       if (!validValue(metric, p.value)) {
         errors.add(`${source.label}: ${resource.parameter}: ugyldig måleværdi.`);
         continue;
       }
       const metadata = {
         parameterId: resource.parameter, fetchedAt: row.fetchedAt,
-        ...(municipality ? { from: p.from, to: p.to, timeResolution: 'hour', semantics: 'hourly-mean' }
-          : { observed: p.observed, semantics: 'station-observation' })
+        ...(municipality ? { from: p.from, to: p.to, timeResolution: 'hour',
+          semantics: metric === 'precipitation' ? 'hourly-accumulation' : 'hourly-mean' }
+          : metric === 'precipitation' ? { observed: p.observed, from: iso(time), to: p.observed,
+            timeResolution: 'hour', semantics: 'past-hour-accumulation' }
+            : { observed: p.observed, semantics: 'station-observation' })
       };
       for (const key of ['qcStatus', 'created', 'calculatedAt']) {
         if (typeof p[key] === 'string') metadata[key] = p[key];
@@ -115,7 +160,7 @@ async function readSource(source, id, parameters, municipality, { now, start, hi
       if (previous && previous.value !== p.value) {
         candidates.set(key, { ambiguous: true });
         errors.add(`${source.label}: ${resource.parameter}: modstridende værdier for samme tidspunkt.`);
-      } else if (!previous) candidates.set(key, { time, metric, value: p.value, metadata });
+      } else if (!previous) candidates.set(key, { time, metric, value: p.value, metadata, entry });
     }
     for (const [key, candidate] of candidates) {
       if (candidate.ambiguous) continue;
@@ -127,16 +172,24 @@ async function readSource(source, id, parameters, municipality, { now, start, hi
       }
     }
   }
+  const relevant = new Set(latestRoots.values());
+  for (const value of selected.values()) {
+    if (!value.ambiguous) relevant.add(value.entry);
+  }
+  for (const entry of relevant) checkPagination(entry, entries, source, errors);
   const points = new Map();
   for (const value of selected.values()) {
     if (value.ambiguous) continue;
     seen.add(value.metric);
     if (!points.has(value.time)) points.set(value.time, {
-      time: iso(value.time), ...Object.fromEntries(metrics.map((metric) => [metric, null])), metadata: {}
+      time: iso(value.time), ...Object.fromEntries(metrics.map((metric) => [metric, null])), metadata: {}, details: {}
     });
     const point = points.get(value.time);
     point[value.metric] = value.value;
     point.metadata[value.metric] = value.metadata;
+    point.details[value.metric] = value.metadata.from
+      ? `${value.metric === 'precipitation' ? 'Nedbør i perioden' : 'Timemiddel'}: ${value.metadata.from} – ${value.metadata.to}`
+      : `Stationsmåling: ${value.metadata.observed}`;
   }
   source.points = [...points.entries()].sort(([a], [b]) => a - b).map(([, point]) => point);
   for (const [parameter, metric] of Object.entries(parameters)) {
@@ -157,11 +210,11 @@ export async function getActualGraphHistory(cityId, stationId, { now = Date.now(
     return { sources, errors: ['DMI-målinger er ikke tilgængelige for denne by.'] };
   }
   if (station) sources.push({
-    id: 'dmi-observation', label: `DMI station: ${station.name}`, color: '#b45309',
+    id: 'dmi-observation', label: `DMI station: ${station.name}`, color: '#ffcf5c',
     includeInAverage: false, stationId: station.id, points: []
   });
   if (municipality) sources.push({
-    id: 'dmi-municipality', label: `DMI kommune: ${municipality.name}`, color: '#7c3aed',
+    id: 'dmi-municipality', label: `DMI kommune: ${municipality.name}`, color: '#52e0cc',
     includeInAverage: false, municipalityId: municipality.id, points: []
   });
   if (!station) errors.add('Ingen DMI-station er tilknyttet denne by.');
@@ -169,6 +222,6 @@ export async function getActualGraphHistory(cityId, stationId, { now = Date.now(
   await Promise.all(sources.map((source) => readSource(source,
     source.stationId ?? source.municipalityId,
     source.stationId ? stationParameters : municipalityParameters, !source.stationId, context)));
-  for (const source of sources) errors.add(`${source.label}: nedbør er udeladt: historiske akkumuleringer er ikke verificeret som sammenlignelige med prognosens næste time.`);
+  if (municipality) errors.add(`DMI kommune: ${municipality.name}: mean_pressure er udeladt; tryk ved havniveau er ikke verificeret.`);
   return { sources, errors: [...errors].sort() };
 }

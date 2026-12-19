@@ -55,6 +55,7 @@ function fixtures() {
     fetchRadarTimeline: async () => { calls.push(['radar']); },
     collectAdditionalCityFeeds: async (id) => { calls.push(['additional', id]); },
     collectAdditionalGlobalFeeds: async () => { calls.push(['additional-global']); },
+    collectDmiStationMetadata: async () => { calls.push(['station-metadata']); },
     collectDmiClimateDetails: async (id) => { calls.push(['climate-details', id]); }
   };
   for (const [method, source] of [
@@ -105,7 +106,7 @@ test('collects all active JSON weather resources and municipality observations',
   assert.equal(fixture.getPruned(), 1);
   assert.deepEqual(fixture.calls.map(([name]) => name).sort(), [
     'station', 'radar', 'met', 'yr', 'dmi', 'icon', 'met-model', 'dmi-model',
-    'knmi', 'ukmo', 'climate', 'climate-details', 'met-long', 'additional', 'additional-global'
+    'knmi', 'ukmo', 'climate', 'climate-details', 'met-long', 'additional', 'additional-global', 'station-metadata'
   ].sort());
   assert.deepEqual(fixture.saved.flatMap((entry) => entry.forecasts ?? []).map(({ source }) => source).sort(), [
     'met', 'yr', 'dmi', 'icon', 'met-model', 'dmi-model', 'knmi', 'ukmo'
@@ -117,7 +118,7 @@ test('collects all active JSON weather resources and municipality observations',
   ]);
   assert.deepEqual(fixture.errors, []);
   await collector.runOnce();
-  assert.equal(fixture.calls.length, 15);
+  assert.equal(fixture.calls.length, 16);
   assert.equal(fixture.getPruned(), 2);
 });
 
@@ -229,7 +230,7 @@ test('collects each station once independently of cities and persists separate s
     Object.keys(stations).sort());
   const records = fixture.saved.filter((entry) => entry.observations?.[0]?.source.startsWith('dmi-') &&
     !entry.observations[0].source.startsWith('dmi-climate-'));
-  assert.equal(records.length, 7);
+  assert.equal(records.length, Object.keys(stations).length);
   assert.ok(records.every((entry) => entry.city === undefined));
   assert.deepEqual(records.map((entry) => entry.observations[0].source).sort(),
     Object.keys(stations).map((id) => id === '06072' ? 'dmi-odum-06072' : `dmi-station-${id}`).sort());
@@ -315,7 +316,7 @@ test('randomizes job order and spacing to spread requests', async () => {
   await createWeatherCollector(first.options).runOnce();
   await createWeatherCollector(second.options).runOnce();
   assert.notDeepEqual(first.calls.map(([name]) => name), second.calls.map(([name]) => name));
-  assert.equal(firstWaits.length, 15);
+  assert.equal(firstWaits.length, first.calls.length);
   assert.ok(firstWaits.every((ms) => ms === 1_000));
   assert.ok(secondWaits.every((ms) => ms > 2_900 && ms < 3_000));
 });
@@ -447,13 +448,13 @@ test('persists the minimum collection interval across restarts', async (t) => {
     cache: createDmiSiteCache({ directory: dir, now: () => time })
   });
   await create().runOnce();
-  assert.equal(fixture.calls.length, 15);
+  assert.equal(fixture.calls.length, 16);
   time += 15 * 60_000 - 1;
   await create().runOnce();
-  assert.equal(fixture.calls.length, 15);
+  assert.equal(fixture.calls.length, 16);
   time++;
   await create().runOnce();
-  assert.equal(fixture.calls.length, 30);
+  assert.equal(fixture.calls.length, 32);
 });
 
 test('collects DMI image frames through the persistent 15-minute collector cooldown', async (t) => {

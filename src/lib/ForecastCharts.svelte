@@ -1,6 +1,6 @@
 <script>
   import { onMount } from 'svelte';
-  import { combineForecasts, forecastMetrics, makeForecastGraph } from './forecast-comparison.js';
+  import { combineForecasts, compareHistoricalForecasts, forecastMetrics, makeAccuracyHighlights, makeForecastGraph } from './forecast-comparison.js';
   import { buildForecastPeriods } from './forecast-periods.js';
 
   let { city, sources: availableSources, graphHistory, graphHistoryError, graphHistoryLoading, actualHistory, actualHistoryError, actualHistoryLoading, longForecast, dailyForecasts = [], yrError, metError, metModelError, iconError, dmiError, dmiModelError, knmiError, ukmoError, europeanError, yrLoading, iconLoading, dmiLoading, dmiModelLoading, metModelLoading, europeanLoading, historyErrors = [] } = $props();
@@ -69,12 +69,18 @@
   let sources = $derived(selectedSources.filter((source) => rows.some((row) =>
     forecastMetrics.some(({ key }) => Number.isFinite(row.values[source.id]?.[key]))
   )));
+  let comparisonRows = $derived(selectedPeriod === 'centered'
+    ? combineForecasts(selectedSources.map((source) => ({ ...source, duplicateOf: [] })), now, domain.end, domain.start)
+    : []);
   const isActual = (id) => id === 'dmi-observation' || id === 'dmi-municipality';
   const linePriority = (id) => id === 'average' ? 3 : isActual(id) ? 2 : (id === 'yr' || id === 'dmi' ? 1 : 0);
   let charts = $derived(forecastMetrics.map((metric) => {
     const graph = makeForecastGraph(rows, sources, metric.key, domain);
     if (graph) graph.lines.sort((a, b) => linePriority(a.id) - linePriority(b.id));
-    return { ...metric, label: buckets && metric.key === 'precipitation' ? 'Samlet nedbør i perioden' : metric.label, graph };
+    const comparison = selectedPeriod === 'centered'
+      ? compareHistoricalForecasts(comparisonRows, selectedSources, metric.key, now) : null;
+    const highlights = makeAccuracyHighlights(graph, comparison, comparisonRows, metric.key);
+    return { ...metric, label: buckets && metric.key === 'precipitation' ? 'Samlet nedbør i perioden' : metric.label, graph, comparison, highlights };
   }));
   let hasAverage = $derived(rows.some((row) => forecastMetrics.some(({ key }) => row.average[key] !== null)));
   const periodLabels = {
@@ -138,13 +144,16 @@
       {#if actualHistory && !actualHistory.sources.some((source) => source.points.length)}
         <p class="notice" role="status">Ingen stationsmålinger eller kommuneværdier i det tilgængelige tidsrum.</p>
       {/if}
-      {#each actualHistory?.errors ?? [] as actualError}
-        <p class="notice" role="status">{actualError}</p>
-      {/each}
+      {#if actualHistory?.errors?.length}
+        <details class="notice">
+          <summary>Målehistorik: {actualHistory.errors.length} bemærkninger om tilgængelige data</summary>
+          <ul>{#each actualHistory.errors as actualError}<li>{actualError}</li>{/each}</ul>
+        </details>
+      {/if}
     {/if}
     <p class="note">Præcist identiske værdier fra beslægtede kilder skjules og tælles kun én gang for samme tidspunkt og måling. Værdier fra andre kilder bevares, også når de tilfældigvis er ens.</p>
     <p class="note">Modellerne er ikke nødvendigvis statistisk uafhængige. “Føles som” kan være beregnet forskelligt. Perioder og enheder for Yr og DMI's hjemmeside-data bygger på undersøgelser af brugen, ikke officiel dokumentation af disse endpoints. Yr bidrager kun med temperatur, vind og nedbør; DMI's tryk, skydække og “føles som” indgår ikke, da felterne ikke er tilstrækkeligt verificeret. DMI's stationsmålinger er observationer og indgår ikke i prognosegennemsnittet. TV 2 og AccuWeather indgår ikke som selvstændige prognoser.</p>
-    <p class="note">Når siden henter data, gemmes prognoser og tilgængelige målinger til senere sammenligning. Der gives endnu ikke point eller ændres vægte: målingernes sted og tidsinterval skal først kunne sammenlignes retvisende med prognoserne.</p>
+    <p class="note">I 12-timersvisningen fremhæves de historiske punkter for den prognose, der i gennemsnit lå nærmest de faktiske værdier. Sammenligningen er vejledende: station og kommune repræsenterer ikke nødvendigvis prognosens sted eller tidsinterval. Gennemsnittets vægte ændres ikke.</p>
     {#each historyErrors as historyError}
       <p class="notice" role="status">{historyError}</p>
     {/each}
@@ -191,6 +200,13 @@
         <figure>
           <figcaption>{chart.label} <span>({chart.unit})</span></figcaption>
           {#if chart.graph}
+            {#if chart.comparison}
+              <p class="accuracy">★ Tættest på {chart.comparison.reference.label}: {chart.comparison.winners.map(({ source }) => source.label).join(', ')}.
+                Gennemsnitlig absolut afvigelse {chart.comparison.winners[0].error.toFixed(2)} {chart.unit} over {chart.comparison.count} fælles timer.
+                Gul markering viser de sammenlignede punkter; overlappende kilder kan dele en linje.</p>
+            {:else if selectedPeriod === 'centered'}
+              <p class="note">Ikke nok sammenlignelige historiske data til at fremhæve en prognose.</p>
+            {/if}
             <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions Enable keyboard scrolling in the chart region. -->
             <div class="chart-scroll" tabindex="0" role="region" onkeydown={scrollChart} aria-label={`${chart.label}: rul vandret for at se alle tidspunkter`}>
               <svg viewBox="0 0 980 195" role="img" aria-label={`${chart.label}, ${periodLabels[selectedPeriod]}`}>
@@ -216,6 +232,15 @@
                       <circle cx={point.x} cy={point.y} r={line.id === 'average' ? 3 : line.id === 'yr' || line.id === 'dmi' ? 2.5 : 1.8} fill={line.color}>
                         <title>{line.label}: {dateTime(point.time)} – {number(point.value)} {chart.unit}{point.detail ? ` · ${point.detail}` : ''}{point.savedAt ? ` · gemt ${dateTime(point.savedAt)}` : ''}</title>
                       </circle>
+                    {/each}
+                  </g>
+                {/each}
+                {#each chart.highlights as highlight (highlight.id)}
+                  <g class="accuracy-highlight">
+                    <path d={highlight.path} class="accuracy-outline" />
+                    <path d={highlight.path} class="accuracy-line" stroke={highlight.color} />
+                    {#each highlight.points as point (point.time)}
+                      <circle cx={point.x} cy={point.y} r="4" fill={highlight.color} />
                     {/each}
                   </g>
                 {/each}
@@ -307,6 +332,7 @@
   .body { padding: 1rem; }
   select { margin-left: .5rem; padding: .45rem; color: #eef6ff; background: #15273d; border: 1px solid #536d89; border-radius: 6px; }
   .note, .attribution { font-size: .85rem; }
+  .accuracy { color: #ffe294; font-size: .85rem; }
   .source-details { color: #b7c8dc; font-size: .9rem; }
   .source-details li + li { margin-top: .5rem; }
   .notice { color: #ffd78c; }
@@ -327,6 +353,10 @@
   .gridline { stroke: #36506b; stroke-width: 1; }
   .gridline.vertical { opacity: .5; }
   .now-line { stroke: #f9d776; stroke-dasharray: 4 4; stroke-width: 1.5; }
+  .accuracy-outline, .accuracy-line { fill: none; stroke-linecap: round; }
+  .accuracy-outline { stroke: #ffd34e; stroke-width: 7; }
+  .accuracy-line { stroke-width: 3; }
+  .accuracy-highlight circle { stroke: #ffd34e; stroke-width: 2; opacity: 1; }
   svg .now-label { fill: #f9d776; }
   .forecast-line { fill: none; stroke-width: 1.25; opacity: .7; }
   g:not(.highlight-line):not(.average-line) circle { opacity: .7; }

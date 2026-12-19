@@ -4,6 +4,7 @@ import { stations } from '../stations.js';
 import { collectAdditionalCityFeeds, collectAdditionalGlobalFeeds } from './additional-weather-feeds.js';
 import { createDmiSiteCache } from './dmi-site-cache.js';
 import { collectDmiClimateDetails, getDmiClimate } from './dmi-climate.js';
+import { collectDmiStationMetadata } from './dmi-station-metadata.js';
 import { collectDmiClimateMaps, collectDmiMapImages, dmiMapImageStore } from './dmi-map-images.js';
 import { collectDmiRadarFrame, dmiRadarFrameStore } from './dmi-radar-frames.js';
 import { dmiMapAreas, dmiMapClient, newDmiMapIds } from './dmi-map.js';
@@ -32,7 +33,7 @@ export function createWeatherCollector({
   stationPlaces = Object.values(stations),
   cache = createDmiSiteCache({ directory: path.resolve('.env.weather-collector-cache') }),
   clients = {
-    collectAdditionalCityFeeds, collectAdditionalGlobalFeeds, collectDmiClimateDetails,
+    collectAdditionalCityFeeds, collectAdditionalGlobalFeeds, collectDmiClimateDetails, collectDmiStationMetadata,
     getDmiClimate, getDmiSite, getYrSite, fetchDmiForecast, fetchKnmiForecast,
     fetchUkmoForecast, fetchIconForecast, fetchMetModel, fetchDmiObservations,
     fetchLongForecast: (city) => fetchLongForecast(undefined, city),
@@ -212,6 +213,7 @@ export function createWeatherCollector({
             .map((station) => [station.id === '06072' ? 'collector-odum' : `collector-station-${station.id}`, () => collectStation(station)])
           : []),
         ...(hasRadarPlaces ? [['collector-radar', () => clients.fetchRadarTimeline()]] : []),
+        ...(hasDmiPlaces ? [['collector-dmi-station-metadata', () => clients.collectDmiStationMetadata()]] : []),
         [hasDmiPlaces ? 'collector-additional' : 'collector-additional-yr',
           () => clients.collectAdditionalGlobalFeeds({ dmi: hasDmiPlaces, yr: true })]
       ] : [];

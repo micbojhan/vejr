@@ -45,8 +45,10 @@ test('station metadata archive identities separate observation type and page', a
     fetchImpl: async () => { throw new Error('network called'); }
   });
   assert.equal((await (await archived(`${base('oceanObs')}&offset=2`)).json()).resource, 'ocean-station-offset-2');
+  assert.equal((await (await archived(base('metObs').replace('limit=1000', 'limit=10'))).json()).resource, 'met-station-limit-10');
+  assert.equal((await (await archived(base('metObs').replace('&limit=1000', ''))).json()).resource, 'met-station-limit-default');
   for (const url of [base('metObs').replace('Active', 'Inactive'), `${base('metObs')}&offset=1&offset=2`,
-    `${base('metObs')}&stationId=123`, base('metObs').replace('limit=1000', 'limit=10')]) {
+    `${base('metObs')}&stationId=123`, base('metObs').replace('limit=1000', 'limit=1001')]) {
     assert.equal((await archived(url)).status, 503);
   }
 });
@@ -68,10 +70,11 @@ test('archives all station parameters separately and serves them without live re
   await runWithLiveWeather(async () => {
     for (const id of Object.keys(stations)) await client(id);
   });
-  assert.equal(calls, 56);
+  const expectedRequests = Object.keys(stations).length * 8;
+  assert.equal(calls, expectedRequests);
   const saved = await archive.list({ source: 'dmi-observation' });
-  assert.equal(saved.length, 56);
-  assert.equal(new Set(saved.map((record) => record.resource)).size, 56);
+  assert.equal(saved.length, expectedRequests);
+  assert.equal(new Set(saved.map((record) => record.resource)).size, expectedRequests);
   assert.ok(saved.every((record) => JSON.parse(record.payloadJson).original));
   for (const id of Object.keys(stations)) {
     const data = await client(id);
@@ -79,11 +82,11 @@ test('archives all station parameters separately and serves them without live re
     assert.equal(data.updatedAt, fetchedAt);
     assert.equal(data.observations.temp_dry, null);
   }
-  assert.equal(calls, 56);
+  assert.equal(calls, expectedRequests);
   time += 30 * 24 * 60 * 60 * 1000;
   assert.equal((await archive.cleanup()).deleted, 0);
   time++;
-  assert.equal((await archive.cleanup()).deleted, 56);
+  assert.equal((await archive.cleanup()).deleted, expectedRequests);
 });
 
 test('development uses exact latest SQLite archives and never calls the network, even on failures', async (t) => {

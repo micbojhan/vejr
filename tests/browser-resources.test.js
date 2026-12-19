@@ -102,6 +102,54 @@ test('stationsvalg viser alle stationer og den tilknyttede by uden at forveksle 
   assert.throws(() => load({ url: new URL('http://localhost/?station=06072&station=06039') }), { status: 404 });
 });
 
+test('historiske målinger vises særskilt fra prognoser i grafen', async () => {
+  const time = new Date(Math.floor(Date.now() / 3_600_000) * 3_600_000 - 3_600_000).toISOString();
+  const body = await renderComponent('../src/lib/ForecastCharts.svelte', false, {
+    city: cities.aarhus,
+    sources: [],
+    graphHistory: {
+      sources: [{ id: 'met', label: 'MET Norway', color: '#68c6ff' }],
+      points: [{ time, values: { met: { metrics: { temperature: 4 } } } }]
+    },
+    actualHistory: {
+      sources: [{ id: 'dmi-observation', label: 'DMI station: Ødum', color: '#fff',
+        points: [{ time, temperature: 6 }] },
+      { id: 'dmi-municipality', label: 'DMI kommune: Aarhus', color: '#aaa',
+        points: [{ time, temperature: 7 }] }],
+      errors: []
+    }
+  });
+  assert.match(body, /DMI station: Ødum/);
+  assert.match(body, /DMI kommune: Aarhus/);
+  assert.match(body, /MET Norway/);
+  assert.match(body, /actual-line/);
+  assert.doesNotMatch(body, /class="prominent"><i class="average/);
+});
+
+test('grafen viser nærmeste historiske prognose og sammenligningsgrundlaget', async () => {
+  const hour = Math.floor(Date.now() / 3_600_000) * 3_600_000;
+  const points = Array.from({ length: 4 }, (_, index) => {
+    const time = new Date(hour - (index + 2) * 3_600_000).toISOString();
+    const savedAt = new Date(hour - 8 * 3_600_000).toISOString();
+    return { time, savedAt };
+  });
+  const body = await renderComponent('../src/lib/ForecastCharts.svelte', false, {
+    city: cities.aarhus, sources: [],
+    graphHistory: {
+      sources: [{ id: 'met', label: 'MET Norway', color: '#68c6ff' }, { id: 'icon', label: 'ICON', color: '#fff' }],
+      points: points.map(({ time, savedAt }) => ({ time, values: {
+        met: { savedAt, metrics: { temperature: 2 } }, icon: { savedAt, metrics: { temperature: 5 } }
+      } }))
+    },
+    actualHistory: { sources: [{ id: 'dmi-observation', label: 'DMI station: Ødum', color: '#fff',
+      points: points.map(({ time }) => ({ time, temperature: 1, humidity: 80 })) }], errors: [] }
+  });
+  assert.match(body, /Tættest på DMI station: Ødum: MET Norway/);
+  assert.match(body, /afvigelse 1\.00 °C over 4 fælles timer/);
+  assert.match(body, /class="accuracy-outline\b/);
+  assert.match(body, /Ikke nok sammenlignelige historiske data/);
+});
+
 test('Hurghada-siden undgår danske DMI-data og stationsnavigation', async () => {
   const data = load({ url: new URL('http://localhost/?city=hurghada') });
   const nav = await renderComponent('../src/lib/Navigation.svelte', false, {

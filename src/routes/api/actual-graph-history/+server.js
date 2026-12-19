@@ -7,6 +7,16 @@ const headers = { 'Cache-Control': 'no-store' };
 
 // Defaults and station-only city selection match +page.server.js. Explicit
 // stations override the city default; municipality always follows selected city.
+// Response: { sources: [{ id, label, color, includeInAverage: false, stationId
+// or municipalityId, points: [{ time, temperature, precipitation, windSpeed,
+// humidity, pressure, metadata: { [metric]: provenance }, details: {
+// [metric]: Danish description } }] }], errors: string[] }.
+// Metrics are finite numbers or null; missing hours are not created. UTC times
+// fall within [now - 12 hours, now]. Station samples must already be hour-aligned.
+// Municipality means use their one-hour interval start, and only ended periods.
+// precip_past1h uses observed minus one hour; acc_precip uses from/to. Both
+// describe the completed hour beginning at time, like next-hour forecasts.
+// Municipality mean_pressure is not asserted to be sea-level pressure.
 export async function GET({ url }) {
   const explicit = url.searchParams.has('station');
   const station = explicit ? getStation(url.searchParams) : undefined;

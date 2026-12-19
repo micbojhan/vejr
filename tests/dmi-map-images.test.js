@@ -105,7 +105,7 @@ test('collects only allowlisted daily map products and avoids fetching saved pro
   assert.equal(requests.length, climateMapIds.length);
   assert.deepEqual(saved.map(({ key }) => key), climateMapIds.map((id) => `${id}-20261219`));
   assert.ok(requests.every((url) => url.origin === 'https://www.dmi.dk' &&
-    /^\/fileadmin\/tkdata\/KlGridDK\/grid_maps\/day\/(?:601|212|101|112|122|201|401|301|302|305|371|504|680)\/interpolated_1\/2026\/12\/20261219\.png$/.test(url.pathname)));
+    /^\/fileadmin\/tkdata\/KlGridDK\/grid_maps\/day\/(?:601|212|101|112|122|201|401|301|302|305|371|504|680|906)\/interpolated_1\/2026\/12\/20261219\.png$/.test(url.pathname)));
   assert.deepEqual(cooldowns, Array(climateMapIds.length).fill(6 * 60 * 60_000));
   const daily = getClimateMaps(new Date(now));
   assert.equal(daily.date, '2026-12-19');

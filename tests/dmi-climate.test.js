@@ -30,6 +30,71 @@ function collection(features) {
   return { type: 'FeatureCollection', numberReturned: features.length, features };
 }
 
+test('collects supplied 10years references with real inclusive periods, metadata and daily throttle shared across cities', async (t) => {
+  const context = await setup(t);
+  const requests = [];
+  const delays = [];
+  const options = {
+    now: context.now, cache: context.cache(), sleep: async (ms) => delays.push(ms), random: () => 0,
+    fetchImpl: async (input) => {
+      const url = new URL(input);
+      requests.push(url);
+      const properties = {
+        timeResolution: '10years', from: '2011-01-01T00:00:00+00:00', to: '2020-12-31T23:59:59+00:00',
+        timePeriod: 'March', normalOrReference: 'Reference value'
+      };
+      return Response.json(collection(url.searchParams.get('offset') === '0'
+        ? [feature('0710', url.searchParams.get('parameterId'), properties)] : []));
+    }
+  };
+  const client = createDmiClimateClient(options);
+  const result = await client.collectDmiClimateDecades('hadsten');
+  assert.deepEqual(Object.keys(result['10years']), ['acc_precip', 'mean_temp', 'bright_sunshine']);
+  assert.equal(requests.length, 6);
+  assert.equal(delays.length, 5);
+  for (const url of requests) {
+    assert.equal(url.pathname, '/v2/climateData/collections/municipalityValue/items');
+    assert.equal(url.searchParams.get('municipalityId'), '0710');
+    assert.equal(url.searchParams.get('timeResolution'), '10years');
+    assert.equal(url.searchParams.get('limit'), '1000');
+    assert.equal(url.searchParams.has('datetime'), false);
+  }
+  assert.equal(result['10years'].mean_temp.data.points[0].to, '2020-12-31T23:59:59+00:00');
+  assert.equal(result['10years'].mean_temp.data.points[0].timePeriod, 'March');
+  assert.equal(result['10years'].mean_temp.data.points[0].normalOrReference, 'Reference value');
+  assert.deepEqual(await client.collectDmiClimateDecades('laurbjerg'), result);
+  context.setTime(context.now() + 86_399_999);
+  const restarted = createDmiClimateClient({ ...options, cache: context.cache() });
+  assert.deepEqual(await restarted.collectDmiClimateDecades('hadsten'), result);
+  assert.equal(requests.length, 6);
+  context.setTime(context.now() + 1);
+  await restarted.collectDmiClimateDecades('hadsten');
+  assert.equal(requests.length, 12);
+});
+
+test('10years errors are explicit, bounded, and do not prevent the other supplied parameters', async () => {
+  const requests = [];
+  const client = createDmiClimateClient({
+    now: () => Date.parse('2026-12-20T12:00:00Z'),
+    cache: async (_key, callback) => {
+      try { return { data: await callback({ setMinimumDelay: () => {} }) }; }
+      catch (error) { return { error: error.message }; }
+    },
+    sleep: async () => {},
+    fetchImpl: async (input) => {
+      const url = new URL(input);
+      requests.push(url.searchParams.get('parameterId'));
+      return new Response('', { status: 503 });
+    }
+  });
+  await assert.rejects(client.collectDmiClimateDecades('hadsten'), (error) => {
+    assert.equal(error.errors.length, 3);
+    assert.match(error.message, /0710\/acc_precip\/10years/);
+    return true;
+  });
+  assert.deepEqual(requests, ['acc_precip', 'mean_temp', 'bright_sunshine']);
+});
+
 test('isolates parameters, preserves values and metadata, and sends the expected request', async (t) => {
   const context = await setup(t);
   const requests = [];
