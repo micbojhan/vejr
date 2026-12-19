@@ -9,6 +9,10 @@ export function runWithLiveWeather(callback) {
   return liveWeatherContext.run(true, callback);
 }
 
+export function isLiveWeatherContext() {
+  return liveWeatherContext.getStore() === true;
+}
+
 export function isWeatherArchiveOnly() {
   return (process.env.NODE_ENV === 'development' || import.meta.env?.DEV === true) &&
     liveWeatherContext.getStore() !== true;

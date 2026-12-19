@@ -1,6 +1,7 @@
 import { cities } from '../cities.js';
 import { createDmiSiteCache } from './dmi-site-cache.js';
-import { fetchArchivedWeather, isWeatherArchiveOnly } from './raw-weather-fetch.js';
+import { fetchArchivedWeather, isLiveWeatherContext, isWeatherArchiveOnly } from './raw-weather-fetch.js';
+import { rawWeatherHistory } from './raw-weather-history.js';
 import { applyYrCacheHeaders } from './yr-cache-headers.js';
 import path from 'node:path';
 
@@ -17,7 +18,7 @@ const object = (value) => value !== null && typeof value === 'object' && !Array.
 
 function validDate(value) {
   if (typeof value !== 'string') return false;
-  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,3})?(Z|[+-]\d{2}:\d{2})$/.exec(value);
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(Z|[+-]\d{2}:\d{2})$/.exec(value);
   if (!m) return false;
   const [, year, month, day, hour, minute, second, zone] = m;
   const date = new Date(Date.UTC(+year, +month - 1, +day));
@@ -48,12 +49,82 @@ export function parseYrSiteLocation(payload, id) {
     position: { lat: payload.position.lat, lon: payload.position.lon }, timeZone: payload.timeZone };
 }
 
-export function parseYrSiteCelestial(payload) {
-  if (!object(payload) || !Array.isArray(payload.days) ||
-      !payload.days.every((day) => object(day) && validDate(day.date))) {
+export function parseYrSiteCelestial(payload, timeZone = 'Europe/Copenhagen') {
+  const formatter = new Intl.DateTimeFormat('en', {
+    timeZone, year: 'numeric', month: '2-digit', day: '2-digit'
+  });
+  const dateKey = (value) => {
+    const parts = Object.fromEntries(formatter.formatToParts(new Date(value)).map(({ type, value }) => [type, value]));
+    return `${parts.year}-${parts.month}-${parts.day}`;
+  };
+  const days = new Map();
+  const ensureDay = (date) => {
+    if (!days.has(date)) days.set(date, { date, sun: null, moon: null });
+    return days.get(date);
+  };
+  const project = (input, expectedDate) => {
+    for (const [body, types, key] of [
+      [input.sun, ['sunrise', 'sunset'], 'sun'],
+      [input.moon, ['moonrise', 'moonset'], 'moon']
+    ]) {
+      if (!object(body) || !Array.isArray(body.events)) continue;
+      for (const event of body.events) {
+        if (!object(event) || !types.includes(event.type) || !validDate(event.time)) continue;
+        const date = dateKey(event.time);
+        if (expectedDate && date !== expectedDate) continue;
+        const day = ensureDay(date);
+        const target = key === 'sun' ? (day.sun ??= { sunrise: null, sunset: null })
+          : (day.moon ??= { moonrise: null, moonset: null });
+        target[event.type] = event.time;
+      }
+    }
+  };
+  if (object(payload) && Array.isArray(payload.days)) {
+    for (const day of payload.days) {
+      if (!object(day) || !validDate(day.date)) throw new Error('Invalid Yr celestial events schema');
+      const date = dateKey(day.date);
+      ensureDay(date);
+      project(day, date);
+    }
+  } else if (object(payload) && object(payload.sun) && Array.isArray(payload.sun.events) &&
+      object(payload.moon) && Array.isArray(payload.moon.events)) {
+    project(payload);
+  } else {
     throw new Error('Invalid Yr celestial events schema');
   }
-  return { days: payload.days.map((day) => ({ date: day.date, sun: null, moon: null })) };
+  return { days: [...days.values()].sort((a, b) => a.date.localeCompare(b.date)) };
+}
+
+async function getArchivedYrCelestial(cityId, timeZone, archive) {
+  const byDate = new Map();
+  for (const resource of ['celestial', 'celestial-single-day']) {
+    try {
+      const snapshot = await archive.latest({ source: 'yr', resource, city: cityId });
+      if (!snapshot) continue;
+      if (!validDate(snapshot.fetchedAt)) throw new Error('Invalid source retrieval time');
+      const parsed = parseYrSiteCelestial(JSON.parse(snapshot.payloadJson), timeZone);
+      for (const day of parsed.days) {
+        if (!byDate.has(day.date)) byDate.set(day.date, { date: day.date, sun: null, moon: null });
+        const current = byDate.get(day.date);
+        for (const [body, fields] of [['sun', ['sunrise', 'sunset']], ['moon', ['moonrise', 'moonset']]]) {
+          for (const field of fields) {
+            const time = day[body]?.[field];
+            if (!time) continue;
+            current[body] ??= Object.fromEntries(fields.map((name) => [name, null]));
+            const previous = current[body][field];
+            if (!previous || Date.parse(snapshot.fetchedAt) > Date.parse(previous.retrievedAt)) {
+              current[body][field] = { time, retrievedAt: snapshot.fetchedAt, source: resource };
+            }
+          }
+        }
+      }
+    } catch (error) {
+      console.error(`Yr celestial archive failure (${cityId}, ${resource}):`, error);
+      return { error: 'Yr celestial-arkivet kunne ikke læses eller fortolkes' };
+    }
+  }
+  if (!byDate.size) return { error: 'Yr celestial-data er ikke tilgængelige i arkivet' };
+  return { data: { days: [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date)) } };
 }
 
 export function parseYrSiteForecast(payload) {
@@ -99,6 +170,7 @@ export function projectYrSiteForecast(payload) {
 export function createYrSiteClient({
   fetchImpl = (...args) => fetch(...args),
   cache = createDmiSiteCache({ directory: path.resolve('.env.yr-site-cache') }),
+  archive = rawWeatherHistory,
   now = Date.now
 } = {}) {
   async function resource(id, name, suffix, parse) {
@@ -130,13 +202,16 @@ export function createYrSiteClient({
     if (typeof cityId !== 'string' || !Object.hasOwn(cities, cityId)) throw new Error('Unknown city');
     const id = cities[cityId].yrId;
     const forecastRequest = resource(id, 'forecast', '/forecast', parseYrSiteForecast);
+    const celestialRequest = forecastOnly ? null : isLiveWeatherContext()
+      ? resource(id, 'celestial', '/celestialeventsmultipledays', (payload) => parseYrSiteCelestial(payload, cities[cityId].timeZone))
+      : getArchivedYrCelestial(cityId, cities[cityId].timeZone, archive);
     const [forecast, location, warnings, celestial] = await Promise.all(forecastOnly
       ? [forecastRequest]
       : [
         forecastRequest,
         resource(id, 'location', '?language=nb', (payload) => parseYrSiteLocation(payload, id)),
         resource(id, 'warnings', '/warnings?language=nb', parseYrSiteWarnings),
-        resource(id, 'celestial', '/celestialeventsmultipledays', parseYrSiteCelestial)
+        celestialRequest
       ]);
     let projected = forecast;
     if (Object.hasOwn(forecast, 'data')) {

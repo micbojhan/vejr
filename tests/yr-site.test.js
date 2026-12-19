@@ -3,6 +3,8 @@ import test from 'node:test';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { createDmiSiteCache } from '../src/lib/server/dmi-site-cache.js';
+import { createRawWeatherHistory } from '../src/lib/server/raw-weather-history.js';
+import { createArchivedWeatherFetch, runWithLiveWeather } from '../src/lib/server/raw-weather-fetch.js';
 import { createYrSiteClient, parseYrSiteForecast, projectYrSiteForecast, parseYrSiteWarnings, parseYrSiteLocation, parseYrSiteCelestial } from '../src/lib/server/yr-site.js';
 import { GET } from '../src/routes/api/yr-site/+server.js';
 
@@ -33,7 +35,22 @@ test('location and celestial expose only evidenced fields', () => {
   assert.throws(() => parseYrSiteLocation(location('1'), '2624652'), /schema/);
   assert.throws(() => parseYrSiteLocation({ ...location('1'), timeZone: 'bad' }, '1'), /timezone/);
   assert.deepEqual(parseYrSiteCelestial(celestial), {
-    days: [{ date: '2026-12-20T00:00:00+01:00', sun: null, moon: null }]
+    days: [{ date: '2026-12-20', sun: null, moon: null }]
+  });
+  assert.deepEqual(parseYrSiteCelestial({
+    sun: { events: [
+      { type: 'sunrise', time: '2026-12-20T08:50:00+01:00' },
+      { type: 'sunset', time: '2026-12-20T15:45:00+01:00' },
+      { type: 'sunrise', time: '<img src=x onerror=alert(1)>' },
+      { type: 'max', time: '2026-12-20T12:00:00+01:00' }
+    ] },
+    moon: { events: [{ type: 'moonrise', time: '2026-12-20T12:20:00+01:00' }] }
+  }), {
+    days: [{
+      date: '2026-12-20',
+      sun: { sunrise: '2026-12-20T08:50:00+01:00', sunset: '2026-12-20T15:45:00+01:00' },
+      moon: { moonrise: '2026-12-20T12:20:00+01:00', moonset: null }
+    }]
   });
   assert.throws(() => parseYrSiteCelestial({ days: [{}] }), /schema/);
   assert.throws(() => parseYrSiteCelestial({ days: [{ date: '2026-02-31T00:00:00Z' }] }), /schema/);
@@ -83,7 +100,12 @@ test('client isolates unknown sections, known cities, and concurrent requests', 
       : url.includes('/celestialeventsmultipledays') ? celestial : location(id);
     return new Response(JSON.stringify(body));
   };
-  const client = createYrSiteClient({ cache, fetchImpl, now: afterHold });
+  const archive = {
+    latest: async ({ resource }) => resource === 'celestial'
+      ? { fetchedAt: '2026-12-20T00:00:00Z', payloadJson: JSON.stringify(celestial) }
+      : null
+  };
+  const client = createYrSiteClient({ cache, fetchImpl, archive, now: afterHold });
   const [a, b] = await Promise.all([client('aarhus'), client('aarhus')]);
   assert.deepEqual(a, b);
   assert.deepEqual(a.warnings.data, { warnings: [] });
@@ -94,7 +116,6 @@ test('client isolates unknown sections, known cities, and concurrent requests', 
   assert.equal(a.location.data.id, '2-2624652');
   assert.equal(a.celestial.data.days[0].sun, null);
   assert.deepEqual(requests.sort(), [
-    'https://www.yr.no/api/v0/locations/2-2624652/celestialeventsmultipledays',
     'https://www.yr.no/api/v0/locations/2-2624652/forecast',
     'https://www.yr.no/api/v0/locations/2-2624652/warnings?language=nb',
     'https://www.yr.no/api/v0/locations/2-2624652?language=nb'
@@ -105,6 +126,135 @@ test('client isolates unknown sections, known cities, and concurrent requests', 
   await client('silkeborg');
   assert.ok(requests.some((url) => url.includes('2-2614030/warnings')));
   await assert.rejects(client('__proto__'), /Unknown city/);
+});
+
+test('celestial times merge saved SQLite responses without a celestial upstream request', async (t) => {
+  const dir = await directory(t);
+  const archive = createRawWeatherHistory({ directory: dir });
+  await archive.save({
+    source: 'yr', resource: 'celestial', city: 'aarhus', fetchedAt: '2026-12-20T00:00:00Z',
+    payload: { days: [
+      { date: '2026-12-20T00:00:00+01:00', sun: { events: [
+        { type: 'sunrise', time: '2026-12-20T08:50:00+01:00' },
+        { type: 'sunset', time: '2026-12-20T15:45:00+01:00' }
+      ] }, moon: { events: [{ type: 'moonrise', time: '2026-12-20T12:20:00+01:00' }] } },
+      { date: '2026-12-21T00:00:00+01:00', sun: { events: [] }, moon: { events: [] } }
+    ] }
+  });
+  await archive.save({
+    source: 'yr', resource: 'celestial-single-day', city: 'aarhus', fetchedAt: '2026-12-20T01:00:00Z',
+    payload: {
+      sun: { events: [{ type: 'sunrise', time: '2026-12-20T08:51:00+01:00' }] },
+      moon: { events: [{ type: 'moonset', time: '2026-12-20T02:00:00+01:00' }] }
+    }
+  });
+  const requests = [];
+  const cache = async (key, load) => ({ data: await load({ setMinimumDelay() {}, setExpiresAt() {} }), retrievedAt: '2026-12-20T02:00:00Z' });
+  const client = createYrSiteClient({
+    archive,
+    cache,
+    now: afterHold,
+    fetchImpl: async (url) => {
+      requests.push(url);
+      const body = url.includes('/forecast') ? forecast : url.includes('/warnings') ? warnings : location('2624652');
+      return new Response(JSON.stringify(body));
+    }
+  });
+  const result = await client('aarhus');
+  assert.deepEqual(result.celestial.data.days, [
+    {
+      date: '2026-12-20',
+      sun: {
+        sunrise: { time: '2026-12-20T08:51:00+01:00', retrievedAt: '2026-12-20T01:00:00Z', source: 'celestial-single-day' },
+        sunset: { time: '2026-12-20T15:45:00+01:00', retrievedAt: '2026-12-20T00:00:00Z', source: 'celestial' }
+      },
+      moon: {
+        moonrise: { time: '2026-12-20T12:20:00+01:00', retrievedAt: '2026-12-20T00:00:00Z', source: 'celestial' },
+        moonset: { time: '2026-12-20T02:00:00+01:00', retrievedAt: '2026-12-20T01:00:00Z', source: 'celestial-single-day' }
+      }
+    },
+    { date: '2026-12-21', sun: null, moon: null }
+  ]);
+  assert.equal(result.celestial.retrievedAt, undefined);
+  assert.equal(requests.some((url) => url.includes('celestial')), false);
+});
+
+test('celestial grouping uses the city timezone and rejects events outside their declared local day', () => {
+  const parsed = parseYrSiteCelestial({
+    days: [{
+      date: '2026-03-29T00:00:00+01:00',
+      sun: { events: [
+        { type: 'sunrise', time: '2026-03-29T01:30:00Z' },
+        { type: 'sunset', time: '2026-03-29T23:30:00Z' }
+      ] },
+      moon: { events: [{ type: 'moonrise', time: '2026-03-28T23:30:00Z' }] }
+    }]
+  }, 'Europe/Copenhagen');
+  assert.deepEqual(parsed.days, [{
+    date: '2026-03-29',
+    sun: { sunrise: '2026-03-29T01:30:00Z', sunset: null },
+    moon: { moonrise: '2026-03-28T23:30:00Z', moonset: null }
+  }]);
+  const single = parseYrSiteCelestial({
+    sun: { events: [{ type: 'sunrise', time: '2026-12-19T22:30:00Z' }] },
+    moon: { events: [] }
+  }, 'Africa/Cairo');
+  assert.equal(single.days[0].date, '2026-12-20');
+});
+
+test('collector live context fetches and archives celestial data through the existing cache', async (t) => {
+  const dir = await directory(t);
+  const archive = createRawWeatherHistory({ directory: dir });
+  let now = afterHold();
+  const calls = [];
+  const fetchImpl = createArchivedWeatherFetch({
+    archive, now: () => now,
+    fetchImpl: async (url) => {
+      calls.push(url);
+      const body = url.includes('/forecast') ? forecast : url.includes('/warnings') ? warnings
+        : url.includes('/celestialeventsmultipledays') ? celestial : location('2624652');
+      return Response.json(body);
+    }
+  });
+  const client = createYrSiteClient({
+    archive, fetchImpl, now: () => now,
+    cache: createDmiSiteCache({ directory: dir, now: () => now })
+  });
+  await runWithLiveWeather(() => client('aarhus'));
+  await runWithLiveWeather(() => client('aarhus'));
+  assert.equal(calls.filter((url) => url.includes('celestialeventsmultipledays')).length, 1);
+  assert.deepEqual(JSON.parse((await archive.latest({ source: 'yr', resource: 'celestial', city: 'aarhus' })).payloadJson), celestial);
+  await client('aarhus');
+  assert.equal(calls.filter((url) => url.includes('celestialeventsmultipledays')).length, 1);
+  now += 600_000;
+  await runWithLiveWeather(() => client('aarhus', { forecastOnly: true }));
+  assert.equal(calls.filter((url) => url.includes('celestialeventsmultipledays')).length, 1);
+});
+
+test('archive database and JSON failures are logged and surfaced instead of silently falling back', async () => {
+  const original = console.error;
+  const logs = [];
+  console.error = (...args) => logs.push(args);
+  try {
+    for (const fail of ['database', 'json', 'schema']) {
+      const client = createYrSiteClient({
+        now: afterHold,
+        cache: async () => ({ error: 'unrelated' }),
+        archive: { latest: async ({ resource }) => {
+          if (resource === 'celestial') return { fetchedAt: '2026-12-20T00:00:00Z', payloadJson: JSON.stringify(celestial) };
+          if (fail === 'database') throw new Error('database failed');
+          return { fetchedAt: '2026-12-20T00:00:00Z', payloadJson: fail === 'json' ? '{' : '{}' };
+        } }
+      });
+      const result = await client('aarhus');
+      assert.match(result.celestial.error, /ikke læses eller fortolkes/);
+      assert.equal(result.celestial.data, undefined);
+    }
+    assert.equal(logs.length, 3);
+    assert.ok(logs.every(([message]) => message.includes('celestial-single-day')));
+  } finally {
+    console.error = original;
+  }
 });
 
 test('invalid forecast projection remains an error without retrying the cached raw response', async (t) => {
@@ -153,7 +303,7 @@ test('cache failure is logged and never triggers upstream requests', async () =>
     });
     const result = await client('aarhus');
     assert.match(result.forecast.error, /cache unavailable/);
-    assert.equal(logs.length, 4);
+    assert.equal(logs.length, 3);
     assert.ok(logs.every((entry) => entry[1] === failure));
   } finally {
     console.error = original;
@@ -172,10 +322,10 @@ test('response cache lifetime survives errors and restart and exceeds ten minute
   assert.match((await client()('aarhus')).warnings.error, /503/);
   now += 1_199_999;
   assert.match((await client()('aarhus')).warnings.error, /503/);
-  assert.equal(calls, 4);
+  assert.equal(calls, 3);
   now++;
   await client()('aarhus');
-  assert.equal(calls, 8);
+  assert.equal(calls, 6);
 });
 
 test('Expires and Date impose a conservative delay after completion', async (t) => {
@@ -193,10 +343,10 @@ test('Expires and Date impose a conservative delay after completion', async (t) 
   await client('aarhus');
   now += 1_199_999;
   await client('aarhus');
-  assert.equal(calls, 4);
+  assert.equal(calls, 3);
   now++;
   await client('aarhus');
-  assert.equal(calls, 8);
+  assert.equal(calls, 6);
 });
 
 test('the ten-minute minimum starts after failed response parsing completes', async (t) => {
@@ -216,10 +366,10 @@ test('the ten-minute minimum starts after failed response parsing completes', as
   const completed = now;
   now = completed + 589_999;
   await client('aarhus');
-  assert.equal(calls, 4);
+  assert.equal(calls, 3);
   now = completed + 600_000;
   await client('aarhus');
-  assert.equal(calls, 8);
+  assert.equal(calls, 6);
 });
 
 test('earlier probes prevent requests during the initial hold', async () => {
@@ -249,7 +399,7 @@ test('Aarhus probe response expiry postpones each resource separately', async ()
   assert.deepEqual(keys.splice(0), ['forecast-2624652', 'location-2624652', 'warnings-2624652']);
   now = Date.parse('2026-12-19T23:29:23Z');
   await client('aarhus');
-  assert.equal(keys.length, 4);
+  assert.equal(keys.length, 3);
 });
 
 test('route rejects unknown and repeated city IDs without upstream access', async () => {

@@ -26,6 +26,30 @@ const city = { id: 'aarhus', name: 'Aarhus', yrId: '2624652', lat: 56, lon: 10 }
 const station = stations['06072'];
 const climate = { date: '2026-12-19', maps: [{ id: '601', name: 'Nedbør', url: '/api/dmi-map-images/climate/601-20261219' }] };
 
+test('Yr celestial display shows each source retrieval time in the selected city timezone', async () => {
+  const event = (time, retrievedAt, source) => ({ time, retrievedAt, source });
+  const body = await renderComponent('../src/lib/YrOverview.svelte', false, {
+    city: cities.hurghada, loading: false, error: null,
+    site: {
+      location: { data: { timeZone: 'Europe/Copenhagen' } },
+      celestial: { data: { days: [{
+        date: '2099-12-20',
+        sun: {
+          sunrise: event('2099-12-20T04:30:00Z', '2099-12-19T20:00:00Z', 'celestial'),
+          sunset: event('2099-12-20T15:00:00Z', '2099-12-19T21:00:00Z', 'celestial-single-day')
+        },
+        moon: null
+      }] } }
+    }
+  });
+  assert.match(body, /tider i Africa\/Cairo/);
+  assert.match(body, /06\.30/);
+  assert.match(body, /17\.00/);
+  assert.match(body, /flerdagssvar, hentet 19\. dec\. 2099, 22\.00/);
+  assert.match(body, /endagssvar, hentet 19\. dec\. 2099, 23\.00/);
+  assert.match(body, /Måne op/);
+});
+
 test('forsiden viser lokalt arkiverede DMI-kort uden direkte billedkald', async () => {
   for (const dev of [true, false]) {
     const body = await renderComponent('../src/routes/+page.svelte', dev, { data: { city, climate, station } });
