@@ -3,7 +3,7 @@
   import { combineForecasts, forecastMetrics, makeForecastGraph } from './forecast-comparison.js';
   import { buildForecastPeriods } from './forecast-periods.js';
 
-  let { city, sources: availableSources, graphHistory, graphHistoryError, graphHistoryLoading, longForecast, dailyForecasts = [], yrError, metError, metModelError, iconError, dmiError, dmiModelError, knmiError, ukmoError, europeanError, yrLoading, iconLoading, dmiLoading, dmiModelLoading, metModelLoading, europeanLoading, historyErrors = [] } = $props();
+  let { city, sources: availableSources, graphHistory, graphHistoryError, graphHistoryLoading, actualHistory, actualHistoryError, actualHistoryLoading, longForecast, dailyForecasts = [], yrError, metError, metModelError, iconError, dmiError, dmiModelError, knmiError, ukmoError, europeanError, yrLoading, iconLoading, dmiLoading, dmiModelLoading, metModelLoading, europeanLoading, historyErrors = [] } = $props();
 
   let now = $state(Date.now());
   let selectedPeriod = $state('centered');
@@ -24,6 +24,10 @@
       const existing = sources.find((item) => item.id === source.id);
       if (existing) existing.points = [...points, ...existing.points];
       else sources.push({ ...source, duplicateOf: duplicateSources[source.id] ?? [], points });
+    }
+    for (const source of actualHistory?.sources ?? []) {
+      sources.push({ ...source, includeInAverage: false,
+        points: source.points.filter((point) => Date.parse(point.time) <= now) });
     }
     return sources;
   });
@@ -65,7 +69,8 @@
   let sources = $derived(selectedSources.filter((source) => rows.some((row) =>
     forecastMetrics.some(({ key }) => Number.isFinite(row.values[source.id]?.[key]))
   )));
-  const linePriority = (id) => id === 'average' ? 2 : (id === 'yr' || id === 'dmi' ? 1 : 0);
+  const isActual = (id) => id === 'dmi-observation' || id === 'dmi-municipality';
+  const linePriority = (id) => id === 'average' ? 3 : isActual(id) ? 2 : (id === 'yr' || id === 'dmi' ? 1 : 0);
   let charts = $derived(forecastMetrics.map((metric) => {
     const graph = makeForecastGraph(rows, sources, metric.key, domain);
     if (graph) graph.lines.sort((a, b) => linePriority(a.id) - linePriority(b.id));
@@ -119,7 +124,7 @@
     </select>
     <p>Kurverne viser prognoser for {city.name}. Den stiplede linje er et simpelt gennemsnit, kun hvor mindst to kilder har en værdi.</p>
     {#if selectedPeriod === 'centered'}
-      <p class="note">Før nu vises gemte prognoser fra før den enkelte time, ikke faktiske målinger. Efter nu vises aktuelle prognoser. Manglende historik efterlades tom.</p>
+      <p class="note">Før nu vises tidligere gemte prognoser sammen med særskilt markerede DMI-stationsmålinger og kommuneværdier, når de er tilgængelige. Stationsmålinger er rå punktmålinger; kommuneværdier er arealværdier og ikke målinger på stationen. De indgår ikke i prognosegennemsnittet. Efter nu vises aktuelle prognoser. Manglende data efterlades tomme.</p>
     {:else if buckets}
       <p class="note">Hvert punkt er et simpelt gennemsnit af de tilgængelige prognosepunkter fra samme kilde i perioden. Kildernes antal og tidsafstand kan variere; det er ikke nødvendigvis et repræsentativt tidsvægtet gennemsnit. Der beregnes ikke gennemsnit på tværs af kilder for disse perioder. Nedbør summeres kun, når alle timer i perioden har en gyldig værdi. I dag vises kun fremtidige punkter.</p>
     {:else}
@@ -127,6 +132,13 @@
     {/if}
     {#if graphHistoryLoading}<p role="status">Henter gemt grafhistorik...</p>{/if}
     {#if graphHistoryError}<p class="notice" role="status">Gemt grafhistorik kunne ikke hentes: {graphHistoryError}</p>{/if}
+    {#if selectedPeriod === 'centered' && actualHistoryLoading}<p role="status">Henter gemte målinger...</p>{/if}
+    {#if selectedPeriod === 'centered' && actualHistoryError}<p class="notice" role="status">Målehistorik kunne ikke hentes: {actualHistoryError}</p>{/if}
+    {#if selectedPeriod === 'centered'}
+      {#each actualHistory?.errors ?? [] as actualError}
+        <p class="notice" role="status">{actualError}</p>
+      {/each}
+    {/if}
     <p class="note">Præcist identiske værdier fra beslægtede kilder skjules og tælles kun én gang for samme tidspunkt og måling. Værdier fra andre kilder bevares, også når de tilfældigvis er ens.</p>
     <p class="note">Modellerne er ikke nødvendigvis statistisk uafhængige. “Føles som” kan være beregnet forskelligt. Perioder og enheder for Yr og DMI's hjemmeside-data bygger på undersøgelser af brugen, ikke officiel dokumentation af disse endpoints. Yr bidrager kun med temperatur, vind og nedbør; DMI's tryk, skydække og “føles som” indgår ikke, da felterne ikke er tilstrækkeligt verificeret. DMI's stationsmålinger er observationer og indgår ikke i prognosegennemsnittet. TV 2 og AccuWeather indgår ikke som selvstændige prognoser.</p>
     <p class="note">Når siden henter data, gemmes prognoser og tilgængelige målinger til senere sammenligning. Der gives endnu ikke point eller ændres vægte: målingernes sted og tidsinterval skal først kunne sammenlignes retvisende med prognoserne.</p>
@@ -169,7 +181,7 @@
       <div class="legend" aria-label="Grafens signaturforklaring">
         {#if hasAverage}<span class="prominent"><i class="average"></i>Gennemsnit</span>{/if}
         {#each sources as source (source.id)}
-          <span class={{ prominent: source.id === 'yr' || source.id === 'dmi' }}><i class={{ highlight: source.id === 'yr' || source.id === 'dmi' }} style={`--line-color: ${source.color}`}></i>{source.label}</span>
+          <span class={{ prominent: source.id === 'yr' || source.id === 'dmi' || isActual(source.id) }}><i class={{ highlight: source.id === 'yr' || source.id === 'dmi', actual: isActual(source.id) }} style={`--line-color: ${source.color}`}></i>{source.label}</span>
         {/each}
       </div>
       {#each charts as chart (chart.key)}
@@ -192,7 +204,7 @@
                   <text x="510" y="12" text-anchor="middle" class="now-label">Nu</text>
                 {/if}
                 {#each chart.graph.lines as line (line.id)}
-                  <g class={{ 'average-line': line.id === 'average', 'highlight-line': line.id === 'yr' || line.id === 'dmi' }}>
+                  <g class={{ 'average-line': line.id === 'average', 'highlight-line': line.id === 'yr' || line.id === 'dmi', 'actual-line': isActual(line.id) }}>
                     {#if line.id === 'average'}
                       <path d={line.path} class="average-outline" />
                     {/if}
@@ -300,6 +312,7 @@
   .legend .prominent { font-weight: 700; }
   .legend i { width: 1.5rem; border-top: 1.5px solid var(--line-color); opacity: .7; }
   .legend i.highlight { border-top-width: 3px; opacity: 1; }
+  .legend i.actual { border-top-width: 3px; border-top-style: dashed; opacity: 1; }
   .legend i.average { border-top: 4px dashed #fff; opacity: 1; }
   figure { margin: 1.25rem 0; padding: .75rem; border: 1px solid #253a55; border-radius: 10px; background: #0c192a; }
   figcaption { font-size: 1.05rem; font-weight: 700; }
@@ -315,6 +328,7 @@
   .forecast-line { fill: none; stroke-width: 1.25; opacity: .7; }
   g:not(.highlight-line):not(.average-line) circle { opacity: .7; }
   .highlight-line .forecast-line { stroke-width: 2.75; opacity: 1; }
+  .actual-line .forecast-line { stroke-width: 2.75; stroke-dasharray: 4 3; opacity: 1; }
   .average-line .forecast-line, .average-outline { fill: none; stroke-dasharray: 8 5; stroke-linecap: round; }
   .average-line .forecast-line { stroke-width: 4; opacity: 1; }
   .average-outline { stroke: #07111f; stroke-width: 7; }

@@ -47,6 +47,9 @@
   let graphHistory = $state(null);
   let graphHistoryError = $state(null);
   let graphHistoryLoading = $state(true);
+  let actualHistory = $state(null);
+  let actualHistoryError = $state(null);
+  let actualHistoryLoading = $state(false);
   let historyErrors = $derived([
     weather?.historyError, yrSite?.historyError, dmiSite?.historyError, iconForecast?.historyError,
     metModel?.historyError, dmiModel?.historyError, europeanForecasts?.historyError, climate?.historyError
@@ -265,6 +268,22 @@
       }
     }
 
+    async function loadActualHistory() {
+      actualHistoryLoading = true;
+      try {
+        const stationQuery = station ? `&station=${encodeURIComponent(station.id)}` : '';
+        const response = await fetch(`/api/actual-graph-history?city=${encodeURIComponent(city.id)}${stationQuery}`);
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
+        if (!Array.isArray(result.sources) || !Array.isArray(result.errors)) throw new Error('Ugyldigt svar fra målehistorikken');
+        actualHistory = result;
+      } catch (cause) {
+        actualHistoryError = cause instanceof Error ? cause.message : 'Ukendt fejl';
+      } finally {
+        actualHistoryLoading = false;
+      }
+    }
+
     loadWeather();
     loadLongForecast();
     loadIconForecast();
@@ -284,6 +303,7 @@
     else europeanLoading = false;
     loadHistoricalForecast();
     loadGraphHistory();
+    if (hasDmiCoverage) loadActualHistory();
   });
 </script>
 
@@ -375,6 +395,9 @@
         {graphHistory}
         {graphHistoryError}
         {graphHistoryLoading}
+        {actualHistory}
+        {actualHistoryError}
+        {actualHistoryLoading}
         {longForecast}
         {dailyForecasts}
         {city}
