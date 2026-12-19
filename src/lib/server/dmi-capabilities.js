@@ -11,10 +11,18 @@ export function createDmiCapabilitiesClient({
   fetchImpl = (...args) => fetch(...args),
   cache = createDmiSiteCache({ directory: path.resolve('.env.weather-collector-cache') }),
   archive = rawWeatherHistory,
-  now = Date.now
+  now = Date.now,
+  archiveOnly = isWeatherArchiveOnly
 } = {}) {
   return async function getCapabilities() {
-    if (isWeatherArchiveOnly()) throw new Error('DMI capabilities unavailable in archive mode');
+    if (archiveOnly()) {
+      const snapshot = await archive.latest({ source: 'dmi-map', resource: 'wms-capabilities', city: null });
+      if (!snapshot) throw new Error('DMI capabilities archive is unavailable');
+      const data = { xml: JSON.parse(snapshot.payloadJson).xml, fetchedAt: snapshot.fetchedAt };
+      if (typeof data.xml !== 'string' || typeof data.fetchedAt !== 'string' ||
+          !Number.isFinite(Date.parse(data.fetchedAt))) throw new Error('DMI capabilities archive is invalid');
+      return data;
+    }
     const result = await cache('collector-dmi-map-capabilities', async (policy) => {
       policy.setMinimumDelay(minimumInterval);
       const response = await fetchImpl(new URL(url), {

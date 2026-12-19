@@ -57,9 +57,9 @@ test('forsiden viser lokalt arkiverede DMI-kort uden direkte billedkald', async 
       assert.equal(body.includes(resource), false, resource);
     }
     assert.ok(body.includes('/api/dmi-map-images/climate/601-20261219'));
-    assert.equal(body.includes('meteogram.svg'), !dev);
+    assert.ok(body.includes('meteogram.svg'));
     assert.equal(body.includes('Prognoserne kommer fra gemte databasedata og kan være forældede. Automatisk indsamling sker separat.'), dev);
-    assert.equal(body.includes('meteogram er ikke tilgængeligt'), dev);
+    assert.doesNotMatch(body, /meteogram er ikke tilgængeligt i udviklingstilstand/);
     assert.match(body, /href="https:\/\/www\.yr\.no/);
   }
 });
@@ -178,12 +178,12 @@ test('Hurghada-siden undgår danske DMI-data og stationsnavigation', async () =>
   assert.equal(data.city.timeZone, 'Africa/Cairo');
 });
 
-test('radaren bevarer den lokale MET-visning og skjuler eksterne kort i udvikling', async () => {
+test('radaren viser de samme kort i udvikling og produktion', async () => {
   for (const dev of [true, false]) {
     const body = await renderComponent('../src/lib/RadarOverview.svelte', dev, { city });
     assert.equal(body.includes('image/gif/Radar/'), false);
-    assert.equal(body.includes('class="radar-map'), !dev);
-    assert.equal(body.includes('radarkort og baggrundskortet er ikke tilgængelige i udviklingstilstand'), dev);
+    assert.ok(body.includes('class="radar-map'));
+    assert.doesNotMatch(body, /radarkort og baggrundskortet er ikke tilgængelige i udviklingstilstand/);
     assert.match(body, /Der er endnu ikke arkiveret DMI-radarbilleder/);
     assert.match(body, /src="\/api\/nordic-radar"/);
   }

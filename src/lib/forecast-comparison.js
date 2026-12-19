@@ -127,6 +127,32 @@ export function makeAccuracyHighlights(graph, comparison, rows, metric) {
   });
 }
 
+export function makePrecipitationBars(graph, highlights = []) {
+  const grouped = new Map();
+  for (const line of graph.lines) {
+    const marked = new Set(highlights.find((highlight) => highlight.id === line.id)?.points.map((point) => point.time));
+    for (const point of line.points) {
+      if (!grouped.has(point.time)) grouped.set(point.time, []);
+      grouped.get(point.time).push({ ...point, id: line.id, label: line.label, color: line.color, marked: marked.has(point.time) });
+    }
+  }
+
+  const groups = [...grouped.values()].sort((a, b) => a[0].x - b[0].x);
+  return groups.flatMap((group, index) => {
+    const x = group[0].x;
+    const leftGap = index ? x - groups[index - 1][0].x : Infinity;
+    const rightGap = index + 1 < groups.length ? groups[index + 1][0].x - x : Infinity;
+    const width = Math.min(30, leftGap * 0.8, rightGap * 0.8);
+    const groupLeft = Math.max(60, Math.min(960 - width, x - width / 2));
+    const barWidth = width / group.length;
+    return group.map((point, position) => {
+      const height = Math.max(0, 155 - point.y);
+      return { ...point, x: groupLeft + position * barWidth, y: height ? point.y : 154,
+        width: barWidth * 0.9, height: height || 1 };
+    });
+  });
+}
+
 export function makeForecastGraph(rows, sources, metric, domain) {
   const series = [
     ...sources.map((source) => ({ id: source.id, label: source.label, color: source.color })),

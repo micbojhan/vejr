@@ -1,6 +1,6 @@
 <script>
   import { onMount } from 'svelte';
-  import { combineForecasts, compareHistoricalForecasts, forecastMetrics, makeAccuracyHighlights, makeForecastGraph } from './forecast-comparison.js';
+  import { combineForecasts, compareHistoricalForecasts, forecastMetrics, makeAccuracyHighlights, makeForecastGraph, makePrecipitationBars } from './forecast-comparison.js';
   import { buildForecastPeriods } from './forecast-periods.js';
 
   let { city, sources: availableSources, graphHistory, graphHistoryError, graphHistoryLoading, actualHistory, actualHistoryError, actualHistoryLoading, longForecast, dailyForecasts = [], yrError, metError, metModelError, iconError, dmiError, dmiModelError, knmiError, ukmoError, europeanError, yrLoading, iconLoading, dmiLoading, dmiModelLoading, metModelLoading, europeanLoading, historyErrors = [] } = $props();
@@ -81,7 +81,8 @@
     const comparison = hasHistory
       ? compareHistoricalForecasts(comparisonRows, selectedSources, metric.key, now) : null;
     const highlights = makeAccuracyHighlights(graph, comparison, comparisonRows, metric.key);
-    return { ...metric, label: buckets && metric.key === 'precipitation' ? 'Samlet nedbør i perioden' : metric.label, graph, comparison, highlights };
+    const bars = graph && metric.key === 'precipitation' ? makePrecipitationBars(graph, highlights) : [];
+    return { ...metric, label: buckets && metric.key === 'precipitation' ? 'Samlet nedbør i perioden' : metric.label, graph, comparison, highlights, bars };
   }));
   let hasAverage = $derived(rows.some((row) => forecastMetrics.some(({ key }) => row.average[key] !== null)));
   const periodLabels = {
@@ -139,7 +140,7 @@
         <option {value}>{periodLabels[value]}</option>
       {/each}
     </select>
-    <p>Kurverne viser prognoser for {city.name}. Den stiplede linje er et simpelt gennemsnit, kun hvor mindst to kilder har en værdi.</p>
+    <p>Graferne viser prognoser for {city.name}. Den stiplede linje og de hvide nedbørssøjler viser et simpelt gennemsnit, kun hvor mindst to kilder har en værdi.</p>
     {#if hasHistory}
       <p class="note">Før nu vises tidligere gemte prognoser sammen med særskilt markerede DMI-stationsmålinger og kommuneværdier, når de er tilgængelige. Stationsmålinger er rå punktmålinger; kommuneværdier er arealværdier og ikke målinger på stationen. De indgår ikke i prognosegennemsnittet. Efter nu vises aktuelle prognoser. Manglende data efterlades tomme.</p>
     {:else if buckets}
@@ -211,16 +212,19 @@
         <figure>
           <figcaption>{chart.label} <span>({chart.unit})</span></figcaption>
           {#if chart.graph}
+            {#if chart.key === 'precipitation'}
+              <p class="note">Søjlerne viser kildernes værdier side om side ved hvert tidspunkt; nul vises på bundlinjen. Stationsmålinger dækker den foregående time, også når de forekommer med kortere mellemrum.</p>
+            {/if}
             {#if chart.comparison}
               <p class="accuracy">★ Tættest på {chart.comparison.reference.label}: {chart.comparison.winners.map(({ source }) => source.label).join(', ')}.
                 Gennemsnitlig absolut afvigelse {chart.comparison.winners[0].error.toFixed(2)} {chart.unit} over {chart.comparison.count} fælles timer.
-                Gul markering viser de sammenlignede punkter; overlappende kilder kan dele en linje.</p>
+                {chart.key === 'precipitation' ? 'Gul markering viser de sammenlignede søjler; identiske værdier kan dele en søjle.' : 'Gul markering viser de sammenlignede punkter; overlappende kilder kan dele en linje.'}</p>
             {:else if hasHistory}
               <p class="note">Ikke nok sammenlignelige historiske data til at fremhæve en prognose.</p>
             {/if}
             <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions Enable keyboard scrolling in the chart region. -->
             <div class="chart-scroll" tabindex="0" role="region" onkeydown={scrollChart} aria-label={`${chart.label}: rul vandret for at se alle tidspunkter`}>
-              <svg viewBox="0 0 980 195" role="img" aria-label={`${chart.label}, ${periodLabels[selectedPeriod]}`} style={!buckets ? `min-width: ${Math.max(760, chart.graph.timeTicks.length * 32 + 80)}px` : undefined}>
+              <svg viewBox="0 0 980 195" role="img" aria-label={`${chart.label}, ${periodLabels[selectedPeriod]}`} style={chart.key === 'precipitation' ? `min-width: ${Math.max(760, (buckets?.length ?? chart.graph.timeTicks.length) * 55 + 80)}px` : !buckets ? `min-width: ${Math.max(760, chart.graph.timeTicks.length * 32 + 80)}px` : undefined}>
                 {#each chart.graph.ticks as tick}
                   <line x1="60" y1={tick.y} x2="960" y2={tick.y} class="gridline" />
                   <text x="50" y={tick.y + 4} text-anchor="end">{number(tick.value)}</text>
@@ -249,21 +253,29 @@
                     {/each}
                   </g>
                 {/snippet}
-                {#each chart.graph.lines.filter((line) => !isActual(line.id)) as line (line.id)}
-                  {@render graphLine(line)}
-                {/each}
-                {#each chart.highlights as highlight (highlight.id)}
-                  <g class="accuracy-highlight">
-                    <path d={highlight.path} class="accuracy-outline" />
-                    <path d={highlight.path} class="accuracy-line" stroke={highlight.color} />
-                    {#each highlight.points as point (point.time)}
-                      <circle cx={point.x} cy={point.y} r="4" fill={highlight.color} />
-                    {/each}
-                  </g>
-                {/each}
-                {#each chart.graph.lines.filter((line) => isActual(line.id)) as line (line.id)}
-                  {@render graphLine(line)}
-                {/each}
+                {#if chart.key === 'precipitation'}
+                  {#each chart.bars as bar (`${bar.id}-${bar.time}`)}
+                    <rect class={{ marked: bar.marked, 'actual-bar': isActual(bar.id) }} x={bar.x} y={bar.y} width={bar.width} height={bar.height} fill={bar.color}>
+                      <title>{bar.label}: {dateTime(bar.time)} – {number(bar.value)} {chart.unit}{bar.detail ? ` · ${bar.detail}` : ''}{bar.savedAt ? ` · gemt ${dateTime(bar.savedAt)}` : ''}</title>
+                    </rect>
+                  {/each}
+                {:else}
+                  {#each chart.graph.lines.filter((line) => !isActual(line.id)) as line (line.id)}
+                    {@render graphLine(line)}
+                  {/each}
+                  {#each chart.highlights as highlight (highlight.id)}
+                    <g class="accuracy-highlight">
+                      <path d={highlight.path} class="accuracy-outline" />
+                      <path d={highlight.path} class="accuracy-line" stroke={highlight.color} />
+                      {#each highlight.points as point (point.time)}
+                        <circle cx={point.x} cy={point.y} r="4" fill={highlight.color} />
+                      {/each}
+                    </g>
+                  {/each}
+                  {#each chart.graph.lines.filter((line) => isActual(line.id)) as line (line.id)}
+                    {@render graphLine(line)}
+                  {/each}
+                {/if}
               </svg>
             </div>
             <details>
@@ -377,6 +389,8 @@
   .accuracy-outline { stroke: #ffd34e; stroke-width: 7; }
   .accuracy-line { stroke-width: 3; }
   .accuracy-highlight circle { stroke: #ffd34e; stroke-width: 2; opacity: 1; }
+  rect.actual-bar { stroke: #fff; stroke-width: .4; }
+  rect.marked { stroke: #ffd34e; stroke-width: 1.5; }
   svg .now-label { fill: #f9d776; }
   .forecast-line { fill: none; stroke-width: 1.25; opacity: .7; }
   g:not(.highlight-line):not(.average-line) circle { opacity: .7; }
