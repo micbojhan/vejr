@@ -113,7 +113,7 @@ test('radarens Retry-After-cooldown deles efter genstart', async (t) => {
   assert.equal(calls, 2);
 });
 
-test('radartimeout før headers giver 30 minutters cooldown før genforsøg', async (t) => {
+test('radartimeout før headers blokerer genforsøg også efter genstart', async (t) => {
   const directory = await createCacheDirectory(t);
   let now = 0;
   let calls = 0;
@@ -123,15 +123,15 @@ test('radartimeout før headers giver 30 minutters cooldown før genforsøg', as
     return new Response(gif, { headers: { 'Content-Type': 'image/gif' } });
   }, () => now, { directory });
   await assert.rejects(client(), /request timeout/);
-  now += 1_799_999;
-  await assert.rejects(client(), /cooldown/);
+  now += 30 * 24 * 60 * 60 * 1000;
+  await assert.rejects(createNordicRadarClient(async () => {
+    calls++;
+    return new Response(gif, { headers: { 'Content-Type': 'image/gif' } });
+  }, () => now, { directory })(), /unknown deadlines/);
   assert.equal(calls, 1);
-  now++;
-  assert.deepEqual((await client()).image, gif);
-  assert.equal(calls, 2);
 });
 
-test('ugyldig radarudløbstid afvises og en gyldig Retry-After respekteres', async (t) => {
+test('ugyldig radarudløbstid blokerer selv med en gyldig Retry-After', async (t) => {
   const directory = await createCacheDirectory(t);
   let now = 0;
   let calls = 0;
@@ -144,10 +144,7 @@ test('ugyldig radarudløbstid afvises og en gyldig Retry-After respekteres', asy
       : new Response(gif, { headers: { 'Content-Type': 'image/gif' } });
   }, () => now, { directory });
   await assert.rejects(client(), /invalid Expires or Retry-After/);
-  now += 7_199_999;
-  await assert.rejects(client(), /cooldown/);
+  now += 30 * 24 * 60 * 60 * 1000;
+  await assert.rejects(client(), /unknown deadlines/);
   assert.equal(calls, 1);
-  now++;
-  assert.deepEqual((await client()).image, gif);
-  assert.equal(calls, 2);
 });

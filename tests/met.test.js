@@ -96,7 +96,7 @@ test('fejl-cooldown overholder både Retry-After og Expires efter genstart', asy
   assert.equal(calls, 2);
 });
 
-test('ugyldige cacheheaders giver en eksplicit fejl og mindst 30 minutters cooldown', async (t) => {
+test('ugyldige cacheheaders blokerer genforsøg på ubestemt tid, også efter genstart', async (t) => {
   const directory = await createCacheDirectory(t);
   let now = 1_000_000;
   let calls = 0;
@@ -109,12 +109,59 @@ test('ugyldige cacheheaders giver en eksplicit fejl og mindst 30 minutters coold
   const url = new URL('https://api.met.no/weatherapi/locationforecast/2.0/complete');
   await assert.rejects(createMetClient(fetchImpl, () => now, { directory })(url), /invalid Expires or Retry-After/);
   const restarted = createMetClient(fetchImpl, () => now, { directory });
-  now += 1_799_999;
-  await assert.rejects(restarted(url), /cooldown/);
+  now += 30 * 24 * 60 * 60 * 1000;
+  await assert.rejects(restarted(url), /unknown deadlines/);
   assert.equal(calls, 1);
-  now++;
-  assert.deepEqual(await restarted(url), { value: 7 });
-  assert.equal(calls, 2);
+});
+
+test('ugyldig Retry-After blokerer selv med gyldig Expires', async (t) => {
+  const directory = await createCacheDirectory(t);
+  let now = 1_000_000;
+  let calls = 0;
+  const fetchImpl = async () => {
+    calls++;
+    return new Response('', {
+      status: 503,
+      headers: { Expires: new Date(now + 7_200_000).toUTCString(), 'Retry-After': 'invalid' }
+    });
+  };
+  const url = new URL('https://api.met.no/weatherapi/subseasonal/1.0/complete');
+  await assert.rejects(createMetClient(fetchImpl, () => now, { directory })(url), /invalid Expires or Retry-After/);
+  now += 30 * 24 * 60 * 60 * 1000;
+  await assert.rejects(createMetClient(fetchImpl, () => now, { directory })(url), /unknown deadlines/);
+  assert.equal(calls, 1);
+});
+
+test('ikke-HTTP-datoer og normaliserede ugyldige datoer blokerer genforsøg', async (t) => {
+  for (const expires of ['0', 'Sun, 30 Feb 2020 00:00:00 GMT']) {
+    const directory = await createCacheDirectory(t);
+    let calls = 0;
+    const client = createMetClient(async () => {
+      calls++;
+      return Response.json({ ok: true }, { headers: { Expires: expires } });
+    }, () => 1_000_000, { directory });
+    const url = new URL('https://api.met.no/weatherapi/subseasonal/1.0/complete');
+    await assert.rejects(client(url), /invalid Expires or Retry-After/);
+    await assert.rejects(client(url), /unknown deadlines/);
+    assert.equal(calls, 1);
+  }
+});
+
+test('accepterer begge ældre HTTP-datoformater uden tidligt genforsøg', async (t) => {
+  for (const expires of ['Sunday, 06-Nov-94 08:49:37 GMT', 'Sun Nov  6 08:49:37 1994']) {
+    const directory = await createCacheDirectory(t);
+    let now = Date.parse('Sun, 06 Nov 1994 07:00:00 GMT');
+    let calls = 0;
+    const client = createMetClient(async () => {
+      calls++;
+      return Response.json({ ok: true }, { headers: { Expires: expires } });
+    }, () => now, { directory });
+    const url = new URL('https://api.met.no/weatherapi/subseasonal/1.0/complete');
+    await client(url);
+    now = Date.parse('Sun, 06 Nov 1994 08:49:36 GMT');
+    await client(url);
+    assert.equal(calls, 1);
+  }
 });
 
 test('genbruger ikke en gammel Last-Modified efter et nyt svar uden headeren', async (t) => {
@@ -204,7 +251,7 @@ test('importerer eksisterende JSON-cache til SQLite uden ekstra leverandørkald'
   assert.equal(calls, 0);
 });
 
-test('importerer den anden agents cooldown og bevarer svaret til genvalidering', async (t) => {
+test('ældre cooldown med ukendt oprindelse kræver gennemgang efter import', async (t) => {
   const directory = await createCacheDirectory(t);
   const url = new URL('https://api.met.no/weatherapi/locationforecast/2.0/complete?lat=55.0&lon=12.0');
   const key = createHash('sha256').update(url.toString()).digest('hex');
@@ -220,11 +267,10 @@ test('importerer den anden agents cooldown og bevarer svaret til genvalidering',
     assert.equal(options.headers['If-Modified-Since'], 'Sat, 19 Dec 2026 12:00:00 GMT');
     return new Response(null, { status: 304 });
   }, () => now, { directory });
-  await assert.rejects(client(url), /cooldown/);
+  await assert.rejects(client(url), /unknown deadlines/);
+  now += 30 * 24 * 60 * 60 * 1000;
+  await assert.rejects(client(url), /unknown deadlines/);
   assert.equal(calls, 0);
-  now++;
-  assert.deepEqual(await client(url), { value: 42 });
-  assert.equal(calls, 1);
 });
 
 test('bevarer en importeret blokeret tilstand til administratorgennemgang', async (t) => {
@@ -286,7 +332,7 @@ test('afviser en beskadiget persistent cache uden at omgå den med et leverandø
   assert.equal(calls, 0);
 });
 
-test('genoptager et afbrudt kald efter 30 minutter uden kendt udløbstid', async (t) => {
+test('et ældre afbrudt kald uden sikre headers blokerer fortsat efter lang tid', async (t) => {
   const directory = await createCacheDirectory(t);
   const url = 'https://api.met.no/weatherapi/locationforecast/2.0/complete';
   const key = createHash('sha256').update(url).digest('hex');
@@ -300,11 +346,55 @@ test('genoptager et afbrudt kald efter 30 minutter uden kendt udløbstid', async
     calls++;
     return { payload: 42, expiresAt: now + 60_000, lastModified: null };
   };
-  await assert.rejects(get(url, load), /interrupted request cooldown/);
+  await assert.rejects(get(url, load), /unknown deadlines/);
   assert.equal(calls, 0);
-  now++;
-  assert.equal((await get(url, load)).payload, 42);
-  assert.equal(calls, 1);
+  now += 30 * 24 * 60 * 60 * 1000;
+  await assert.rejects(createMetCacheStore({ directory, now: () => now })(url, load), /unknown deadlines/);
+  assert.equal(calls, 0);
+});
+
+test('nedbrud før headers blokerer genforsøg efter genstart', async (t) => {
+  const directory = await createCacheDirectory(t);
+  const url = 'https://api.met.no/weatherapi/locationforecast/2.0/complete';
+  const moduleUrl = new URL('../src/lib/server/met-cache-store.js', import.meta.url).href;
+  const script = `
+    import { createMetCacheStore } from ${JSON.stringify(moduleUrl)};
+    const get = createMetCacheStore({ directory: process.argv[1], now: () => 1_000_000 });
+    await get(${JSON.stringify(url)}, async () => {
+      process.stdout.write('ready\\n');
+      setInterval(() => {}, 1000);
+      await new Promise(() => {});
+    });
+  `;
+  const child = spawn(process.execPath, ['--input-type=module', '--eval', script, directory], {
+    stdio: ['ignore', 'pipe', 'pipe']
+  });
+  t.after(() => {
+    if (child.exitCode === null && child.signalCode === null) child.kill();
+  });
+  const exit = once(child, 'exit');
+  await Promise.race([
+    once(child.stdout, 'data'),
+    exit.then(([code]) => { throw new Error(`child exited before acquiring lock: ${code}`); })
+  ]);
+  child.kill();
+  await exit;
+  let calls = 0;
+  const get = createMetCacheStore({ directory, now: () => 10_000_000_000 });
+  await assert.rejects(get(url, async () => { calls++; }), /unknown deadlines/);
+  assert.equal(calls, 0);
+});
+
+test('en loader uden registrerede headers kan ikke gemme et svar', async (t) => {
+  const directory = await createCacheDirectory(t);
+  const url = 'https://api.met.no/weatherapi/locationforecast/2.0/complete';
+  const get = createMetCacheStore({ directory, now: () => 1_000_000 });
+  await assert.rejects(get(url, async () => ({
+    payload: 42, expiresAt: 2_000_000, lastModified: null
+  })), /response deadlines are unknown/);
+  let calls = 0;
+  await assert.rejects(get(url, async () => { calls++; }), /unknown deadlines/);
+  assert.equal(calls, 0);
 });
 
 test('frigiver låsen ved procesnedbrud og overholder gemt Expires før nyt kald', async (t) => {
@@ -336,8 +426,9 @@ test('frigiver låsen ved procesnedbrud og overholder gemt Expires før nyt kald
   let now = 2_800_000;
   let calls = 0;
   const get = createMetCacheStore({ directory, now: () => now });
-  const load = async () => {
+  const load = async (_previous, policy) => {
     calls++;
+    await policy.observeResponse(new Headers());
     return { payload: 42, expiresAt: now + 60_000, lastModified: null };
   };
   const pending = get(url, load);

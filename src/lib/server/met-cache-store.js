@@ -7,6 +7,42 @@ const pause = (milliseconds) => new Promise((resolve) => setTimeout(resolve, mil
 const maxDate = 8.64e15;
 const interruptedCooldown = 30 * 60 * 1000;
 
+function httpDate(value, currentTime) {
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const weekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const longWeekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  let match = /^(Sun|Mon|Tue|Wed|Thu|Fri|Sat), (\d{2}) ([A-Z][a-z]{2}) (\d{4}) (\d{2}):(\d{2}):(\d{2}) GMT$/.exec(value);
+  let weekday, day, month, year, hour, minute, second;
+  if (match) {
+    [, weekday, day, month, year, hour, minute, second] = match;
+  } else {
+    match = /^(Sunday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday), (\d{2})-([A-Z][a-z]{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2}) GMT$/.exec(value);
+    if (match) {
+      [, weekday, day, month, year, hour, minute, second] = match;
+      weekday = weekdays[longWeekdays.indexOf(weekday)];
+      const current = new Date(currentTime);
+      year = Math.floor(current.getUTCFullYear() / 100) * 100 + Number(year);
+      const threshold = new Date(currentTime);
+      threshold.setUTCFullYear(threshold.getUTCFullYear() + 50);
+      if (Date.UTC(year, months.indexOf(month), Number(day), Number(hour), Number(minute), Number(second)) > threshold.getTime()) year -= 100;
+    } else {
+      match = /^(Sun|Mon|Tue|Wed|Thu|Fri|Sat) ([A-Z][a-z]{2}) ( \d|\d{2}) (\d{2}):(\d{2}):(\d{2}) (\d{4})$/.exec(value);
+      if (!match) return null;
+      [, weekday, month, day, hour, minute, second, year] = match;
+    }
+  }
+  const monthIndex = months.indexOf(month);
+  if (monthIndex < 0 || !Number.isFinite(Number(year))) return null;
+  const date = new Date(0);
+  date.setUTCFullYear(Number(year), monthIndex, Number(day));
+  date.setUTCHours(Number(hour), Number(minute), Number(second), 0);
+  if (date.getUTCFullYear() !== Number(year) || date.getUTCMonth() !== monthIndex ||
+      date.getUTCDate() !== Number(day) || date.getUTCHours() !== Number(hour) ||
+      date.getUTCMinutes() !== Number(minute) || date.getUTCSeconds() !== Number(second) ||
+      weekdays[date.getUTCDay()] !== weekday) return null;
+  return date.getTime();
+}
+
 function retryAfterAt(value, currentTime) {
   const retryAfter = value?.trim();
   if (!retryAfter) return null;
@@ -15,8 +51,7 @@ function retryAfterAt(value, currentTime) {
     if (!Number.isSafeInteger(seconds)) return maxDate;
     return Math.min(maxDate, currentTime + seconds * 1000);
   }
-  const date = Date.parse(retryAfter);
-  return Number.isNaN(date) ? null : date;
+  return httpDate(retryAfter, currentTime);
 }
 
 function previousResponse(record) {
@@ -122,13 +157,22 @@ export function createMetCacheStore({
           if (!Number.isFinite(previous.blockedAt)) {
             throw new Error('MET cache is invalid; refusing an upstream request');
           }
+          if (previous.reason === 'unknown-deadlines') {
+            throw new Error('MET cache has unknown deadlines; administrator review is required');
+          }
           throw new Error('MET cache has a legacy blocked state; administrator review is required');
         } else if (previous.state === 'in-progress') {
           if (!Number.isFinite(previous.startedAt) ||
               (previous.notBefore !== undefined && !Number.isFinite(previous.notBefore))) {
             throw new Error('MET cache is invalid; refusing an upstream request');
           }
-          const retryAt = Math.max(previous.startedAt + interruptedCooldown, previous.notBefore ?? 0);
+          if (previous.deadlinesKnown !== true) {
+            throw new Error('MET cache has unknown deadlines; administrator review is required');
+          }
+          if (!Number.isFinite(previous.notBefore)) {
+            throw new Error('MET cache is invalid; refusing an upstream request');
+          }
+          const retryAt = Math.max(previous.startedAt + interruptedCooldown, previous.notBefore);
           if (now() < retryAt) {
             throw new Error(`MET cache interrupted request cooldown is active until ${new Date(Math.min(retryAt, maxDate)).toISOString()}`);
           }
@@ -136,6 +180,9 @@ export function createMetCacheStore({
         } else if (previous.state === 'cooldown') {
           if (!Number.isFinite(previous.retryAt)) {
             throw new Error('MET cache is invalid; refusing an upstream request');
+          }
+          if (previous.deadlinesKnown !== true) {
+            throw new Error('MET cache has unknown deadlines; administrator review is required');
           }
           if (now() < previous.retryAt) {
             throw new Error(`MET cache cooldown is active until ${new Date(Math.min(previous.retryAt, maxDate)).toISOString()}`);
@@ -160,16 +207,23 @@ export function createMetCacheStore({
       write({ version: 1, url, state: 'in-progress', startedAt, previous: savedPrevious });
 
       let failureDeadline = 0;
+      let expiresDeadline = 0;
       let responseObserved = false;
       let invalidHeaders = false;
       const policy = {
         async observeResponse(headers) {
-          responseObserved = true;
+          if (responseObserved) {
+            write({ version: 1, url, state: 'in-progress', startedAt, previous: savedPrevious });
+            responseObserved = false;
+          }
           const expiresHeader = headers.get('Expires');
           if (expiresHeader !== null) {
-            const expires = Date.parse(expiresHeader);
-            if (Number.isNaN(expires)) invalidHeaders = true;
-            else failureDeadline = Math.max(failureDeadline, expires);
+            const expires = httpDate(expiresHeader, now());
+            if (expires === null) invalidHeaders = true;
+            else {
+              expiresDeadline = Math.max(expiresDeadline, expires);
+              failureDeadline = Math.max(failureDeadline, expires);
+            }
           }
           const retryAfterHeader = headers.get('Retry-After');
           if (retryAfterHeader !== null) {
@@ -177,28 +231,35 @@ export function createMetCacheStore({
             if (retryAfter === null) invalidHeaders = true;
             else failureDeadline = Math.max(failureDeadline, retryAfter);
           }
-          write({ version: 1, url, state: 'in-progress', startedAt, notBefore: failureDeadline, previous: savedPrevious });
           if (invalidHeaders) throw new Error('MET returned invalid Expires or Retry-After headers');
+          write({ version: 1, url, state: 'in-progress', startedAt, notBefore: failureDeadline, deadlinesKnown: true, previous: savedPrevious });
+          responseObserved = true;
         }
       };
 
       try {
         const updated = await load(previous, policy);
+        if (!responseObserved || invalidHeaders) {
+          throw new Error('MET response deadlines are unknown');
+        }
         if (!updated || !Number.isFinite(updated.expiresAt) ||
             !(updated.lastModified === null || typeof updated.lastModified === 'string') ||
             !Object.hasOwn(updated, 'payload')) {
           throw new Error('MET cache update is invalid');
         }
-        const record = { ...updated, version: 1, url, state: 'success' };
+        const record = { ...updated, expiresAt: Math.max(updated.expiresAt, expiresDeadline), version: 1, url, state: 'success' };
         write(record);
         return record;
       } catch (error) {
-        const unknownDeadline = !responseObserved || invalidHeaders ? now() + interruptedCooldown : 0;
-        const retryAt = Math.max(now() + failureCooldown, failureDeadline, unknownDeadline);
         try {
-          write({ version: 1, url, state: 'cooldown', retryAt, previous: savedPrevious });
+          if (!responseObserved || invalidHeaders) {
+            write({ version: 1, url, state: 'blocked', blockedAt: now(), reason: 'unknown-deadlines', previous: savedPrevious });
+          } else {
+            const retryAt = Math.max(now() + failureCooldown, failureDeadline);
+            write({ version: 1, url, state: 'cooldown', retryAt, deadlinesKnown: true, previous: savedPrevious });
+          }
         } catch (cacheError) {
-          throw new Error('MET failure cooldown could not be persisted; refusing further upstream requests', { cause: cacheError });
+          throw new Error('MET failure state could not be persisted; refusing further upstream requests', { cause: cacheError });
         }
         throw error;
       }
