@@ -264,6 +264,31 @@ test('accepts exact one-hour intervals across offsets without inventing optional
   assert.match(result.acc_precip.error, /Invalid DMI climate feature/);
 });
 
+test('accepts DMI daily periods starting one millisecond after midnight without losing precision', async () => {
+  const cache = async (_key, load) => {
+    try { return { data: await load({ setMinimumDelay() {} }) }; }
+    catch (error) { return { error: error.message }; }
+  };
+  const createClient = (start) => createDmiClimateClient({
+    now: () => Date.parse('2026-12-20T12:34:56Z'), cache, sleep: async () => {},
+    fetchImpl: async (input) => {
+      const url = new URL(input);
+      if (url.searchParams.get('offset') !== '0') return Response.json(collection([]));
+      const resolution = url.searchParams.get('timeResolution');
+      const overrides = resolution === 'day' ? {
+        timeResolution: 'day', from: start, to: '2026-12-21T00:00:00+01:00'
+      } : {};
+      return Response.json(collection([feature('0791', url.searchParams.get('parameterId'), overrides)]));
+    }
+  });
+  const start = '2026-12-20T00:00:00.001000+01:00';
+  const result = await createClient(start).collectDmiClimateDetails('sparkaer');
+  assert.equal(result.day.min_temp.data.points[0].from, start);
+  for (const invalid of ['2026-12-20T00:00:00.002000+01:00', '2026-12-20T00:00:00.001001+01:00']) {
+    await assert.rejects(createClient(invalid).collectDmiClimateDetails('sparkaer'), /Invalid DMI climate feature/);
+  }
+});
+
 test('accepts empty collections and rejects potential truncation', async (t) => {
   const context = await setup(t);
   const cache = async (_key, load) => {

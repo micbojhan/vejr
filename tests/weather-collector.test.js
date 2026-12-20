@@ -137,6 +137,34 @@ test('records only actual job attempts and preserves failure status on a cached 
   assert.equal(records.length, count);
 });
 
+test('records a failed job when its cache lock is unavailable', async () => {
+  const fixture = fixtures();
+  const records = [];
+  fixture.options.status = { record: async (...entry) => records.push(entry) };
+  fixture.options.cache = async (key, load) => {
+    if (key === 'collector-aarhus-climate-details') throw new Error('DMI cache lock unavailable');
+    return fixture.cache(key, load);
+  };
+  await createWeatherCollector(fixture.options).runOnce();
+  assert.equal(records.find(([key]) => key === 'collector-aarhus-climate-details')?.[1], false);
+  assert.equal(records.find(([key]) => key === 'collector-aarhus-met')?.[1], true);
+  assert.ok(fixture.errors.some(([message]) => message.includes('collector-aarhus-climate-details')));
+});
+
+test('logs a status write failure when the cache is unavailable', async () => {
+  const fixture = fixtures();
+  fixture.options.status = { record: async (key) => {
+    if (key === 'collector-aarhus-climate-details') throw new Error('status unavailable');
+  } };
+  fixture.options.cache = async (key, load) => {
+    if (key === 'collector-aarhus-climate-details') throw new Error('DMI cache lock unavailable');
+    return fixture.cache(key, load);
+  };
+  await createWeatherCollector(fixture.options).runOnce();
+  assert.ok(fixture.errors.some(([message]) => message.includes('Kunne ikke gemme indsamlingsstatus')));
+  assert.ok(fixture.errors.some(([message]) => message.includes('collector-aarhus-climate-details')));
+});
+
 test('collector stores Yr celestial responses using its live context', async (t) => {
   const dir = await mkdtemp(path.resolve('.env.yr-collector-test-'));
   t.after(() => rm(dir, { recursive: true, force: true }));

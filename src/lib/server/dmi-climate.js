@@ -33,7 +33,7 @@ const object = (value) => value !== null && typeof value === 'object' && !Array.
 
 function iso(value) {
   if (typeof value !== 'string') return false;
-  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,3})?(Z|[+-]\d{2}:\d{2})$/.exec(value);
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,3}0{0,3})?(Z|[+-]\d{2}:\d{2})$/.exec(value);
   if (!m) return false;
   const [, y, month, day, hour, minute, second, zone] = m;
   const date = new Date(Date.UTC(+y, +month - 1, +day));
@@ -81,7 +81,8 @@ function parseResponse(payload, municipalityId, parameterId, resolution = 'hour'
         p.municipalityId !== municipalityId || p.parameterId !== parameterId || p.timeResolution !== resolution ||
         !iso(p.from) || !iso(p.to) ||
         (resolution === 'hour' ? duration !== 3_600_000 : resolution === 'day'
-          ? ![23, 24, 25].some((hours) => duration === hours * 3_600_000)
+          // DMI daily periods may begin one millisecond after midnight.
+          ? ![23, 24, 25].some((hours) => [hours * 3_600_000, hours * 3_600_000 - 1].includes(duration))
           : !decadePeriod(p.from, p.to)) ||
         !Number.isFinite(p.value)) {
       throw new Error('Invalid DMI climate feature');

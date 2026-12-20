@@ -37,7 +37,7 @@ Som standard lytter appen kun på serverens `127.0.0.1:3000`. Sæt `VEJR_BIND_AD
 
 Docker-volumenet `weather-data` indeholder historik, kortbilleder og persistente cachemapper i `/data` og overlever genoprettelse af containeren og `docker compose down`. Kommandoen `docker compose down -v` sletter derimod volumenet. [Docker-manualen](docs/docker-manual.md#data-backup-og-flytning) beskriver offline backup og gendannelsestest til et nyt volumen. Eksisterende lokale data importeres ikke automatisk; ved flytning skal databaserne og cachemapperne kopieres, og filerne skal ejes af UID/GID 1000. Containeren kører uden root.
 
-Under “Drift og dataindsamling” kan status hentes efter behov: seneste forsøg, succes og fejl pr. registreret indsamlingsjob samt ledig diskplads. Et vellykket job er ikke nødvendigvis en ny leverandørhentning; cachehits indgår ikke som nye jobforsøg. Status og diskplads kan også læses via `/api/collection-status`. En fejl i statusopslaget vises eksplicit.
+Under “Drift og dataindsamling” kan status hentes efter behov: seneste forsøg, succes og fejl pr. registreret indsamlingsjob samt ledig diskplads. Et vellykket job er ikke nødvendigvis en ny leverandørhentning; cachehits indgår ikke som nye jobforsøg. En fejl ved adgang til jobcachen registreres som en jobfejl, også når ingen leverandør blev kontaktet. Status og diskplads kan også læses via `/api/collection-status`. En fejl i statusopslaget vises eksplicit.
 
 Løsningen bruger SvelteKits Node-adapter og kræver en vært, der kan køre Node.js. DMI's radar-, satellit-, lufttryks- og dagskort vises fra det lokale billedarkiv. Dagskortene bruger datoen i dansk tid og er ikke nødvendigvis tilgængelige endnu. Yr-meteogrammet hentes direkte fra Yr.
 
@@ -195,6 +195,8 @@ Andre links i brugerfladen åbner leverandørernes egne sider frem for at hente 
 ## Historik og DMI-klimadata
 
 Serveren indsamler automatisk data for de seks danske byer og Hurghada, også når siden ikke er åben. Prognoserne kommer fra Yr, MET Norway, DMI, DWD ICON, MET Nordic, DMI HARMONIE, KNMI og Met Office, afhængigt af geografisk dækning; DMI's kommuneværdier og observationer for de otte stationer indsamles separat. Hver station indsamles én gang pr. runde, selv om den er relevant for flere byer. Der forespørges på op til elleve parametre pr. station, og alle tilgængelige sider for de seneste 24 timer indsamles sekventielt med tilfældige pauser på normalt 1–3 sekunder. Vestbirk (05205) er en nedbørstation; enkelte stationer kan mangle målinger for nogle parametre. Delvise målinger gemmes selv ved fejl. Der indsamles også langtidsprognoser, varsler og øvrige DMI- og Yr-JSON-data som beskrevet nedenfor. Indsamlingen starter ved serverstart; efterfølgende runder starter tidligst 15 minutter efter forrige rundes start med op til to minutters tilfældigt tillæg. Rækkefølgen af byer og kilder blandes, og forespørgslerne spredes med tilfældige pauser. En delt persistent jobcache begrænser gentagne forsøg på samme job til mindst 15 minutter efter det foregående forsøg, også ved fejl. Leverandørernes individuelle cachefrister gælder fortsat og kan være længere. En langsom runde eller en fejl kan give længere huller; der indsamles ikke, mens serveren er stoppet.
+
+DMI's døgnværdier kan begynde ét millisekund efter midnat og bruge seks decimaler i tidsstemplet. Disse tidsstempler bevares, når decimalerne er præcise på millisekundniveau; ugyldige perioder afvises fortsat.
 
 Til en særskilt bagudindlæsning af de seneste 30 døgn køres fra projektmappen:
 

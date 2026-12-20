@@ -204,6 +204,8 @@ export function createWeatherCollector({
       });
       if (result.error) logger.error(`Vejrindsamling ${key}: ${result.error}`);
     } catch (error) {
+      try { await status?.record(key, false, now()); }
+      catch (statusError) { logger.error('Kunne ikke gemme indsamlingsstatus:', statusError); }
       logger.error(`Vejrindsamling ${key} kunne ikke gennemføres:`, error);
     }
   }
