@@ -18,7 +18,8 @@
     for (const source of graphHistory?.sources ?? []) {
       const points = (graphHistory?.points ?? []).flatMap((point) => {
         const value = point.values[source.id];
-        return value ? [{ time: point.time, ...value.metrics, savedAt: value.savedAt }] : [];
+        return value ? [{ time: point.time, ...value.metrics, savedAt: value.savedAt,
+          retrievedAt: value.sourceRetrievedAt }] : [];
       });
       if (!points.length) continue;
       const existing = sources.find((item) => item.id === source.id);
@@ -106,6 +107,15 @@
     hour: '2-digit',
     minute: '2-digit'
   });
+  const actualAge = (source, metric) => {
+    const samples = source.points.filter((point) => Number.isFinite(point[metric]) &&
+      Date.parse(point.time) >= domain.start && Date.parse(point.time) < domain.end)
+      .map((point) => Date.parse(point.metadata?.[metric]?.observed ?? point.metadata?.[metric]?.to ?? point.time))
+      .filter((time) => Number.isFinite(time) && time <= now);
+    if (!samples.length) return 'Ingen målinger i perioden';
+    const latest = Math.max(...samples);
+    return `Seneste måling ${dateTime(latest)}${now - latest > 2 * 3_600_000 ? ' (over 2 timer gammel)' : ''}`;
+  };
   const hour = (time) => new Date(time).toLocaleString('da-DK', buckets && selectedPeriod !== 'threeDays'
     ? { timeZone: city.timeZone, day: 'numeric', month: 'short' }
     : { timeZone: city.timeZone ?? 'Europe/Copenhagen', weekday: 'short', hour: '2-digit' });
@@ -212,6 +222,11 @@
         <figure>
           <figcaption>{chart.label} <span>({chart.unit})</span></figcaption>
           {#if chart.graph}
+            {#if hasHistory}
+              {#each (actualHistory?.sources ?? []) as source (source.id)}
+                <p class="note">{source.label}: {actualAge(source, chart.key)}.</p>
+              {/each}
+            {/if}
             {#if chart.key === 'precipitation'}
               <p class="note">Søjlerne viser kildernes værdier side om side ved hvert tidspunkt; nul vises på bundlinjen. Stationsmålinger dækker den foregående time, også når de forekommer med kortere mellemrum.</p>
             {/if}
@@ -248,7 +263,7 @@
                     <path d={line.path} class="forecast-line" stroke={line.color} />
                     {#each line.points as point (point.time)}
                       <circle cx={point.x} cy={point.y} r={line.id === 'average' ? 3 : line.id === 'yr' || line.id === 'dmi' ? 2.5 : 1.8} fill={line.color}>
-                        <title>{line.label}: {dateTime(point.time)} – {number(point.value)} {chart.unit}{point.detail ? ` · ${point.detail}` : ''}{point.savedAt ? ` · gemt ${dateTime(point.savedAt)}` : ''}</title>
+                        <title>{line.label}: {dateTime(point.time)} – {number(point.value)} {chart.unit}{point.detail ? ` · ${point.detail}` : ''}{point.retrievedAt ? ` · hentet ${dateTime(point.retrievedAt)}` : ''}{point.savedAt ? ` · gemt ${dateTime(point.savedAt)}` : ''}</title>
                       </circle>
                     {/each}
                   </g>
@@ -256,7 +271,7 @@
                 {#if chart.key === 'precipitation'}
                   {#each chart.bars as bar (`${bar.id}-${bar.time}`)}
                     <rect class={{ marked: bar.marked, 'actual-bar': isActual(bar.id) }} x={bar.x} y={bar.y} width={bar.width} height={bar.height} fill={bar.color}>
-                      <title>{bar.label}: {dateTime(bar.time)} – {number(bar.value)} {chart.unit}{bar.detail ? ` · ${bar.detail}` : ''}{bar.savedAt ? ` · gemt ${dateTime(bar.savedAt)}` : ''}</title>
+                      <title>{bar.label}: {dateTime(bar.time)} – {number(bar.value)} {chart.unit}{bar.detail ? ` · ${bar.detail}` : ''}{bar.retrievedAt ? ` · hentet ${dateTime(bar.retrievedAt)}` : ''}{bar.savedAt ? ` · gemt ${dateTime(bar.savedAt)}` : ''}</title>
                     </rect>
                   {/each}
                 {:else}

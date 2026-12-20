@@ -207,6 +207,7 @@ export function makeForecastGraph(rows, sources, metric, domain) {
       drawing = true;
       previousTime = time;
       points.push({ x, y, value, time: row.time, savedAt: row.values[source.id]?.savedAt,
+        retrievedAt: row.values[source.id]?.metadata?.[metric]?.fetchedAt ?? row.values[source.id]?.retrievedAt,
         detail: row.values[source.id]?.details?.[metric] });
     });
     return { ...source, path: path.trim(), points };

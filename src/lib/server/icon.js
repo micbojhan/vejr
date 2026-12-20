@@ -2,10 +2,11 @@ import { cities } from '../cities.js';
 import { parseOpenMeteoDaily, parseOpenMeteoPoints } from './open-meteo-points.js';
 import { openMeteoHourlyVariables, openMeteoDailyVariables } from './open-meteo-forecast.js';
 import { fetchArchivedWeather, isWeatherArchiveOnly } from './raw-weather-fetch.js';
+import { openMeteoCache } from './open-meteo-cache.js';
 
 const cacheDuration = 30 * 60 * 1000;
 
-export function createIconClient(fetchImpl = fetchArchivedWeather, now = () => Date.now()) {
+export function createIconClient(fetchImpl = fetchArchivedWeather, now = () => Date.now(), persistentCache = fetchImpl === fetchArchivedWeather ? openMeteoCache : undefined) {
   const cache = new Map();
   const pending = new Map();
 
@@ -13,7 +14,7 @@ export function createIconClient(fetchImpl = fetchArchivedWeather, now = () => D
     const archiveOnly = isWeatherArchiveOnly();
     const key = `${city.lat},${city.lon}`;
     const cached = archiveOnly ? undefined : cache.get(key);
-    if (cached && now() - cached.cachedAt < cacheDuration) return cached.data;
+    if (cached && now() >= cached.cachedAt && now() - cached.cachedAt < cacheDuration) return cached.data;
     if (!archiveOnly && pending.has(key)) return pending.get(key);
 
     const request = (async () => {
@@ -32,6 +33,11 @@ export function createIconClient(fetchImpl = fetchArchivedWeather, now = () => D
         forecast_days: '16'
       });
 
+      const stored = archiveOnly ? undefined : persistentCache?.get(url.href, now(), cacheDuration);
+      if (stored) {
+        cache.set(key, { data: stored.forecast, cachedAt: stored.cachedAt });
+        return stored.forecast;
+      }
       const response = await fetchImpl(url, {
         headers: { Accept: 'application/json' },
         signal: AbortSignal.timeout(20_000)
@@ -48,7 +54,11 @@ export function createIconClient(fetchImpl = fetchArchivedWeather, now = () => D
         ...daily,
         retrievedAt: response.headers.get('x-weather-source-fetched-at') ?? (archiveOnly ? null : new Date(now()).toISOString())
       };
-      if (!archiveOnly) cache.set(key, { data: result, cachedAt: now() });
+      if (!archiveOnly) {
+        const cachedAt = now();
+        persistentCache?.set(url.href, cachedAt, result);
+        cache.set(key, { data: result, cachedAt });
+      }
       return result;
     })();
 

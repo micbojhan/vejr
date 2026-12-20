@@ -5,7 +5,7 @@ Denne manual beskriver den eksisterende opsætning til en agent, der skal instal
 ## Krav og opbygning
 
 - En vært med Docker Engine, Docker Compose-pluginet og internetadgang til at hente baseimage, npm-pakker og vejrdata. Browseren skal desuden kunne tilgå visse eksterne kort- og billedtjenester.
-- Tilstrækkelig vedvarende diskplads. Rå vejrdata gemmes i 30 dage og kan fylde adskillige snese GB; SQLite-filen bliver ikke nødvendigvis mindre ved automatisk oprydning. Overvåg pladsforbruget.
+- Tilstrækkelig vedvarende diskplads. Rå vejrdata gemmes normalt i 30 dage og kan fylde adskillige snese GB; SQLite-filen bliver ikke nødvendigvis mindre ved automatisk oprydning. Overvåg pladsforbruget.
 - `compose.yaml`, `Dockerfile`, `package.json`, `package-lock.json`, `vite.config.js` og `src/` skal være til stede i projektkopien.
 
 Compose starter én service, `weather`. Docker bygger SvelteKit-applikationen med Node.js 24 og starter dens Node-adapter på `0.0.0.0:3000` inde i containeren. Runtime-containeren kører som brugeren `node` (UID/GID 1000), med `/data` som arbejdsmappe og en navngiven volume monteret dér. En separat databasecontainer, PHP-server og cron-job er ikke en del af opsætningen. De ældre PHP-filer er ikke produktionsappen.
@@ -62,7 +62,61 @@ Data placeres relativt til `/data`, blandt andet:
 
 Disse mapper er applikationsdata, ikke miljøvariabelfiler. Eksisterende lokale data importeres ikke automatisk til Docker-volumenet. Ved flytning skal relevante databasefiler **og** cachemapper flyttes sammen med en konsistent backup og være tilgængelige for UID/GID 1000. Kontrollér ejerskab og rettigheder før opstart; overskriv ikke eksisterende data uden først at sikre dem.
 
-Tag en SQLite-sikker backup, eller stop serveren og kopiér hele datavolumenet konsistent, inklusive eventuelle SQLite-sidefiler. Test også, at backup kan gendannes. `docker compose down -v` sletter Compose-volumenet og dermed de gemte data: brug ikke kommandoen uden udtrykkelig accept og en verificeret backup.
+### Offline backup og gendannelsestest
+
+Stop **alle** processer, der skriver til volumenet, inklusive indsamling og manuelle bagudindlæsninger. Brug ikke en filkopi af en aktiv SQLite-database. Kontrollér det faktiske volumen med `docker inspect` på Compose-containerens mounts. Følgende Linux-shell-eksempel bruger en eksisterende backupmappe uden for datavolumenet og overskriver ikke en eksisterende backup:
+
+```sh
+set -eu
+docker compose stop weather
+docker inspect "$(docker compose ps -aq weather)" --format '{{json .Mounts}}'
+VOLUME='indsæt-det-faktiske-volumennavn'
+BACKUP_DIR='/absolut/sti/til/backup'
+docker volume inspect "$VOLUME" >/dev/null
+test -d "$BACKUP_DIR"
+test ! -e "$BACKUP_DIR/vejr-data.tar"
+docker run --rm --user 0:0 \
+  --mount "type=volume,src=$VOLUME,dst=/data,readonly" \
+  --mount "type=bind,src=$BACKUP_DIR,dst=/backup" \
+  --entrypoint tar node:24-bookworm-slim -cpf /backup/vejr-data.tar -C /data .
+```
+
+Kør kommandoerne med fejlkontrol, og fortsæt ikke efter en fejl. Kontrollér arkivet og gendan det til et **nyt**, tomt testvolumen, aldrig oven i det eksisterende:
+
+```sh
+RESTORE_VOLUME="$(docker volume create)"
+echo "$RESTORE_VOLUME"
+docker run --rm --user 0:0 \
+  --mount "type=bind,src=$BACKUP_DIR,dst=/backup,readonly" \
+  --entrypoint tar node:24-bookworm-slim -tf /backup/vejr-data.tar
+docker run --rm --user 0:0 \
+  --mount "type=volume,src=$RESTORE_VOLUME,dst=/data" \
+  --mount "type=bind,src=$BACKUP_DIR,dst=/backup,readonly" \
+  --entrypoint tar node:24-bookworm-slim -xpf /backup/vejr-data.tar -C /data
+docker run --rm --user 0:0 \
+  --mount "type=volume,src=$RESTORE_VOLUME,dst=/data,readonly" \
+  --entrypoint node node:24-bookworm-slim -e '
+const fs = require("node:fs"), path = require("node:path"), { DatabaseSync } = require("node:sqlite");
+function check(dir) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const file = path.join(dir, entry.name);
+    if (entry.isDirectory()) check(file);
+    else if (entry.isFile() && file.endsWith(".sqlite")) {
+      const db = new DatabaseSync(file, { readOnly: true });
+      const result = db.prepare("PRAGMA integrity_check").all();
+      db.close();
+      if (result.length !== 1 || result[0].integrity_check !== "ok") throw new Error(file + ": integrity check failed");
+      console.log(file + ": ok");
+    }
+  }
+}
+check("/data");
+'
+```
+
+Kontrollér også, at de forventede databaser og cachemapper findes, og afprøv appen med testvolumenet, før backupen betragtes som brugbar. En tom backup kan ellers bestå integritetskontrollen. Bevar testvolumenets navn, til resultatet er verificeret. Start derefter den oprindelige service igen med `docker compose start weather`. Gendannelse i produktion kræver et bevidst skift til det nye volumen og kontrol af ejerskab for UID/GID 1000; overskriv ikke originale data. Opbevar backup på et separat medie med tilstrækkelig plads.
+
+`docker compose down -v` sletter Compose-volumenet og dermed de gemte data: brug ikke kommandoen uden udtrykkelig accept og en verificeret backup.
 
 Kommandoen `npm run backfill:dmi` er ikke installeret i produktionscontaineren. Bagudindlæsning kræver en kildekopi med adgang til den ønskede database; se projektets README før brug. Undgå samtidig almindelig indsamling, hvis DMI-forespørgslerne skal køre sekventielt.
 
@@ -71,5 +125,6 @@ Kommandoen `npm run backfill:dmi` er ikke installeret i produktionscontaineren. 
 - **Porten er optaget eller siden kan ikke nås:** Kontrollér `docker compose ps`, binding og `VEJR_PORT` med `docker compose config`, samt reverse proxy og firewall. Ændr værtsporten, ikke containerporten.
 - **Containeren genstarter eller data kan ikke gemmes:** Undersøg `docker compose logs --tail=100 weather`, ledig diskplads og rettigheder til `/data`. Servicen har `restart: unless-stopped`; genstart er ikke det samme som en fungerende applikation.
 - **Manglende eller gamle data:** Kontrollér loggen, udgående internetforbindelse og leverandørernes tilgængelighed. Historik opbygges over tid, og indsamling sker ikke, mens serveren er stoppet. `WEATHER_COLLECTION_ENABLED=0` deaktiverer indsamlingen.
+- **Diskplads:** Driftsoverblikket og `/api/collection-status` viser ledig plads og den aktuelle grænse. Kun ved både under 5 GiB og under 10 % ledig plads reduceres rå og bearbejdet historik til 14 dage ved næste oprydning; ellers er grænsen 30 dage. Manglende diskmåling stopper oprydningen og logges. SQLite genbruger typisk slettede sider internt, men frigiver dem ikke nødvendigvis til filsystemet; frigør selv plads og kontrollér loggen.
 - **Låst indsamling:** En efterladt `.lock` kan blokere et job. Undersøg låsen først; fjern den kun, når alle processer er stoppet, og der er gået mindst 30 minutter.
 - **Leverandørvilkår og MET-cache:** Før første MET-forespørgsel skal en ansvarlig person læse, forstå og acceptere [MET Norways brugsvilkår](https://api.met.no/doc/TermsOfService). Direkte MET-JSON og radar genbruger cachede svar indtil HTTP `Expires` og genvaliderer derefter med `If-Modified-Since`, hvis `Last-Modified` findes; uden en senere `Expires` er minimumsintervallerne 30 minutter for prognoser og 5 minutter for radar. Cachemappen `.env.met-cache` skal bevares i det delte, vedvarende volumen ved genstart og ved flere processer. Brug et filsystem med fungerende SQLite-låsning. Efter et afbrudt kald med sikkert registrerede, gyldige headers ventes mindst 30 minutter fra kaldets start og til eventuelle gemte `Expires`- eller `Retry-After`-tidspunkter. Timeout eller nedbrud før sikker registrering af headers samt ugyldige fristheaders blokerer ressourcen uden automatisk genforsøg, også efter genstart; manglende headers i et fuldt registreret svar er tilladt. Ved opgradering skal alle ældre versioner stoppes; gamle `in-progress`- og `cooldown`-tilstande har ikke sikker dokumentation for fristerne og kræver administratorgennemgang, ligesom gamle blokerede tilstande og efterladte `.lock`-mapper. Bevar cachedata, og genoptag først efter manuel undersøgelse og sikker afklaring af leverandørens frister; ventetid alene dokumenterer ikke en ukendt frist. SQLite-låsene frigives automatisk ved nedbrud. Cachefejl følger endpointets eksisterende fejlsvar. MET Nordic via Open-Meteo benytter sin separate Open-Meteo-cache. Kontrollér også vilkårene for øvrige tjenester inden drift.

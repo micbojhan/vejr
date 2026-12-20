@@ -21,6 +21,26 @@ function accuracyFixture() {
   return { sources, rawRows, now, start };
 }
 
+test('graph lines and precipitation bars retain the original fetch and archive times', () => {
+  const time = '2026-12-19T10:00:00Z';
+  const fetchedAt = '2026-12-19T09:05:00Z';
+  const savedAt = '2026-12-19T09:15:00Z';
+  const sources = [
+    { id: 'met', label: 'MET', points: [{ time, temperature: 2, precipitation: 1, retrievedAt: fetchedAt, savedAt }] },
+    { id: 'dmi-observation', label: 'Station', includeInAverage: false, points: [{
+      time, temperature: 3, precipitation: 0,
+      metadata: { temperature: { fetchedAt }, precipitation: { fetchedAt } }
+    }] }
+  ];
+  const rows = combineForecasts(sources, Date.parse(time), Infinity, Date.parse(time));
+  const graph = makeForecastGraph(rows, sources, 'temperature');
+  assert.equal(graph.lines.find((line) => line.id === 'met').points[0].retrievedAt, fetchedAt);
+  assert.equal(graph.lines.find((line) => line.id === 'met').points[0].savedAt, savedAt);
+  assert.equal(graph.lines.find((line) => line.id === 'dmi-observation').points[0].retrievedAt, fetchedAt);
+  const bars = makePrecipitationBars(makeForecastGraph(rows, sources, 'precipitation'));
+  assert.equal(bars.find((bar) => bar.id === 'dmi-observation').retrievedAt, fetchedAt);
+});
+
 test('fremhæver alle lige gode historiske prognoser, også visuelt skjulte dubletter', () => {
   const { sources, rawRows, now, start } = accuracyFixture();
   const comparison = compareHistoricalForecasts(rawRows(), sources, 'temperature', now - 1);

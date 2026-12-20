@@ -1,5 +1,6 @@
 import { parseOpenMeteoDaily, parseOpenMeteoPoints } from './open-meteo-points.js';
 import { fetchArchivedWeather, isWeatherArchiveOnly } from './raw-weather-fetch.js';
+import { openMeteoCache } from './open-meteo-cache.js';
 
 const cacheDuration = 30 * 60 * 1000;
 
@@ -52,7 +53,7 @@ export const openMeteoDailyVariables = [
   'wet_bulb_temperature_2m_max', 'wet_bulb_temperature_2m_min', 'vapour_pressure_deficit_max'
 ].join(',');
 
-export function createOpenMeteoForecastClient(model, modelName, fetchImpl = fetchArchivedWeather, now = () => Date.now()) {
+export function createOpenMeteoForecastClient(model, modelName, fetchImpl = fetchArchivedWeather, now = () => Date.now(), persistentCache = fetchImpl === fetchArchivedWeather ? openMeteoCache : undefined) {
   const cache = new Map();
   const pending = new Map();
 
@@ -60,7 +61,7 @@ export function createOpenMeteoForecastClient(model, modelName, fetchImpl = fetc
     const archiveOnly = isWeatherArchiveOnly();
     const key = `${location.lat},${location.lon}`;
     const previous = archiveOnly ? undefined : cache.get(key);
-    if (previous && now() - previous.cachedAt < cacheDuration) return previous.forecast;
+    if (previous && now() >= previous.cachedAt && now() - previous.cachedAt < cacheDuration) return previous.forecast;
     if (!archiveOnly && pending.has(key)) return pending.get(key);
 
     const request = (async () => {
@@ -79,6 +80,11 @@ export function createOpenMeteoForecastClient(model, modelName, fetchImpl = fetc
         forecast_days: '16'
       });
 
+      const cached = archiveOnly ? undefined : persistentCache?.get(url.href, now(), cacheDuration);
+      if (cached) {
+        cache.set(key, cached);
+        return cached.forecast;
+      }
       const response = await fetchImpl(url, {
         headers: { Accept: 'application/json' },
         signal: AbortSignal.timeout(20_000)
@@ -98,7 +104,11 @@ export function createOpenMeteoForecastClient(model, modelName, fetchImpl = fetc
         ...daily,
         retrievedAt: response.headers.get('x-weather-source-fetched-at') ?? (archiveOnly ? null : new Date(now()).toISOString())
       };
-      if (!archiveOnly) cache.set(key, { forecast, cachedAt: now() });
+      if (!archiveOnly) {
+        const cachedAt = now();
+        persistentCache?.set(url.href, cachedAt, forecast);
+        cache.set(key, { forecast, cachedAt });
+      }
       return forecast;
     })();
 

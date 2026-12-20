@@ -3,6 +3,7 @@ import test from 'node:test';
 import { createDmiForecastClient, fetchDmiForecast } from '../src/lib/server/dmi-forecast.js';
 import { createMetModelClient, fetchMetModel } from '../src/lib/server/met-model.js';
 import { rawWeatherHistory } from '../src/lib/server/raw-weather-history.js';
+import { openMeteoCache } from '../src/lib/server/open-meteo-cache.js';
 import { GET as getMetModelRoute } from '../src/routes/api/met-model/+server.js';
 
 const units = { time: 'unixtime', temperature_2m: '°C', apparent_temperature: '°C', precipitation: 'mm', wind_speed_10m: 'm/s', cloud_cover: '%', relative_humidity_2m: '%', pressure_msl: 'hPa' };
@@ -13,6 +14,8 @@ const hourly = {
 };
 
 test('produktionsklienterne arkiverer rå svar uden at afkorte timeprognosen', async (t) => {
+  t.mock.method(openMeteoCache, 'get', () => undefined);
+  t.mock.method(openMeteoCache, 'set', () => {});
   const saved = [];
   const originalFetch = globalThis.fetch;
   const originalSave = rawWeatherHistory.save;

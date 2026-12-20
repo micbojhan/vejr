@@ -122,6 +122,21 @@ test('collects all active JSON weather resources and municipality observations',
   assert.equal(fixture.getPruned(), 2);
 });
 
+test('records only actual job attempts and preserves failure status on a cached retry', async () => {
+  const fixture = fixtures();
+  const records = [];
+  fixture.options.status = { record: async (...entry) => records.push(entry) };
+  fixture.clients.fetchIconForecast = async () => { throw new Error('test failure'); };
+  const collector = createWeatherCollector(fixture.options);
+  await collector.runOnce();
+  const failure = records.find(([key]) => key === 'collector-aarhus-icon');
+  assert.equal(failure[1], false);
+  assert.equal(records.find(([key]) => key === 'collector-aarhus-met')[1], true);
+  const count = records.length;
+  await collector.runOnce();
+  assert.equal(records.length, count);
+});
+
 test('collector stores Yr celestial responses using its live context', async (t) => {
   const dir = await mkdtemp(path.resolve('.env.yr-collector-test-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
