@@ -11,6 +11,25 @@ const start = Date.parse('2026-12-19T12:34:56.000Z');
 const feature = (id) => ({ type: 'Feature', properties: { id }, geometry: null });
 const page = (features, extra = {}) => ({ type: 'FeatureCollection', features, ...extra });
 
+test('shutdown stops queued station metadata requests after the current page', async () => {
+  let stopping = false;
+  let requests = 0;
+  const collect = createDmiStationMetadataCollector({
+    now: () => start, wait: async () => {},
+    cache: async (_key, load) => {
+      try { return { data: await load({ setMinimumDelay() {} }) }; }
+      catch (error) { return { error: error.message }; }
+    },
+    fetchImpl: async () => {
+      requests++;
+      stopping = true;
+      return Response.json(page([feature('x')]));
+    }
+  });
+  await assert.rejects(collect(() => stopping), AggregateError);
+  assert.equal(requests, 1);
+});
+
 test('collects and archives both paginated station datasets, caches and retains full pages', async (t) => {
   const directory = await mkdtemp(path.resolve('.env.station-metadata-test-'));
   t.after(() => rm(directory, { recursive: true, force: true }));

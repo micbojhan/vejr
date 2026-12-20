@@ -7,6 +7,18 @@ function response(data, status = 200) {
   return new Response(JSON.stringify(data), { status });
 }
 
+test('shutdown stops station observation collection between requests', async () => {
+  let stopping = false;
+  let requests = 0;
+  const client = createObservationClient(async () => {
+    requests++;
+    stopping = true;
+    return response({ features: [{ properties: { stationId: '06072', parameterId: 'temp_dry', value: 1 } }] });
+  });
+  await assert.rejects(runWithLiveWeather(() => client('06072', { shouldStop: () => stopping })), /interrupted by shutdown/);
+  assert.equal(requests, 1);
+});
+
 test('collector opt-in archives supplied extra station parameters with bounded pacing and partial errors', async () => {
   const requests = [];
   const waits = [];

@@ -71,13 +71,20 @@ export function createWeatherCollector({
   let stopped = false;
   let timer;
   let snapshotTimer;
+  let runFinished;
+  const pendingSnapshots = new Set();
 
-  async function saveCachedSnapshot() {
-    try {
-      await snapshotCached();
-    } catch (error) {
-      logger.error('Kunne ikke gemme cachet vejrhistorik:', error);
-    }
+  function saveCachedSnapshot() {
+    const snapshot = (async () => {
+      try {
+        await snapshotCached();
+      } catch (error) {
+        logger.error('Kunne ikke gemme cachet vejrhistorik:', error);
+      }
+    })();
+    pendingSnapshots.add(snapshot);
+    snapshot.then(() => pendingSnapshots.delete(snapshot));
+    return snapshot;
   }
 
   async function saveData(city, data) {
@@ -147,7 +154,9 @@ export function createWeatherCollector({
   }
 
   async function collectStation(station) {
-    const result = await clients.fetchDmiObservations(station.id, { wait, spacing, random, includeAdditional: true });
+    const result = await clients.fetchDmiObservations(station.id, {
+      wait, spacing, random, includeAdditional: true, shouldStop: () => stopped
+    });
     const hasObservation = Object.values(result.observations).some((observation) =>
       Number.isFinite(Date.parse(observation?.observed)) && Number.isFinite(observation?.value));
     if (!hasObservation) throw new Error(`DMI station ${station.id} indeholder ingen gyldige observationer${result.observationError ? `: ${result.observationError}` : ''}`);
@@ -169,11 +178,12 @@ export function createWeatherCollector({
     ['knmi', async (city) => saveForecast(city, 'knmi', await clients.fetchKnmiForecast(city))],
     ['ukmo', async (city) => saveForecast(city, 'ukmo', await clients.fetchUkmoForecast(city))],
     ['climate', collectClimate],
-    ['climate-details', async (city) => { await clients.collectDmiClimateDetails(city.id); }],
+    ['climate-details', async (city) => { await clients.collectDmiClimateDetails(city.id, () => stopped); }],
     ['additional', async (city) => {
       await clients.collectAdditionalCityFeeds(city.id, {
         dmi: city.coverage?.dmi !== false,
-        yr: true
+        yr: true,
+        shouldStop: () => stopped
       });
     }],
     ['met-long', async (city) => { await clients.fetchLongForecast(city); }]
@@ -213,6 +223,8 @@ export function createWeatherCollector({
   async function runOnce() {
     if (running) return false;
     running = true;
+    let finishRun;
+    runFinished = new Promise((resolve) => { finishRun = resolve; });
     try {
       try {
         await prune();
@@ -227,9 +239,9 @@ export function createWeatherCollector({
             .map((station) => [station.id === '06072' ? 'collector-odum' : `collector-station-${station.id}`, () => collectStation(station)])
           : []),
         ...(hasRadarPlaces ? [['collector-radar', () => clients.fetchRadarTimeline()]] : []),
-        ...(hasDmiPlaces ? [['collector-dmi-station-metadata', () => clients.collectDmiStationMetadata()]] : []),
+        ...(hasDmiPlaces ? [['collector-dmi-station-metadata', () => clients.collectDmiStationMetadata(() => stopped)]] : []),
         [hasDmiPlaces ? 'collector-additional' : 'collector-additional-yr',
-          () => clients.collectAdditionalGlobalFeeds({ dmi: hasDmiPlaces, yr: true })]
+          () => clients.collectAdditionalGlobalFeeds({ dmi: hasDmiPlaces, yr: true, shouldStop: () => stopped })]
       ] : [];
       for (const city of places) {
         for (const [name, collect] of jobs) {
@@ -238,9 +250,9 @@ export function createWeatherCollector({
         }
       }
       if (hasDmiPlaces && mapEnabled) {
-        scheduled.push(['collector-dmi-map-images', () => clients.collectDmiMapImages(), true]);
-        scheduled.push(['collector-dmi-climate-maps', () => clients.collectDmiClimateMaps(), true]);
-        scheduled.push(['collector-dmi-radar-frame', (policy) => clients.collectDmiRadarFrame(policy), true]);
+        scheduled.push(['collector-dmi-map-images', () => clients.collectDmiMapImages(() => stopped), true]);
+        scheduled.push(['collector-dmi-climate-maps', () => clients.collectDmiClimateMaps(() => stopped), true]);
+        scheduled.push(['collector-dmi-radar-frame', (policy) => clients.collectDmiRadarFrame(policy, () => stopped), true]);
         for (const [index, area] of dmiMapAreas.entries()) {
           scheduled.push([`collector-dmi-map-area-${index + 1}`, () => mapClient.area(area), true]);
         }
@@ -288,6 +300,8 @@ export function createWeatherCollector({
       return true;
     } finally {
       running = false;
+      finishRun();
+      runFinished = undefined;
     }
   }
 
@@ -330,6 +344,7 @@ export function createWeatherCollector({
     if (snapshotTimer !== undefined) clearTimeout(snapshotTimer);
     timer = undefined;
     snapshotTimer = undefined;
+    return Promise.all([...(runFinished ? [runFinished] : []), ...pendingSnapshots]);
   }
 
   return { runOnce, start, stop };
@@ -342,7 +357,8 @@ export function startWeatherCollector() {
     collector.start();
   }
   return () => {
-    collector?.stop();
+    const activeCollector = collector;
     collector = undefined;
+    return activeCollector?.stop();
   };
 }

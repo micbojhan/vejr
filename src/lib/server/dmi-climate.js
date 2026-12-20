@@ -172,12 +172,13 @@ export function createDmiClimateClient({
     try { return await response.json(); } catch { throw new Error('DMI upstream returned invalid JSON'); }
   }
 
-  async function collectPages(key, initial, municipalityId, parameterId, resolution, deadline) {
+  async function collectPages(key, initial, municipalityId, parameterId, resolution, deadline, shouldStop) {
     let url = new URL(initial);
     url.searchParams.set('offset', '0');
     let data;
     let matched;
     for (let page = 0; page < maximumPages; page++) {
+      if (shouldStop()) throw new Error('DMI climate collection interrupted by shutdown');
       if (now() >= deadline) throw new Error('DMI climate resource exceeded 10-minute time limit');
       const offset = url.searchParams.get('offset');
       const result = await cache(`${key}-page-${offset}`, async (policy) => {
@@ -207,7 +208,7 @@ export function createDmiClimateClient({
     throw new Error('DMI climate response may be truncated: pagination exceeded 20-page limit');
   }
 
-  async function resource(municipalityId, parameterId, resolution = 'hour', details = false) {
+  async function resource(municipalityId, parameterId, resolution = 'hour', details = false, shouldStop = () => false) {
     if (!isWeatherArchiveOnly() && municipalityId === '0751' && parameterId === 'mean_temp' && resolution === 'hour' && now() < aarhusTemperatureNotBefore) {
       return { error: 'DMI-temperaturen for Aarhus afventer næste tilladte hentning kl. 17.47 dansk tid.' };
     }
@@ -226,7 +227,7 @@ export function createDmiClimateClient({
           url.searchParams.set('datetime', `${new Date(time - (details && resolution === 'day' ? 30 * 24 : 48) * 3_600_000).toISOString()}/${new Date(time).toISOString()}`);
         }
         url.searchParams.set('limit', String(details ? detailLimit : limit));
-        if (details) return collectPages(key, url, municipalityId, parameterId, resolution, time + resourceTimeout);
+        if (details) return collectPages(key, url, municipalityId, parameterId, resolution, time + resourceTimeout, shouldStop);
         return parseResponse(await readPayload(url), municipalityId, parameterId);
       });
     } catch (error) {
@@ -250,7 +251,7 @@ export function createDmiClimateClient({
   }
 
   // Collector-only: callers also collect getDmiClimate's three existing hourly resources.
-  getDmiClimate.collectDmiClimateDetails = async (cityId) => {
+  getDmiClimate.collectDmiClimateDetails = async (cityId, shouldStop = () => false) => {
     if (typeof cityId !== 'string' || !Object.hasOwn(municipalities, cityId)) {
       throw new Error('DMI-klimadata er endnu ikke tilknyttet denne by.');
     }
@@ -259,7 +260,8 @@ export function createDmiClimateClient({
     for (const resolution of ['hour', 'day']) {
       for (const parameterId of detailParameters) {
         if (resolution === 'hour' && uiParameters.includes(parameterId)) continue;
-        result[resolution][parameterId] = await resource(municipality.id, parameterId, resolution, true);
+        if (shouldStop()) throw new Error('DMI climate collection interrupted by shutdown');
+        result[resolution][parameterId] = await resource(municipality.id, parameterId, resolution, true, shouldStop);
       }
     }
     const errors = [];
@@ -283,13 +285,14 @@ export function createDmiClimateClient({
     }
     return result;
   };
-  getDmiClimate.collectDmiClimateDecades = async (cityId) => {
+  getDmiClimate.collectDmiClimateDecades = async (cityId, shouldStop = () => false) => {
     const municipality = municipalityForCity(cityId);
     if (!municipality) throw new Error('DMI-klimadata er endnu ikke tilknyttet denne by.');
     const result = { municipality, '10years': {} };
     const failures = [];
     for (const parameter of ['acc_precip', 'mean_temp', 'bright_sunshine']) {
-      const value = await resource(municipality.id, parameter, '10years', true);
+      if (shouldStop()) throw new Error('DMI climate collection interrupted by shutdown');
+      const value = await resource(municipality.id, parameter, '10years', true, shouldStop);
       result['10years'][parameter] = value;
       if (value.error) failures.push(new Error(`${municipality.id}/${parameter}/10years: ${value.error}`));
     }
@@ -304,9 +307,9 @@ export function createDmiClimateClient({
 }
 
 export const getDmiClimate = createDmiClimateClient();
-export async function collectDmiClimateDetails(cityId) {
+export async function collectDmiClimateDetails(cityId, shouldStop = () => false) {
   const results = await Promise.allSettled([
-    getDmiClimate.collectDmiClimateDetails(cityId), getDmiClimate.collectDmiClimateDecades(cityId)
+    getDmiClimate.collectDmiClimateDetails(cityId, shouldStop), getDmiClimate.collectDmiClimateDecades(cityId, shouldStop)
   ]);
   const failures = results.filter((result) => result.status === 'rejected').map((result) => result.reason);
   if (failures.length) throw new AggregateError(failures, failures.map((failure) => failure.message).join('; '));

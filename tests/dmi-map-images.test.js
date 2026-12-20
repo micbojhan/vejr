@@ -19,6 +19,24 @@ function png() {
   return PNG.sync.write(image);
 }
 
+test('shutdown saves the current map and does not request the next one', async () => {
+  let stopping = false;
+  let requests = 0;
+  let saved = 0;
+  const client = createDmiMapImageClient({
+    store: { cleanup: async () => {}, save: async () => { saved++; } },
+    cache: async (_key, load) => ({ data: await load({ setMinimumDelay() {} }) }),
+    fetchImpl: async () => {
+      requests++;
+      stopping = true;
+      return new Response(png(), { headers: { 'Content-Type': 'image/png' } });
+    }
+  });
+  await assert.rejects(client.collectCurrentMaps(() => stopping), /interrupted by shutdown/);
+  assert.equal(requests, 1);
+  assert.equal(saved, 1);
+});
+
 test('stores satellite, pressure and daily images locally for exactly 24 hours', async (t) => {
   const dir = await directory(t);
   let time = Date.parse('2026-12-19T13:00:00Z');

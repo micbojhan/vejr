@@ -91,6 +91,34 @@ test('retrieves all advertised observation and forecast times beyond 90 minutes'
   assert.equal(requests.length, 7);
 });
 
+test('shutdown saves the active radar frame and starts no further requests', async (t) => {
+  const dir = await directory(t);
+  const now = Date.parse('2026-12-19T13:00:00Z');
+  const store = createDmiRadarFrameStore({ directory: dir, now: () => now });
+  let stopping = false;
+  let started;
+  let release;
+  const entered = new Promise((resolve) => { started = resolve; });
+  let requests = 0;
+  const collect = createDmiRadarFrameCollector({
+    now: () => now, store, wait: async () => {},
+    getCapabilities: async () => ({ xml: capabilities(now, [], [now + 5 * 60_000, now + 10 * 60_000]) }),
+    fetchImpl: async () => {
+      requests++;
+      started();
+      await new Promise((resolve) => { release = resolve; });
+      return new Response(png(), { headers: { 'Content-Type': 'image/png' } });
+    }
+  });
+  const collecting = collect(undefined, () => stopping);
+  await entered;
+  stopping = true;
+  release();
+  await assert.rejects(collecting, /interrupted by shutdown/);
+  assert.equal(requests, 1);
+  assert.equal((await store.listRecent()).length, 1);
+});
+
 test('collects all five-minute steps across both 90-minute windows', async () => {
   const now = Date.parse('2026-12-19T13:00:00Z');
   const observed = Array.from({ length: 19 }, (_, index) => now - (90 - index * 5) * 60_000);

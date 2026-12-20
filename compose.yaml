@@ -3,6 +3,7 @@ services:
     build:
       context: .
     restart: unless-stopped
+    stop_grace_period: 2m
     environment:
       - ORIGIN
       - WEATHER_COLLECTION_ENABLED

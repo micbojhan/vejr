@@ -51,9 +51,10 @@ export function createDmiStationMetadataCollector({
   let queue = Promise.resolve();
   let requested = false;
 
-  async function fetchPage(url, deadline) {
+  async function fetchPage(url, deadline, shouldStop) {
     const request = queue.then(async () => {
       if (requested) await wait(1000);
+      if (shouldStop()) throw new Error('DMI station metadata collection interrupted by shutdown');
       const remaining = deadline - now();
       if (remaining <= 0) throw new Error('DMI station metadata time limit exceeded');
       requested = true;
@@ -71,7 +72,7 @@ export function createDmiStationMetadataCollector({
     return request;
   }
 
-  async function collectType(type) {
+  async function collectType(type, shouldStop) {
     const result = await cache(`collector-dmi-${type.toLowerCase()}-station-metadata`, async (policy) => {
       policy.setMinimumDelay(delay);
       const start = now();
@@ -82,9 +83,10 @@ export function createDmiStationMetadataCollector({
       let offset = 0;
       let matched;
       for (let page = 0; page < maximumPages; page++) {
+        if (shouldStop()) throw new Error('DMI station metadata collection interrupted by shutdown');
         if (now() >= start + timeout) throw new Error('DMI station metadata time limit exceeded');
         url.searchParams.set('offset', String(offset));
-        const response = await fetchPage(url, start + timeout);
+        const response = await fetchPage(url, start + timeout, shouldStop);
         if (!response.ok) throw new Error(`DMI station metadata HTTP ${response.status}`);
         let payload;
         try { payload = await response.json(); }
@@ -113,9 +115,9 @@ export function createDmiStationMetadataCollector({
     return result.data;
   }
 
-  return async function collectDmiStationMetadata() {
+  return async function collectDmiStationMetadata(shouldStop = () => false) {
     return runWithLiveWeather(async () => {
-      const results = await Promise.allSettled(['metObs', 'oceanObs'].map(collectType));
+      const results = await Promise.allSettled(['metObs', 'oceanObs'].map((type) => collectType(type, shouldStop)));
       const failures = results.filter((result) => result.status === 'rejected').map((result) => result.reason);
       if (failures.length) throw new AggregateError(failures, 'DMI station metadata collection failed');
       return { metObs: results[0].value, oceanObs: results[1].value };

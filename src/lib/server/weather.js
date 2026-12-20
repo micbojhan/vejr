@@ -25,7 +25,7 @@ async function fetchJson(url, fetchImpl) {
   return response.json();
 }
 
-async function fetchObservation(parameterId, stationId, fetchImpl, { wait, spacing = 0, random = Math.random } = {}) {
+async function fetchObservation(parameterId, stationId, fetchImpl, { wait, spacing = 0, random = Math.random, shouldStop = () => false } = {}) {
   const url = new URL('https://opendataapi.dmi.dk/v2/metObs/collections/observation/items');
   const now = Date.now();
   url.search = new URLSearchParams({
@@ -39,10 +39,12 @@ async function fetchObservation(parameterId, stationId, fetchImpl, { wait, spaci
   let first;
   let offset = 0;
   for (let page = 0; page < 20; page++) {
+    if (shouldStop()) throw new Error('DMI observation collection interrupted by shutdown');
     if (page) {
       if (wait && spacing > 0) await wait(spacing * (1 + random() * 2));
       url.searchParams.set('offset', String(offset));
     }
+    if (shouldStop()) throw new Error('DMI observation collection interrupted by shutdown');
     const data = await fetchJson(url, fetchImpl);
     if (!Array.isArray(data.features) || data.features.length > 1000) {
       throw new Error('DMI returnerede et ugyldigt observationssvar');
@@ -131,15 +133,17 @@ export async function fetchMetForecast(getJson, city, { includeAll = false } = {
   };
 }
 
-async function fetchObservations(fetchImpl, stationId = '06072', { wait, spacing = 0, random = Math.random, includeAdditional = false } = {}) {
+async function fetchObservations(fetchImpl, stationId = '06072', { wait, spacing = 0, random = Math.random, includeAdditional = false, shouldStop = () => false } = {}) {
   const load = async () => {
     const observations = {};
     const errors = {};
     const parameters = includeAdditional ? [...observationParameters, ...additionalObservationParameters] : observationParameters;
     for (const [index, parameterId] of parameters.entries()) {
+      if (shouldStop()) throw new Error('DMI observation collection interrupted by shutdown');
       if (index && wait && spacing > 0) await wait(spacing * (1 + random() * 2));
+      if (shouldStop()) throw new Error('DMI observation collection interrupted by shutdown');
       try {
-        observations[parameterId] = await fetchObservation(parameterId, stationId, fetchImpl, { wait, spacing, random });
+        observations[parameterId] = await fetchObservation(parameterId, stationId, fetchImpl, { wait, spacing, random, shouldStop });
       } catch (error) {
         errors[parameterId] = error.message;
       }

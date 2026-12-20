@@ -218,13 +218,13 @@ test('collects global sources for Hurghada without DMI or Nordic-only jobs', asy
   fixture.clients.collectDmiRadarFrame = async () => { archivedMaps++; };
   const additional = [];
   const globals = [];
-  fixture.clients.collectAdditionalCityFeeds = async (id, options) => {
+  fixture.clients.collectAdditionalCityFeeds = async (id, { dmi, yr }) => {
     fixture.calls.push(['additional', id]);
-    additional.push([id, options]);
+    additional.push([id, { dmi, yr }]);
   };
-  fixture.clients.collectAdditionalGlobalFeeds = async (options) => {
+  fixture.clients.collectAdditionalGlobalFeeds = async ({ dmi, yr }) => {
     fixture.calls.push(['additional-global']);
-    globals.push(options);
+    globals.push({ dmi, yr });
   };
   await createWeatherCollector(fixture.options).runOnce();
   assert.deepEqual(fixture.calls.map(([name]) => name).sort(),
@@ -246,8 +246,8 @@ test('mixed Danish and Hurghada collection keeps Danish DMI feeds only for Danis
   fixture.options.places = [cities.aarhus, cities.hurghada];
   const additional = [];
   const globals = [];
-  fixture.clients.collectAdditionalCityFeeds = async (id, options) => additional.push([id, options]);
-  fixture.clients.collectAdditionalGlobalFeeds = async (options) => globals.push(options);
+  fixture.clients.collectAdditionalCityFeeds = async (id, { dmi, yr }) => additional.push([id, { dmi, yr }]);
+  fixture.clients.collectAdditionalGlobalFeeds = async ({ dmi, yr }) => globals.push({ dmi, yr });
   await createWeatherCollector(fixture.options).runOnce();
   assert.deepEqual(additional.sort(), [
     ['aarhus', { dmi: true, yr: true }],
@@ -344,6 +344,51 @@ test('does not overlap cycles and stops between upstream jobs', async () => {
   resume();
   assert.equal(await first, true);
   assert.deepEqual(fixture.calls, []);
+});
+
+test('shutdown waits for the current collection and prevents further jobs', async () => {
+  const fixture = fixtures();
+  let release;
+  let started;
+  const entered = new Promise((resolve) => { started = resolve; });
+  fixture.options.prune = async () => {
+    started();
+    await new Promise((resolve) => { release = resolve; });
+  };
+  const collector = createWeatherCollector(fixture.options);
+  const running = collector.runOnce();
+  await entered;
+  let stopped = false;
+  const stopping = collector.stop().then(() => { stopped = true; });
+  await Promise.resolve();
+  assert.equal(stopped, false);
+  release();
+  await Promise.all([running, stopping]);
+  assert.equal(stopped, true);
+  assert.deepEqual(fixture.calls, []);
+});
+
+test('shutdown waits for an independent snapshot already in progress', async (t) => {
+  const fixture = fixtures();
+  const timers = [];
+  t.mock.method(globalThis, 'setTimeout', (callback) => {
+    const timer = { callback, unref() {} };
+    timers.push(timer);
+    return timer;
+  });
+  t.mock.method(globalThis, 'clearTimeout', () => {});
+  let release;
+  fixture.options.snapshotCached = () => new Promise((resolve) => { release = resolve; });
+  const collector = createWeatherCollector(fixture.options);
+  collector.start();
+  const snapshot = timers[1].callback();
+  let stopped = false;
+  const stopping = collector.stop().then(() => { stopped = true; });
+  await Promise.resolve();
+  assert.equal(stopped, false);
+  release();
+  await Promise.all([snapshot, stopping]);
+  assert.equal(stopped, true);
 });
 
 test('randomizes job order and spacing to spread requests', async () => {

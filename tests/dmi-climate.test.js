@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { createDmiSiteCache } from '../src/lib/server/dmi-site-cache.js';
 import { createDmiClimateClient } from '../src/lib/server/dmi-climate.js';
@@ -11,6 +11,7 @@ async function setup(t, initial = '2026-12-20T12:34:56Z') {
   let time = Date.parse(initial);
   const now = () => time;
   return {
+    directory,
     now,
     setTime: (value) => { time = value; },
     cache: () => createDmiSiteCache({ directory, now })
@@ -29,6 +30,34 @@ function feature(municipalityId, parameterId, overrides = {}) {
 function collection(features) {
   return { type: 'FeatureCollection', numberReturned: features.length, features };
 }
+
+test('shutdown completes the active climate page and starts no further pages', async (t) => {
+  const context = await setup(t);
+  let stopping = false;
+  let started;
+  let release;
+  const entered = new Promise((resolve) => { started = resolve; });
+  let requests = 0;
+  const client = createDmiClimateClient({
+    now: context.now, cache: context.cache(), sleep: async () => {},
+    fetchImpl: async (input) => {
+      requests++;
+      started();
+      await new Promise((resolve) => { release = resolve; });
+      const url = new URL(input);
+      return Response.json(collection([feature('0710', url.searchParams.get('parameterId'), {
+        timeResolution: '10years', from: '2011-01-01T00:00:00Z', to: '2020-12-31T23:59:59Z'
+      })]));
+    }
+  });
+  const collecting = client.collectDmiClimateDecades('hadsten', () => stopping);
+  await entered;
+  stopping = true;
+  release();
+  await assert.rejects(collecting, /interrupted by shutdown/);
+  assert.equal(requests, 1);
+  assert.equal((await readdir(context.directory)).filter((name) => name.endsWith('.lock')).length, 0);
+});
 
 test('collects supplied 10years references with real inclusive periods, metadata and daily throttle shared across cities', async (t) => {
   const context = await setup(t);

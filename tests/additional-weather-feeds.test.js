@@ -19,6 +19,18 @@ async function fixture(t, fetchImpl) {
   return { dir, client, waits, advance: (ms) => { time += ms; } };
 }
 
+test('shutdown completes the active feed and does not request the next one', async (t) => {
+  let stopping = false;
+  let requests = 0;
+  const { client } = await fixture(t, async () => {
+    requests++;
+    stopping = true;
+    return Response.json({});
+  });
+  await assert.rejects(client().collectAdditionalCityFeeds('aarhus', { shouldStop: () => stopping }), /interrupted by shutdown/);
+  assert.equal(requests, 1);
+});
+
 test('city collection spaces misses, archives full JSON once and caches only success markers', async (t) => {
   const calls = [];
   const saved = [];

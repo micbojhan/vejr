@@ -15,15 +15,17 @@ export function createAdditionalWeatherFeeds({
   wait = pause,
   random = Math.random
 } = {}) {
-  async function collect(resources) {
+  async function collect(resources, shouldStop) {
     const failures = [];
     let requested = false;
     for (const [name, url] of resources) {
+      if (shouldStop()) throw new Error('Additional weather collection interrupted by shutdown');
       const isYr = url.startsWith(yr);
       const cache = isYr ? yrCache : dmiCache;
       try {
         const result = await cache(`additional-${name}`, async (policy) => {
           if (requested) await wait(1_000 + Math.round(random() * 2_000));
+          if (shouldStop()) throw new Error('Additional weather collection interrupted by shutdown');
           requested = true;
           const response = await fetchImpl(url, {
             headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(20_000), redirect: 'error'
@@ -42,7 +44,7 @@ export function createAdditionalWeatherFeeds({
     if (failures.length) throw new AggregateError(failures, failures.map((error) => error.message).join('; '));
   }
 
-  async function collectAdditionalCityFeeds(cityId, { dmi: includeDmi = true, yr: includeYr = true } = {}) {
+  async function collectAdditionalCityFeeds(cityId, { dmi: includeDmi = true, yr: includeYr = true, shouldStop = () => false } = {}) {
     if (typeof cityId !== 'string' || !Object.hasOwn(cities, cityId)) throw new Error('Unknown city');
     const id = cities[cityId].yrId;
     const location = `${yr}/locations/2-${id}`;
@@ -56,10 +58,10 @@ export function createAdditionalWeatherFeeds({
       [`yr-warnings-extreme-${id}`, `${location}/warnings/extreme?language=nb`],
       [`yr-cameras-${id}`, `${location}/cameras?language=nb`]
     );
-    return collect(resources);
+    return collect(resources, shouldStop);
   }
 
-  function collectAdditionalGlobalFeeds({ dmi: includeDmi = true, yr: includeYr = true } = {}) {
+  function collectAdditionalGlobalFeeds({ dmi: includeDmi = true, yr: includeYr = true, shouldStop = () => false } = {}) {
     const resources = [];
     if (includeDmi) resources.push(
       ['dmi-sea-level-active', `${dmi}/vandstand/active`],
@@ -69,7 +71,7 @@ export function createAdditionalWeatherFeeds({
       ['yr-articles', `${yr}/articles?language=nb`],
       ['yr-service-announcements', `${yr}/serviceannouncements/web?language=nb`]
     );
-    return collect(resources);
+    return collect(resources, shouldStop);
   }
 
   return { collectAdditionalCityFeeds, collectAdditionalGlobalFeeds };

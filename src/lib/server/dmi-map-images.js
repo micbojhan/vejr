@@ -210,24 +210,26 @@ export function createDmiMapImageClient({
 } = {}) {
   let lastRequestAt;
 
-  async function fetchImage(url) {
+  async function fetchImage(url, shouldStop) {
     if (lastRequestAt !== undefined) {
       const requestGap = spacing * (1 + random());
       const remaining = requestGap - (now() - lastRequestAt);
       if (remaining > 0) await wait(remaining);
     }
+    if (shouldStop()) throw new Error('DMI map collection interrupted by shutdown');
     lastRequestAt = now();
     return fetchPng(fetchImpl, url);
   }
 
-  async function collectCurrentMaps() {
+  async function collectCurrentMaps(shouldStop = () => false) {
     await store.cleanup();
     const failures = [];
     for (const [kind, url] of Object.entries(currentMaps)) {
+      if (shouldStop()) throw new Error('DMI map collection interrupted by shutdown');
       try {
         const result = await cache(`collector-dmi-image-${kind}`, async (policy) => {
           policy.setMinimumDelay(currentMapInterval);
-          const image = await fetchImage(new URL(url));
+          const image = await fetchImage(new URL(url), shouldStop);
           await store.save({ kind, key: 'current', capturedAt: now(), image });
           return { saved: true };
         });
@@ -239,18 +241,19 @@ export function createDmiMapImageClient({
     if (failures.length) throw new AggregateError(failures.map((message) => new Error(message)), failures.join('; '));
   }
 
-  async function collectClimateMaps() {
+  async function collectClimateMaps(shouldStop = () => false) {
     await store.cleanup();
     const { date, maps } = getClimateMaps(new Date(now()));
     const dayKey = date.replaceAll('-', '');
     const failures = [];
     for (const { id } of maps) {
+      if (shouldStop()) throw new Error('DMI map collection interrupted by shutdown');
       const key = `${id}-${dayKey}`;
       try {
         const result = await cache(`collector-dmi-climate-${key}`, async (policy) => {
           policy.setMinimumDelay(climateMapRetryInterval);
           if (await store.has('climate', key)) return { saved: false };
-          const image = await fetchImage(climateUrl(id, dayKey));
+          const image = await fetchImage(climateUrl(id, dayKey), shouldStop);
           await store.save({ kind: 'climate', key, capturedAt: now(), image });
           return { saved: true };
         });

@@ -27,6 +27,14 @@ Kontrollér både, at siden svarer, og at loggen ikke viser vedvarende indsamlin
 
 Følg loggen med `docker compose logs -f weather`; afslut logvisningen med Ctrl+C. For at opdatere efter ændringer i projektet køres `docker compose up -d --build` igen. `docker compose down` stopper og fjerner containeren, men beholder som udgangspunkt volumenet.
 
+Ved SIGTERM og SIGINT stopper indsamleren planlægning af nye jobs og afventer
+aktive jobs og snapshots. Længere DMI- og Yr-indsamlinger stopper mellem
+forespørgsler; allerede påbegyndte kald får mulighed for at afslutte og gemme
+cachetilstand. Compose giver containeren to minutter. Værten og Dockers
+systemd-service skal også tillade mindst denne tid. En fastlåst forespørgsel,
+en kortere værtsfrist eller strømsvigt kan stadig efterlade låse; kontrollér
+status og logs efter nedlukning og følg proceduren for efterladte låse.
+
 ## Konfiguration
 
 Compose læser disse valgfrie variabler fra shellmiljøet eller en `.env`-fil i projektmappen:

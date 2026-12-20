@@ -269,7 +269,7 @@ export function createDmiRadarFrameCollector({
   random = Math.random,
   spacing = 5_000
 } = {}) {
-  return async function collectDmiRadarFrame(policy) {
+  return async function collectDmiRadarFrame(policy, shouldStop = () => false) {
     await store.cleanup();
     const { xml } = await getCapabilities();
     if (typeof xml !== 'string') throw new Error('DMI WMS capabilities er utilgængelige');
@@ -282,6 +282,7 @@ export function createDmiRadarFrameCollector({
     let saved = 0;
     const failures = [...errors];
     for (const frame of frames) {
+      if (shouldStop()) throw new Error('DMI radar collection interrupted by shutdown');
       let throttled = false;
       try {
         const exists = frame.kind === 'observation'
@@ -289,6 +290,7 @@ export function createDmiRadarFrameCollector({
           : await store.hasForecast(frame.value, referenceTime);
         if (exists) continue;
         if (attempts > 0) await wait(spacing * (1 + random() * 2));
+        if (shouldStop()) throw new Error('DMI radar collection interrupted by shutdown');
         attempts++;
         const url = new URL(serviceUrl);
         url.search = new URLSearchParams({
