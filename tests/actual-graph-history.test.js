@@ -7,6 +7,7 @@ import { createRawWeatherHistory, rawWeatherHistory } from '../src/lib/server/ra
 import { getActualGraphHistory } from '../src/lib/server/actual-graph-history.js';
 import { GET } from '../src/routes/api/actual-graph-history/+server.js';
 import { load } from '../src/routes/+page.server.js';
+import { LONG_GRAPH_HISTORY_HOURS } from '../src/lib/graph-history-range.js';
 
 const now = Date.parse('2026-12-20T12:30:00Z');
 const collection = (features, links = []) => ({ type: 'FeatureCollection', numberReturned: features.length, features, links });
@@ -186,7 +187,8 @@ test('route matches page defaults and explicit station selection; municipality n
   read.mock.resetCalls();
   for (const query of ['?city=missing', '?city=__proto__', '?city=aarhus&city=aarhus',
     '?station=missing', '?station=06072&station=06072', '?city=hurghada&station=06072',
-    '?hours=49', '?hours=50&hours=12']) {
+    '?hours=49', '?hours=265', '?hours=267', '?hours=0266', '?hours=266.0',
+    '?hours=266&hours=266', '?hours=50&hours=12']) {
     const response = await GET({ url: new URL(`http://localhost/api/actual-graph-history${query}`) });
     assert.equal(response.status, 400);
   }
@@ -235,6 +237,36 @@ test('extended actual history includes available measurements from yesterday wit
   const result = await getActualGraphHistory('aarhus', undefined, { now, history, hours: 50 });
   assert.deepEqual(result.sources[0].points.map((point) => point.temperature), [7]);
   await assert.rejects(getActualGraphHistory('aarhus', undefined, { now, history, hours: 51 }), /request/);
+});
+
+test('long actual history reads older archived station and municipality measurements at the window boundary', async (t) => {
+  const { history, save } = await setup(t, 'long');
+  const hour = 3_600_000;
+  const start = now - LONG_GRAPH_HISTORY_HOURS * hour;
+  const stamp = (time) => new Date(time).toISOString();
+  await save('dmi-observation', 'observation-06072-temp_dry', [
+    stationFeature('temp_dry', stamp(start - 600_000), 99),
+    stationFeature('temp_dry', stamp(start), 1),
+    stationFeature('temp_dry', stamp(start + hour), 2)
+  ], { fetchedAt: stamp(start + 2 * hour) });
+  await save('dmi-climate', 'municipality-0751-mean_temp-hour', [
+    municipalityFeature('mean_temp', stamp(start + 30 * 60_000), stamp(start + 90 * 60_000), 3)
+  ], { fetchedAt: stamp(start + 2 * hour) });
+  await save('dmi-observation', 'observation-06072-temp_dry', [
+    stationFeature('temp_dry', stamp(start + hour), 4)
+  ], { fetchedAt: stamp(start + 3 * hour) });
+  const result = await getActualGraphHistory('aarhus', undefined, { now, history, hours: LONG_GRAPH_HISTORY_HOURS });
+  assert.deepEqual(result.sources[0].points.map((point) => [Date.parse(point.time), point.temperature]),
+    [[start, 1], [start + hour, 4]]);
+  assert.deepEqual(result.sources[1].points.map((point) => point.temperature), [3]);
+  for (const hours of [265, 267, '266']) {
+    await assert.rejects(getActualGraphHistory('aarhus', undefined, { now, history, hours }), /request/);
+  }
+  t.mock.method(Date, 'now', () => now);
+  t.mock.method(rawWeatherHistory, 'listActualSnapshots', (query) => history.listActualSnapshots(query));
+  const response = await GET({ url: new URL('http://localhost/api/actual-graph-history?hours=266') });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), result);
 });
 
 test('backfilled observation pages are available without replacing live archive snapshots', async (t) => {

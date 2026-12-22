@@ -13,7 +13,7 @@ const headers = { 'Cache-Control': 'no-store' };
 // humidity, pressure, metadata: { [metric]: provenance }, details: {
 // [metric]: Danish description } }] }], errors: string[] }.
 // Metrics are finite numbers or null; missing hours are not created. UTC times
-// fall within [now - hours, now], defaulting to 12 hours (or 50 when requested).
+// fall within [now - hours, now], defaulting to 12 hours (or 50 or 266 when requested).
 // Station samples must already be aligned to ten-minute timestamps.
 // Municipality means use their one-hour interval start, and only ended periods.
 // precip_past1h uses observed minus one hour; acc_precip uses from/to. Both

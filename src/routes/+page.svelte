@@ -12,7 +12,7 @@
   import TodayTomorrow from '../lib/TodayTomorrow.svelte';
   import YrOverview from '../lib/YrOverview.svelte';
   import { createForecastSources } from '../lib/forecast-comparison.js';
-  import { EXTENDED_GRAPH_HISTORY_HOURS } from '../lib/graph-history-range.js';
+  import { EXTENDED_GRAPH_HISTORY_HOURS, LONG_GRAPH_HISTORY_HOURS } from '../lib/graph-history-range.js';
 
   let { data } = $props();
   let city = $derived(data.city);
@@ -52,6 +52,10 @@
   let actualHistory = $state(null);
   let actualHistoryError = $state(null);
   let actualHistoryLoading = $state(false);
+  let loadOlderHistory = () => {};
+  function requestOlderHistory(period) {
+    if (period.startsWith('past')) loadOlderHistory();
+  }
   let historyErrors = $derived([
     weather?.historyError, yrSite?.historyError, dmiSite?.historyError, iconForecast?.historyError,
     metModel?.historyError, dmiModel?.historyError, europeanForecasts?.historyError, climate?.historyError
@@ -137,6 +141,9 @@
   }
 
   onMount(() => {
+    let historyHours = EXTENDED_GRAPH_HISTORY_HOURS;
+    let graphRequest = 0;
+    let actualRequest = 0;
     async function loadWeather() {
       try {
         const stationQuery = station ? `&station=${encodeURIComponent(station.id)}` : '';
@@ -267,36 +274,52 @@
     }
 
     async function loadGraphHistory() {
+      const request = ++graphRequest;
+      graphHistoryLoading = true;
       try {
-        const response = await fetch(`/api/forecast-graph-history?city=${encodeURIComponent(city.id)}&hours=${EXTENDED_GRAPH_HISTORY_HOURS}`);
+        const response = await fetch(`/api/forecast-graph-history?city=${encodeURIComponent(city.id)}&hours=${historyHours}`);
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
         if (!Array.isArray(result.points)) throw new Error('Ugyldigt svar fra grafhistorikken');
+        if (request !== graphRequest) return;
         graphHistory = result;
         graphHistoryError = null;
       } catch (cause) {
-        graphHistoryError = cause instanceof Error ? cause.message : 'Ukendt fejl';
+        if (request === graphRequest) graphHistoryError = cause instanceof Error ? cause.message : 'Ukendt fejl';
       } finally {
-        graphHistoryLoading = false;
+        if (request === graphRequest) graphHistoryLoading = false;
       }
     }
 
     async function loadActualHistory() {
+      const request = ++actualRequest;
       actualHistoryLoading = true;
       try {
         const stationQuery = station ? `&station=${encodeURIComponent(station.id)}` : '';
-        const response = await fetch(`/api/actual-graph-history?city=${encodeURIComponent(city.id)}${stationQuery}&hours=${EXTENDED_GRAPH_HISTORY_HOURS}`);
+        const response = await fetch(`/api/actual-graph-history?city=${encodeURIComponent(city.id)}${stationQuery}&hours=${historyHours}`);
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
         if (!Array.isArray(result.sources) || !Array.isArray(result.errors)) throw new Error('Ugyldigt svar fra målehistorikken');
+        if (request !== actualRequest) return;
         actualHistory = result;
         actualHistoryError = null;
       } catch (cause) {
-        actualHistoryError = cause instanceof Error ? cause.message : 'Ukendt fejl';
+        if (request === actualRequest) actualHistoryError = cause instanceof Error ? cause.message : 'Ukendt fejl';
       } finally {
-        actualHistoryLoading = false;
+        if (request === actualRequest) actualHistoryLoading = false;
       }
     }
+
+    loadOlderHistory = () => {
+      if (historyHours === LONG_GRAPH_HISTORY_HOURS) {
+        if (graphHistoryError && !graphHistoryLoading) loadGraphHistory();
+        if (hasDmiCoverage && actualHistoryError && !actualHistoryLoading) loadActualHistory();
+        return;
+      }
+      historyHours = LONG_GRAPH_HISTORY_HOURS;
+      loadGraphHistory();
+      if (hasDmiCoverage) loadActualHistory();
+    };
 
     loadWeather();
     loadLongForecast();
@@ -324,6 +347,9 @@
       actualHistoryTimer = setInterval(loadActualHistory, 15 * 60_000);
     }
     return () => {
+      graphRequest++;
+      actualRequest++;
+      loadOlderHistory = () => {};
       clearInterval(graphHistoryTimer);
       clearInterval(actualHistoryTimer);
     };
@@ -415,6 +441,7 @@
 
     <div class="comparison">
       <ForecastCharts
+        onPeriodChange={requestOlderHistory}
         {historyErrors}
         {graphHistory}
         {graphHistoryError}

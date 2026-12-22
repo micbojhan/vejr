@@ -3,7 +3,7 @@
   import { combineForecasts, compareHistoricalForecasts, forecastMetrics, makeAccuracyHighlights, makeForecastGraph, makePrecipitationBars } from './forecast-comparison.js';
   import { buildForecastPeriods } from './forecast-periods.js';
 
-  let { city, sources: availableSources, graphHistory, graphHistoryError, graphHistoryLoading, actualHistory, actualHistoryError, actualHistoryLoading, longForecast, dailyForecasts = [], yrError, metError, metModelError, iconError, dmiError, dmiModelError, knmiError, ukmoError, europeanError, yrLoading, iconLoading, dmiLoading, dmiModelLoading, metModelLoading, europeanLoading, historyErrors = [] } = $props();
+  let { city, sources: availableSources, graphHistory, graphHistoryError, graphHistoryLoading, actualHistory, actualHistoryError, actualHistoryLoading, longForecast, dailyForecasts = [], yrError, metError, metModelError, iconError, dmiError, dmiModelError, knmiError, ukmoError, europeanError, yrLoading, iconLoading, dmiLoading, dmiModelLoading, metModelLoading, europeanLoading, historyErrors = [], onPeriodChange } = $props();
 
   let now = $state(Date.now());
   let selectedPeriod = $state('centered');
@@ -39,8 +39,10 @@
   let periods = $derived(buildForecastPeriods({ sources: futureSources, now, timeZone: city.timeZone }));
   let buckets = $derived(selectedPeriod === 'threeDays' ? periods.threeDays
     : ['7', '14', '21'].includes(selectedPeriod) ? periods.daily[selectedPeriod] : null);
-  let hasHistory = $derived(['yesterday', 'today', 'centered3', 'centered', 'centered18', 'centered24'].includes(selectedPeriod));
-  let currentPeriod = $derived(periods[selectedPeriod] ?? periods.centered);
+  const pastPeriodValues = Array.from({ length: 9 }, (_, index) => `past${10 - index}`);
+  let hasHistory = $derived(pastPeriodValues.includes(selectedPeriod) || ['yesterday', 'today', 'centered3', 'centered', 'centered18', 'centered24'].includes(selectedPeriod));
+  let currentPeriod = $derived(pastPeriodValues.includes(selectedPeriod)
+    ? periods.pastDays[Number(selectedPeriod.slice(4)) - 1] : periods[selectedPeriod] ?? periods.centered);
   let domain = $derived(buckets
     ? { start: Date.parse(buckets[0].start), end: Date.parse(buckets.at(-1).end),
       maxGap: (selectedPeriod === 'threeDays' ? 7 : 25) * 3_600_000 }
@@ -87,12 +89,16 @@
   }));
   let hasAverage = $derived(rows.some((row) => forecastMetrics.some(({ key }) => row.average[key] !== null)));
   const periodLabels = {
+    ...Object.fromEntries(pastPeriodValues.map((value) => {
+      const days = Number(value.slice(4));
+      return [value, days === 2 ? 'I forgårs' : `${days} dage siden`];
+    })),
     yesterday: 'I går', today: 'I dag', centered3: '3 timer før og efter nu', centered: '12 timer før og efter nu',
     centered18: '18 timer før og efter nu', centered24: '24 timer før og efter nu',
     tomorrow: 'I morgen', dayAfterTomorrow: 'I overmorgen',
     threeDays: 'Tre dage i dagdele', '7': '7 dage', '14': '14 dage', '21': '21 dage'
   };
-  const periodOrder = ['yesterday', 'today', 'centered3', 'centered', 'centered18', 'centered24',
+  const periodOrder = [...pastPeriodValues, 'yesterday', 'today', 'centered3', 'centered', 'centered18', 'centered24',
     'tomorrow', 'dayAfterTomorrow', 'threeDays', '7', '14', '21'];
   const partLabels = { night: 'nat', morning: 'morgen', noon: 'middag', afternoon: 'eftermiddag', evening: 'aften' };
   let showDaily = $derived(['7', '14', '21'].includes(selectedPeriod));
@@ -145,11 +151,14 @@
   <div class="heading"><h2 id="comparison-title">Sammenlign vejrudsigter</h2><span>{periodLabels[selectedPeriod]}</span></div>
   <div class="body">
     <label for="forecast-period">Vis periode</label>
-    <select id="forecast-period" bind:value={selectedPeriod}>
+    <select id="forecast-period" bind:value={selectedPeriod} onchange={(event) => onPeriodChange?.(event.currentTarget.value)}>
       {#each periodOrder as value}
         <option {value}>{periodLabels[value]}</option>
       {/each}
     </select>
+    {#if selectedPeriod === 'yesterday' || pastPeriodValues.includes(selectedPeriod)}
+      <p class="note">Valgt dato: {new Date(currentPeriod.start).toLocaleDateString('da-DK', { timeZone: city.timeZone, dateStyle: 'full' })}.</p>
+    {/if}
     <p>Graferne viser prognoser for {city.name}. Den stiplede linje og de hvide nedbørssøjler viser et simpelt gennemsnit, kun hvor mindst to kilder har en værdi.</p>
     {#if hasHistory}
       <p class="note">Før nu vises tidligere gemte prognoser sammen med særskilt markerede DMI-stationsmålinger og kommuneværdier, når de er tilgængelige. Stationsmålinger er rå punktmålinger; kommuneværdier er arealværdier og ikke målinger på stationen. De indgår ikke i prognosegennemsnittet. Efter nu vises aktuelle prognoser. Manglende data efterlades tomme.</p>
@@ -163,8 +172,8 @@
     {#if hasHistory && actualHistoryLoading}<p role="status">Henter gemte målinger...</p>{/if}
     {#if hasHistory && actualHistoryError}<p class="notice" role="status">Målehistorik kunne ikke hentes: {actualHistoryError}</p>{/if}
     {#if hasHistory}
-      {#if actualHistory && !actualHistory.sources.some((source) => source.points.length)}
-        <p class="notice" role="status">Ingen stationsmålinger eller kommuneværdier i det tilgængelige tidsrum.</p>
+      {#if actualHistory && !actualHistoryLoading && !actualHistory.sources.some((source) => source.points.some((point) => Date.parse(point.time) >= domain.start && Date.parse(point.time) < domain.end))}
+        <p class="notice" role="status">Ingen stationsmålinger eller kommuneværdier i den valgte periode.</p>
       {/if}
       {#if actualHistory?.errors?.length}
         <details class="notice">

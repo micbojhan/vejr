@@ -7,7 +7,7 @@ const headers = { 'Cache-Control': 'no-store' };
 
 // GET ?city=<id> (default aarhus): { city, timeZone, start, end, metrics,
 // sources, points }. start/end are inclusive/exclusive UTC boundaries. points
-// contains 12 completed hours (or 50 with ?hours=50) and the current hour; values[source] is null or
+// contains 12 completed hours (or 50 or 266 when requested) and the current hour; values[source] is null or
 // { savedAt, sourceRetrievedAt, sourceIssuedAt, metrics: { [key]: number|null } }.
 // Only snapshots saved strictly before the point's hour are used. These are
 // forecasts, not observations; missing sources and metrics remain null.

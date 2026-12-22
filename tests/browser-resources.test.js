@@ -147,7 +147,8 @@ test('grafen viser nærmeste historiske prognose og sammenligningsgrundlaget', a
       points: points.map(({ time }) => ({ time, temperature: 2 })) }], errors: [] }
   });
   assert.match(body, /Tættest på DMI station: Ødum: MET Norway/);
-  for (const label of ['I går', 'I dag', '18 timer før og efter nu', '24 timer før og efter nu']) {
+  for (const label of ['I forgårs', ...Array.from({ length: 8 }, (_, index) => `${index + 3} dage siden`),
+    'I går', 'I dag', '18 timer før og efter nu', '24 timer før og efter nu']) {
     assert.ok(body.includes(`>${label}</option>`));
   }
   assert.match(body, /afvigelse 0\.00 °C over 4 fælles timer/);

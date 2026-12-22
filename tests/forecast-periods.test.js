@@ -35,6 +35,23 @@ test('new centered windows and local yesterday and today have the requested boun
   assert.equal(periods.today.end, '2026-10-26T23:00:00.000Z');
 });
 
+test('the previous ten local dates include whole days across DST and year boundaries', () => {
+  const periods = buildForecastPeriods(options([], '2026-11-04T22:30:00Z'));
+  assert.equal(periods.pastDays.length, 10);
+  assert.equal(periods.pastDays[0].date, '2026-11-03');
+  const oldest = periods.pastDays[9];
+  assert.equal(oldest.date, '2026-10-25');
+  assert.equal(oldest.start, '2026-10-24T22:00:00.000Z');
+  assert.equal(oldest.end, '2026-10-25T23:00:00.000Z');
+  assert.equal(Date.parse(oldest.end) - Date.parse(oldest.start), 25 * hour);
+  for (let index = 1; index < periods.pastDays.length; index++) {
+    assert.equal(periods.pastDays[index].end, periods.pastDays[index - 1].start);
+  }
+  const january = buildForecastPeriods(options([], '2027-01-03T12:00:00Z'));
+  assert.equal(january.pastDays[1].date, '2027-01-01');
+  assert.equal(january.pastDays[9].date, '2026-12-24');
+});
+
 test('tomorrow and day after are separate whole local dates with original sparse points', () => {
   const points = [
     at('2026-12-21T23:00:00Z', { temperature: 7 }),

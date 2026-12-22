@@ -166,7 +166,8 @@ function makeBucket(start, end, sources, metadata = {}, aggregate = false) {
  * `now` is an instant (Date, epoch milliseconds, or timestamp with offset);
  * `timeZone` is a required IANA zone, e.g. city.timeZone.
  *
- * centered is exactly 12 elapsed hours either side of now. tomorrow and
+ * centered is exactly 12 elapsed hours either side of now. pastDays contains
+ * the previous ten whole local dates, newest first. tomorrow and
  * dayAfterTomorrow contain unmodified source points for whole local days.
  * threeDays contains five local day-part buckets per day, starting today.
  * daily[7|14|21] contains whole local days starting today. Bucket sources
@@ -208,6 +209,7 @@ export function buildForecastPeriods({ sources = [], now = Date.now(), timeZone 
     const date = addDays(today, offset);
     return makeBucket(boundary(date), boundary(addDays(date, 1)), data, { date }, aggregate);
   };
+  const pastDays = Array.from({ length: 10 }, (_, index) => day(-index - 1));
   const daily = Array.from({ length: 21 }, (_, index) => day(index, true));
   const threeDays = Array.from({ length: 3 }, (_, index) => {
     const date = addDays(today, index);
@@ -225,7 +227,7 @@ export function buildForecastPeriods({ sources = [], now = Date.now(), timeZone 
     centered: makeBucket(current - 12 * HOUR, current + 12 * HOUR, data),
     centered18: makeBucket(current - 18 * HOUR, current + 18 * HOUR, data),
     centered24: makeBucket(current - 24 * HOUR, current + 24 * HOUR, data),
-    yesterday: day(-1), today: day(0), tomorrow: day(1), dayAfterTomorrow: day(2), threeDays,
+    pastDays, yesterday: pastDays[0], today: day(0), tomorrow: day(1), dayAfterTomorrow: day(2), threeDays,
     daily: { 7: daily.slice(0, 7), 14: daily.slice(0, 14), 21: daily }
   };
 }

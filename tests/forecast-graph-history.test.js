@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { createForecastHistory, forecastHistory } from '../src/lib/server/forecast-history.js';
 import { getForecastGraphHistory } from '../src/lib/server/forecast-graph-history.js';
 import { GET } from '../src/routes/api/forecast-graph-history/+server.js';
+import { LONG_GRAPH_HISTORY_HOURS } from '../src/lib/graph-history-range.js';
 
 const HOUR = 3_600_000;
 
@@ -181,6 +182,38 @@ test('extended history returns archived forecasts up to 50 hours back without lo
   await assert.rejects(getForecastGraphHistory('aarhus', { now, history: store, hours: 100 }), /range/);
 });
 
+test('long history reads all 267 SQLite targets including old forecasts without lookahead', async (t) => {
+  const dir = path.resolve(`.env.forecast-graph-long-test-${process.pid}`);
+  await mkdir(dir, { recursive: true });
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const now = Date.parse('2026-10-25T22:30:00Z');
+  const end = Math.floor(now / HOUR) * HOUR;
+  const targets = Array.from({ length: LONG_GRAPH_HISTORY_HOURS + 1 },
+    (_, i) => end - (LONG_GRAPH_HISTORY_HOURS - i) * HOUR);
+  let clock = targets[0] - HOUR;
+  const store = createForecastHistory({ directory: dir, now: () => clock });
+  await store.saveForecast({ city: 'aarhus', source: 'yr', points: targets.map((time, i) =>
+    ({ time: new Date(time).toISOString(), temperature: i })) });
+  clock = targets[0];
+  await store.saveForecast({ city: 'aarhus', source: 'yr', points: [
+    { time: new Date(targets[0]).toISOString(), temperature: 999 }
+  ] });
+  clock = now;
+  const query = { city: 'aarhus', sources: ['yr'], targets, includeCurrentHour: true };
+  assert.equal((await store.listForecasts(query)).length, 267);
+  await assert.rejects(store.listForecasts({ ...query, targets: [targets[0] - HOUR, ...targets] }), /time/);
+  const result = await getForecastGraphHistory('aarhus', { now, history: store, hours: LONG_GRAPH_HISTORY_HOURS });
+  assert.equal(result.points.length, 267);
+  assert.equal(result.points[0].values.yr.metrics.temperature, 0);
+  assert.equal(result.points[1].values.yr.metrics.temperature, 1);
+  assert.equal(result.points.at(-1).values.yr.metrics.temperature, 266);
+  t.mock.method(Date, 'now', () => now);
+  t.mock.method(forecastHistory, 'listForecasts', (args) => store.listForecasts(args));
+  const response = await GET({ url: new URL('http://localhost/api/forecast-graph-history?hours=266') });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), result);
+});
+
 test('rejects lookahead and malformed timestamps and selects the newest eligible snapshot', async () => {
   const target = Date.parse('2026-01-02T01:00:00Z');
   const point = { time: new Date(target).toISOString(), temperature: 1 };
@@ -222,12 +255,29 @@ test('returns twelve completed hours and the current hour across midnight and DS
   }
 });
 
+test('long range covers the tenth previous local day across both DST transitions', async () => {
+  const history = { listForecasts: async () => [] };
+  for (const [clock, tenthDayMidnight] of [
+    ['2026-04-07T21:59:00Z', '2026-03-27T23:00:00Z'],
+    ['2026-11-03T22:59:00Z', '2026-10-23T22:00:00Z']
+  ]) {
+    const result = await getForecastGraphHistory('aarhus', {
+      now: Date.parse(clock), history, hours: LONG_GRAPH_HISTORY_HOURS
+    });
+    assert.ok(Date.parse(result.start) <= Date.parse(tenthDayMidnight));
+  }
+  for (const hours of [265, 267, '266']) {
+    await assert.rejects(getForecastGraphHistory('aarhus', { history, hours }), /range/);
+  }
+});
+
 test('route validates city, does not call upstream and reports archive errors', async (t) => {
   t.mock.method(Date, 'now', () => Date.parse('2026-01-02T02:30:00Z'));
   const fetch = t.mock.method(globalThis, 'fetch', () => { throw new Error('Unexpected upstream call'); });
   const list = t.mock.method(forecastHistory, 'listForecasts', async () => []);
   const request = (query) => GET({ url: new URL(`http://localhost/api/forecast-graph-history${query}`) });
-  for (const query of ['?city=missing', '?city=aarhus&city=aarhus', '?hours=49', '?hours=50&hours=12']) {
+  for (const query of ['?city=missing', '?city=aarhus&city=aarhus', '?hours=49', '?hours=265',
+    '?hours=267', '?hours=0266', '?hours=266.0', '?hours=266&hours=266', '?hours=50&hours=12']) {
     const response = await request(query);
     assert.equal(response.status, 400);
     assert.equal(response.headers.get('cache-control'), 'no-store');
