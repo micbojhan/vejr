@@ -85,11 +85,15 @@ export function createOpenMeteoForecastClient(model, modelName, fetchImpl = fetc
         cache.set(key, cached);
         return cached.forecast;
       }
+      if (!archiveOnly) persistentCache?.assertAvailable(now());
       const response = await fetchImpl(url, {
         headers: { Accept: 'application/json' },
         signal: AbortSignal.timeout(20_000)
       });
-      if (!response.ok) throw new Error(`Open-Meteo svarede med HTTP ${response.status}`);
+      if (!response.ok) {
+        if (!archiveOnly && response.status === 429) persistentCache?.recordRateLimit(now(), response.headers.get('retry-after'));
+        throw new Error(`Open-Meteo svarede med HTTP ${response.status}`);
+      }
       const data = await response.json();
       const points = parseOpenMeteoPoints(data);
       const daily = parseOpenMeteoDaily(data);

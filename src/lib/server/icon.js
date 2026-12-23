@@ -38,11 +38,13 @@ export function createIconClient(fetchImpl = fetchArchivedWeather, now = () => D
         cache.set(key, { data: stored.forecast, cachedAt: stored.cachedAt });
         return stored.forecast;
       }
+      if (!archiveOnly) persistentCache?.assertAvailable(now());
       const response = await fetchImpl(url, {
         headers: { Accept: 'application/json' },
         signal: AbortSignal.timeout(20_000)
       });
       if (!response.ok) {
+        if (!archiveOnly && response.status === 429) persistentCache?.recordRateLimit(now(), response.headers.get('retry-after'));
         throw new Error(`Open-Meteo svarede med HTTP ${response.status}`);
       }
 
