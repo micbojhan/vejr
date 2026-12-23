@@ -16,6 +16,7 @@ const hourly = {
 test('produktionsklienterne arkiverer rå svar uden at afkorte timeprognosen', async (t) => {
   t.mock.method(openMeteoCache, 'get', () => undefined);
   t.mock.method(openMeteoCache, 'set', () => {});
+  t.mock.method(openMeteoCache, 'assertAvailable', () => {});
   const saved = [];
   const originalFetch = globalThis.fetch;
   const originalSave = rawWeatherHistory.save;
