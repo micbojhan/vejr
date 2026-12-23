@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { combineForecasts, compareHistoricalForecasts, createForecastSources, makeAccuracyHighlights, makeForecastGraph, makePrecipitationBars } from '../src/lib/forecast-comparison.js';
+import { combineForecasts, compareHistoricalForecasts, createForecastSources, makeAccuracyHighlights, makeForecastGraph } from '../src/lib/forecast-comparison.js';
 
 function accuracyFixture() {
   const start = Date.parse('2026-12-19T10:00:00Z');
@@ -21,7 +21,7 @@ function accuracyFixture() {
   return { sources, rawRows, now, start };
 }
 
-test('graph lines and precipitation bars retain the original fetch and archive times', () => {
+test('graph lines retain the original fetch and archive times', () => {
   const time = '2026-12-19T10:00:00Z';
   const fetchedAt = '2026-12-19T09:05:00Z';
   const savedAt = '2026-12-19T09:15:00Z';
@@ -37,8 +37,8 @@ test('graph lines and precipitation bars retain the original fetch and archive t
   assert.equal(graph.lines.find((line) => line.id === 'met').points[0].retrievedAt, fetchedAt);
   assert.equal(graph.lines.find((line) => line.id === 'met').points[0].savedAt, savedAt);
   assert.equal(graph.lines.find((line) => line.id === 'dmi-observation').points[0].retrievedAt, fetchedAt);
-  const bars = makePrecipitationBars(makeForecastGraph(rows, sources, 'precipitation'));
-  assert.equal(bars.find((bar) => bar.id === 'dmi-observation').retrievedAt, fetchedAt);
+  const precipitation = makeForecastGraph(rows, sources, 'precipitation');
+  assert.equal(precipitation.lines.find((line) => line.id === 'dmi-observation').points[0].retrievedAt, fetchedAt);
 });
 
 test('fremhæver alle lige gode historiske prognoser, også visuelt skjulte dubletter', () => {
@@ -251,33 +251,6 @@ test('viser stationsmålinger hvert tiende minut uden at afbryde timeprognoser e
   assert.match(graph.lines.find((line) => line.id === 'met').path, /^M[^M]* L/);
   assert.match(graph.lines.find((line) => line.id === 'average').path, /^M[^M]* L/);
   assert.equal(graph.lines.find((line) => line.id === 'dmi-observation').points.length, 3);
-});
-
-test('nedbørssøjler adskiller kilder, bevarer nul og måletidspunkter og markerer den nærmeste prognose', () => {
-  const start = Date.parse('2026-12-19T10:00:00Z');
-  const time = new Date(start).toISOString();
-  const later = new Date(start + 600_000).toISOString();
-  const sources = [
-    { id: 'met', label: 'MET', color: 'blue', points: [{ time, precipitation: 0 }] },
-    { id: 'icon', label: 'ICON', color: 'orange', points: [{ time, precipitation: 2 }] },
-    { id: 'dmi-observation', label: 'Station', color: 'yellow', includeInAverage: false, points: [
-      { time, precipitation: 1 }, { time: later, precipitation: 1.5, details: { precipitation: 'foregående time' } }
-    ] }
-  ];
-  const rows = combineForecasts(sources, start, start + 3_600_000, start);
-  const graph = makeForecastGraph(rows, sources, 'precipitation', { start, end: start + 3_600_000 });
-  const bars = makePrecipitationBars(graph, [{ id: 'icon', points: [{ time }] }]);
-  const atStart = bars.filter((bar) => bar.time === time);
-  assert.deepEqual(atStart.map((bar) => bar.id), ['met', 'icon', 'dmi-observation', 'average']);
-  assert.equal(atStart[0].value, 0);
-  assert.equal(atStart[0].y + atStart[0].height, 155);
-  assert.equal(atStart[1].marked, true);
-  assert.equal(atStart[2].marked, false);
-  assert.equal(atStart[3].value, 1);
-  assert.ok(atStart.every((bar, index) => !index || atStart[index - 1].x + atStart[index - 1].width <= bar.x));
-  const next = bars.find((bar) => bar.time === later);
-  assert.equal(next.detail, 'foregående time');
-  assert.ok(atStart.at(-1).x + atStart.at(-1).width < next.x);
 });
 
 test('placerer tidspunkter efter den faktiske tidsafstand', () => {

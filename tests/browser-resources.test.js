@@ -126,6 +126,33 @@ test('historiske målinger vises særskilt fra prognoser i grafen', async () => 
   assert.doesNotMatch(body, /class="prominent"><i class="average/);
 });
 
+test('nedbør vises som kurver med nulværdier, gennemsnit, målinger og fremhævning', async (t) => {
+  const now = Date.parse('2026-12-19T14:30:00Z');
+  t.mock.method(Date, 'now', () => now);
+  const times = ['2026-12-19T11:00:00.000Z', '2026-12-19T12:00:00.000Z', '2026-12-19T13:00:00.000Z'];
+  const body = await renderComponent('../src/lib/ForecastCharts.svelte', false, {
+    city: cities.aarhus, sources: [],
+    graphHistory: {
+      sources: [{ id: 'met', label: 'MET Norway', color: '#68c6ff' }, { id: 'icon', label: 'ICON', color: '#fff' }],
+      points: times.map((time) => ({ time, values: {
+        met: { savedAt: '2026-12-19T10:00:00.000Z', metrics: { precipitation: 0 } },
+        icon: { savedAt: '2026-12-19T10:00:00.000Z', metrics: { precipitation: 2 } }
+      } }))
+    },
+    actualHistory: { sources: [{ id: 'dmi-observation', label: 'DMI station: Ødum',
+      color: '#ffcf5c', points: times.map((time) => ({ time, precipitation: 0 })) }], errors: [] }
+  });
+  const graph = body.match(/<svg[^>]*aria-label="Nedbør næste time,[\s\S]*?<\/svg>/)?.[0];
+  assert.ok(graph);
+  assert.match(graph, /class="average-line\b/);
+  assert.match(graph, /class="accuracy-highlight\b/);
+  assert.match(graph, /class="actual-line\b/);
+  assert.match(graph, /MET Norway:[^<]*0\.0\s*mm/);
+  assert.match(graph, /DMI station: Ødum:[^<]*0\.0\s*mm/);
+  assert.doesNotMatch(graph, /<rect/);
+  assert.match(body, /Tættest på DMI station: Ødum: MET Norway/);
+});
+
 test('grafen viser nærmeste historiske prognose og sammenligningsgrundlaget', async () => {
   const hour = Math.floor(Date.now() / 3_600_000) * 3_600_000;
   const points = Array.from({ length: 4 }, (_, index) => {
