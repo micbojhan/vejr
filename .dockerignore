@@ -1,0 +1,15 @@
+**
+!Dockerfile
+!package.json
+!package-lock.json
+!vite.config.js
+!src/
+!src/**/
+!src/**/*.js
+!src/**/*.svelte
+!src/**/*.html
+**/.env
+**/.env.*
+**/node_modules/
+**/*.sqlite
+**/*.sqlite-*
