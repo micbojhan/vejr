@@ -66,7 +66,19 @@ export function createAdditionalWeatherFeeds({
     const resources = [];
     if (includeDmi) resources.push(
       ['dmi-sea-level-active', `${dmi}/vandstand/active`],
-      ['dmi-warning-overview', `${dmi}/json/Danmark/DK/WarningOverview`]
+      ['dmi-warning-overview', `${dmi}/json/Danmark/DK/WarningOverview`],
+      ['dmi-national-land', `${dmi}/json/Danmark/DK/land`],
+      ['dmi-uv-nuv-clear-cloud', `${dmi}/json/nuv_clear_cloud`],
+      ['dmi-uv-10min', `${dmi}/json/uv10min`],
+      ['dmi-uv-recent', `${dmi}/json/recent_uv`],
+      ['dmi-coordinate-forecast', 'https://www.dmi.dk/NinJo2DmiDk/ninjo2dmidk?cmd=llj&lon=9.56&lat=56.20&hrs=24'],
+      ...['obs', 'fcst'].map((type) => [
+        `dmi-sea-level-20676-${type}`,
+        `https://www.dmi.dk/NinJo2DmiDk/ninjo2dmidk?cmd=odj&stations=20676&datatype=${type}`
+      ]),
+      ...['2988507', '6940424', '2618425', '3421319', '2611396', '2615876', '2623999']
+        .map((id) => [`dmi-warning-${id}`, `${dmi}/texts/varsler/geonameid/${id}`]),
+      ['dmi-texts-2623999', `${dmi}/texts.json/2623999`]
     );
     if (includeYr) resources.push(
       ['yr-articles', `${yr}/articles?language=nb`],

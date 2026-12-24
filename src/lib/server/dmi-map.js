@@ -1,9 +1,10 @@
 import { cities } from '../cities.js';
 import { createDmiCapabilitiesClient, getDmiCapabilities } from './dmi-capabilities.js';
+import { capturedDmiMapIds } from './dmi-captured-map-ids.js';
 import { rawWeatherHistory } from './raw-weather-history.js';
 
 const origin = 'https://www.dmi.dk';
-export const dmiMapIds = `
+const primaryDmiMapIds = `
 2624652 2611755 2611738 2610319 2611497 2612689 2613102 2613939 2614776 2614553 2615006 2615876
 2616038 2615961 2616599 2617030 2618528 2620147 2619154 2620425 2619771 2622447 2621230 2621471
 2624144 2624692 2624886 2807344 2809134 2820456 2844588 2866135 2891122 2911298 2915616 2944388
@@ -17,6 +18,7 @@ export const dmiMapIds = `
 2622310 2622793 2621448 2621710 2624435 2624360 2623736 2624788 2623554 2624602 2624019 2623516
 2623857 2619335 2614120 2613978 2610959 2610726 2612672 2613715 2616838 2616279 2617812 2618787
 2620267 2622139 2611219`.trim().split(/\s+/);
+export const dmiMapIds = [...new Set([...primaryDmiMapIds, ...capturedDmiMapIds])];
 
 const existingIds = new Set(Object.values(cities).map((city) => city.yrId));
 export const newDmiMapIds = dmiMapIds.filter((id) => !existingIds.has(id));
@@ -24,7 +26,16 @@ export const newDmiMapIds = dmiMapIds.filter((id) => !existingIds.has(id));
 export const dmiMapAreas = [
   '7/52.9/59.0/3.9/16.6',
   '9/55.5/57.0/8.5/11.5',
-  '9/55.5/57.1/8.2/11.2'
+  '9/55.5/57.1/8.2/11.2',
+  '6/43.8/57.2/-10.6/31.6',
+  '6/38.8/52.8/-7.3/29.7',
+  '6/46.6/59.8/-13.4/32.3',
+  '8/53.8/57.3/4.2/14.5',
+  '9/55.0/56.8/6.9/12.0',
+  '9/55.2/56.9/7.0/12.1',
+  '9/55.2/56.9/7.3/12.4',
+  '7/52.2/59.0/-0.7/21.2',
+  '7/52.2/59.0/-0.5/21.5'
 ];
 
 export function createDmiMapClient({

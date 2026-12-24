@@ -12,10 +12,12 @@ const maxImageBytes = 5 * 1024 * 1024;
 const maxImageDimension = 4096;
 const dmiOrigin = 'https://www.dmi.dk';
 const currentMaps = Object.freeze({
-  pressure: `${dmiOrigin}/dmidk_byvejrWS/rest/image/png/Lufttryk`
+  pressure: `${dmiOrigin}/dmidk_byvejrWS/rest/image/png/Lufttryk`,
+  radar: `${dmiOrigin}/dmidk_byvejrWS/rest/image/gif/Radar/`,
+  satellite: `${dmiOrigin}/dmidk_byvejrWS/rest/image/png/polarsat`
 });
 const climateIds = new Set(climateMapIds);
-const validKinds = new Set(['satellite', 'pressure', 'climate']);
+const validKinds = new Set(['satellite', 'pressure', 'climate', 'radar']);
 
 function validateKey(kind, key) {
   if (!validKinds.has(kind)) throw new TypeError('Invalid map image type');
@@ -38,6 +40,14 @@ function validateImage(input) {
   if (!(Buffer.isBuffer(input) || input instanceof Uint8Array)) throw new TypeError('Invalid map image');
   const image = Buffer.from(input);
   if (image.length > maxImageBytes) throw new Error('DMI returnerede et kortbillede, der er for stort');
+  if (image.length >= 13 && /^GIF8[79]a$/.test(image.toString('ascii', 0, 6))) {
+    const width = image.readUInt16LE(6);
+    const height = image.readUInt16LE(8);
+    if (width < 1 || height < 1 || width > maxImageDimension || height > maxImageDimension) {
+      throw new Error('DMI returnerede et kortbillede med uventet størrelse');
+    }
+    return image;
+  }
   let png;
   try { png = PNG.sync.read(image); }
   catch { throw new Error('DMI returnerede et ugyldigt PNG-kort'); }
@@ -45,6 +55,12 @@ function validateImage(input) {
     throw new Error('DMI returnerede et kortbillede med uventet størrelse');
   }
   return image;
+}
+
+export function getDmiMapImageContentType(image) {
+  if (Buffer.from(image).subarray(0, 3).toString('ascii') === 'GIF') return 'image/gif';
+  if (Buffer.from(image).subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return 'image/png';
+  throw new Error('Unknown DMI map image format');
 }
 
 function currentTime(now) {
@@ -124,7 +140,7 @@ export function createDmiMapImageStore({ directory = path.resolve('.env.dmi-map-
   }
 
   async function listRecent(kind) {
-    if (!['satellite', 'pressure'].includes(kind)) throw new TypeError('Invalid frame type');
+    if (!['satellite', 'pressure', 'radar'].includes(kind)) throw new TypeError('Invalid frame type');
     const cutoff = currentTime(now) - retention;
     return withDatabase((db) => {
       prune(db, cutoff);
@@ -140,7 +156,7 @@ export function createDmiMapImageStore({ directory = path.resolve('.env.dmi-map-
 
   async function get(id, kind) {
     if (!Number.isSafeInteger(id) || id < 1) return null;
-    if (!['satellite', 'pressure'].includes(kind)) return null;
+    if (!['satellite', 'pressure', 'radar'].includes(kind)) return null;
     const cutoff = currentTime(now) - retention;
     return withDatabase((db) => {
       prune(db, cutoff);
@@ -184,14 +200,14 @@ function climateUrl(id, date) {
   return url;
 }
 
-async function fetchPng(fetchImpl, url) {
+async function fetchMapImage(fetchImpl, url) {
   const response = await fetchImpl(url, {
-    headers: { Accept: 'image/png' },
+    headers: { Accept: 'image/png, image/gif' },
     signal: AbortSignal.timeout(10_000),
     redirect: 'error'
   });
   const contentLength = Number(response.headers.get('content-length'));
-  if (!response.ok || !response.headers.get('content-type')?.toLowerCase().startsWith('image/png') ||
+  if (!response.ok || !/^image\/(?:png|gif)\b/i.test(response.headers.get('content-type') ?? '') ||
       (Number.isFinite(contentLength) && contentLength > maxImageBytes)) {
     throw new Error(`DMI returnerede ikke et gyldigt kortbillede (HTTP ${response.status})`);
   }
@@ -217,13 +233,17 @@ export function createDmiMapImageClient({
     }
     if (shouldStop()) throw new Error('DMI map collection interrupted by shutdown');
     lastRequestAt = now();
-    return fetchPng(fetchImpl, url);
+    return fetchMapImage(fetchImpl, url);
   }
 
-  async function collectCurrentMaps(shouldStop = () => false) {
+  async function collectCurrentMaps(shouldStop = () => false, selectedKind) {
+    if (selectedKind !== undefined && !Object.hasOwn(currentMaps, selectedKind)) {
+      throw new TypeError('Invalid current map image type');
+    }
     await store.cleanup();
     const failures = [];
     for (const [kind, url] of Object.entries(currentMaps)) {
+      if (selectedKind !== undefined && selectedKind !== kind) continue;
       if (shouldStop()) throw new Error('DMI map collection interrupted by shutdown');
       try {
         const result = await cache(`collector-dmi-image-${kind}`, async (policy) => {
@@ -274,4 +294,5 @@ export function createDmiMapImageClient({
 export const dmiMapImageStore = createDmiMapImageStore();
 const defaultClient = createDmiMapImageClient();
 export const collectDmiMapImages = defaultClient.collectCurrentMaps;
+export const collectDmiMapImage = (_policy, shouldStop, kind) => defaultClient.collectCurrentMaps(shouldStop, kind);
 export const collectDmiClimateMaps = defaultClient.collectClimateMaps;

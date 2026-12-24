@@ -1,7 +1,7 @@
 import { json } from '@sveltejs/kit';
-import { dmiMapImageStore } from '../../../../../lib/server/dmi-map-images.js';
+import { dmiMapImageStore, getDmiMapImageContentType } from '../../../../../lib/server/dmi-map-images.js';
 
-const kinds = new Set(['satellite', 'pressure', 'climate']);
+const kinds = new Set(['satellite', 'pressure', 'climate', 'radar']);
 
 function missing() {
   return new Response('DMI-kortbilledet er ikke arkiveret.', {
@@ -13,7 +13,7 @@ function missing() {
 function imageResponse(image) {
   return new Response(image, {
     headers: {
-      'Content-Type': 'image/png',
+      'Content-Type': getDmiMapImageContentType(image),
       'Cache-Control': 'public, max-age=300',
       'X-Content-Type-Options': 'nosniff'
     }

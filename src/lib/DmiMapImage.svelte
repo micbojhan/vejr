@@ -1,5 +1,6 @@
 <script>
   import { onMount } from 'svelte';
+  import { preloadSatelliteFrames } from './satellite-player.js';
 
   let { type, alt } = $props();
   let frames = $state([]);
@@ -7,6 +8,10 @@
   let loading = $state(true);
   let error = $state(null);
   let playing = $state(false);
+  let autoplay = true;
+  let images = [];
+  let controller;
+  let failed = $state(0);
   let frameError = $state(false);
   let pending = false;
   let destroyed = false;
@@ -28,10 +33,16 @@
 
   function toggle() {
     if (playing) {
+      autoplay = false;
       stop();
       return;
     }
-    if (frames.length < 2) return;
+    autoplay = true;
+    start();
+  }
+
+  function start() {
+    if (!autoplay || playing || loading || frameError || frames.length < 2 || document.hidden) return;
     playing = true;
     animationTimer = setInterval(() => {
       index = (index + 1) % frames.length;
@@ -43,8 +54,11 @@
     if (pending || document.hidden) return;
     pending = true;
     loading = true;
+    stop();
+    const request = new AbortController();
+    controller = request;
     try {
-      const response = await fetch(`/api/dmi-map-images/${type}/frames`);
+      const response = await fetch(`/api/dmi-map-images/${type}/frames`, { signal: request.signal });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
       if (!Array.isArray(result.frames) || result.frames.some((item) =>
@@ -52,13 +66,26 @@
         item?.url !== `/api/dmi-map-images/${type}/frame-${item.id}`
       )) throw new Error('DMI returnerede en ugyldig billedtidslinje');
       if (destroyed || document.hidden) return;
-      frames = result.frames;
+      const loaded = await preloadSatelliteFrames(result.frames, {
+        signal: request.signal,
+        onFrame: ({ frame: loadedFrame, image }) => {
+          if (destroyed || request.signal.aborted) return;
+          images.push(image);
+          frames = [...frames.filter((item) => item.id !== loadedFrame.id), loadedFrame]
+            .sort((a, b) => a.time - b.time);
+          index = frames.length - 1;
+        }
+      });
+      if (destroyed || request.signal.aborted) return;
+      images = loaded.loaded.map((item) => item.image);
+      frames = loaded.loaded.map((item) => item.frame);
+      failed = loaded.failed;
       index = Math.max(0, frames.length - 1);
       error = null;
       frameError = false;
       if (frames.length < 2) stop();
     } catch (cause) {
-      if (!destroyed) {
+      if (!destroyed && !request.signal.aborted) {
         stop();
         frames = [];
         error = cause instanceof Error ? cause.message : 'Ukendt fejl ved DMI-kortbilledet.';
@@ -66,20 +93,27 @@
     } finally {
       loading = false;
       pending = false;
+      controller = undefined;
+      if (!destroyed) start();
     }
   }
 
   onMount(() => {
     loadFrames();
-    const timer = setInterval(loadFrames, 10 * 60 * 1000);
+    const timer = setInterval(loadFrames, 60 * 1000);
     function onVisibilityChange() {
-      if (document.hidden) stop();
+      if (document.hidden) {
+        stop();
+        controller?.abort();
+      }
       else loadFrames();
     }
     document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
       destroyed = true;
+      controller?.abort();
       stop();
+      images = [];
       clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
@@ -87,13 +121,13 @@
 </script>
 
 {#if error}
-  <p class="notice" role="status">DMI-billedet kunne ikke hentes fra det lokale arkiv.</p>
+  <p class="notice" role="status">DMI-billedet kunne ikke hentes fra det lokale arkiv: {error}.</p>
 {:else if frame}
-  <img class="weather-image" src={frame.url} alt={`${alt} · ${displayTime(frame.time)}`} loading="lazy" onerror={() => frameError = true} />
+  <img class="weather-image" src={frame.url} alt={`${alt} · ${displayTime(frame.time)}`} onerror={() => { stop(); frameError = true; }} />
   <div class="controls">
-    <button onclick={toggle} disabled={frames.length < 2}>{playing ? 'Pause' : 'Afspil'}</button>
+    <button onclick={toggle} disabled={loading || frameError || frames.length < 2}>{playing ? 'Pause' : 'Afspil'}</button>
     <label for={`${type}-image-time`}>Tidspunkt</label>
-    <input id={`${type}-image-time`} type="range" min="0" max={frames.length - 1} step="1" value={index} disabled={frames.length < 2} oninput={(event) => { stop(); index = Number(event.currentTarget.value); frameError = false; }} />
+    <input id={`${type}-image-time`} type="range" min="0" max={frames.length - 1} step="1" value={index} disabled={loading || frames.length < 2} oninput={(event) => { autoplay = false; stop(); index = Number(event.currentTarget.value); frameError = false; }} />
     <output for={`${type}-image-time`}>{displayTime(frame.time)}</output>
   </div>
   {#if frameError}<p class="notice" role="status">Billedet kunne ikke vises.</p>{/if}
@@ -102,6 +136,7 @@
 {:else}
   <p class="note" role="status">Der er endnu ikke arkiveret DMI-billeder. Indsamlingen gemmer ét nyt billede cirka hvert 15. minut i 24 timer.</p>
 {/if}
+{#if failed}<p class="notice" role="status">{failed} kortbillede(r) kunne ikke indlæses og er udeladt.</p>{/if}
 
 <style>
   .weather-image { display: block; width: 100%; max-height: 420px; object-fit: contain; background: #edf4f7; margin: .5rem 0; }

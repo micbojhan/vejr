@@ -8,6 +8,7 @@ import { createDmiSiteCache } from '../src/lib/server/dmi-site-cache.js';
 import { createForecastHistory } from '../src/lib/server/forecast-history.js';
 import { createDmiCapabilitiesClient } from '../src/lib/server/dmi-capabilities.js';
 import { createDmiMapClient, dmiMapAreas, dmiMapIds, newDmiMapIds } from '../src/lib/server/dmi-map.js';
+import { dmiWmsLayers } from '../src/lib/dmi-wms-layers.js';
 import { recordHistory } from '../src/lib/server/history-recording.js';
 import { createRawWeatherHistory } from '../src/lib/server/raw-weather-history.js';
 import { createArchivedWeatherFetch } from '../src/lib/server/raw-weather-fetch.js';
@@ -49,10 +50,11 @@ function fixtures() {
       return { observations: { temp_dry: { value: 0, observed: points[0].time } }, updatedAt: forecast.retrievedAt };
     },
     fetchLongForecast: async (place) => { calls.push(['met-long', place.id]); },
-    collectDmiMapImages: async () => {},
+    collectDmiMapImage: async () => {},
     collectDmiClimateMaps: async () => {},
     collectDmiRadarFrame: async () => { calls.push(['dmi-radar-frame']); },
     collectDmiSatelliteFrames: async () => { calls.push(['dmi-satellite-frames']); },
+    collectDmiWmsFrames: async (_policy, _shouldStop, layer) => { calls.push(['dmi-wms-frames', layer]); },
     fetchRadarTimeline: async () => { calls.push(['radar']); },
     collectAdditionalCityFeeds: async (id) => { calls.push(['additional', id]); },
     collectAdditionalGlobalFeeds: async () => { calls.push(['additional-global']); },
@@ -214,7 +216,7 @@ test('collects global sources for Hurghada without DMI or Nordic-only jobs', asy
   fixture.options.places = [cities.hurghada];
   fixture.options.mapEnabled = true;
   let archivedMaps = 0;
-  fixture.clients.collectDmiMapImages = async () => { archivedMaps++; };
+  fixture.clients.collectDmiMapImage = async () => { archivedMaps++; };
   fixture.clients.collectDmiClimateMaps = async () => { archivedMaps++; };
   fixture.clients.collectDmiRadarFrame = async () => { archivedMaps++; };
   const additional = [];
@@ -451,7 +453,7 @@ test('repeats image collection independently while the regular provider round is
   fixture.options.cache = async (_key, load) => ({ data: await load({ setMinimumDelay() {} }) });
   fixture.options.logger = { error: (...args) => fixture.errors.push(args) };
   let imageCollections = 0;
-  fixture.clients.collectDmiMapImages = async () => { imageCollections++; };
+  fixture.clients.collectDmiMapImage = async () => { imageCollections++; };
   let releaseMain;
   let mainStarted;
   const started = new Promise((resolve) => { mainStarted = resolve; });
@@ -465,14 +467,32 @@ test('repeats image collection independently while the regular provider round is
   const mainCycle = timers[0].callback();
   try {
     await started;
-    assert.equal(imageCollections, 1);
+    assert.equal(imageCollections, 3);
     await timers[1].callback();
-    assert.equal(imageCollections, 2);
+    assert.equal(imageCollections, 6);
   } finally {
     releaseMain();
     await mainCycle;
     await collector.stop();
   }
+});
+
+test('a cached legacy image group does not suppress independent current-image jobs', async () => {
+  const fixture = fixtures();
+  await fixture.cache('collector-dmi-map-images', async (policy) => {
+    policy.setMinimumDelay(15 * 60_000);
+    return { saved: true };
+  });
+  const kinds = [];
+  fixture.clients.collectDmiMapImage = async (_policy, _shouldStop, kind) => kinds.push(kind);
+  fixture.options.mapEnabled = true;
+  fixture.options.mapSpacing = 0;
+  fixture.options.wait = async () => {};
+  fixture.options.mapClient = { area: async () => {}, capabilities: async () => {}, forecast: async () => {} };
+  fixture.options.nextMapLocation = async () => newDmiMapIds[0];
+  await createWeatherCollector(fixture.options).runOnce();
+  assert.deepEqual(kinds, ['pressure', 'radar', 'satellite']);
+  assert.deepEqual(fixture.errors, []);
 });
 
 test('samples cached JSON every 15 minutes even while a collection round is running', async (t) => {
@@ -599,8 +619,10 @@ test('collects DMI image frames through the persistent 15-minute collector coold
   let time = Date.parse('2026-12-19T13:00:00Z');
   let imageCollections = 0;
   let satelliteCollections = 0;
+  let wmsCollections = 0;
   fixture.clients.collectDmiRadarFrame = async () => { imageCollections++; };
   fixture.clients.collectDmiSatelliteFrames = async () => { satelliteCollections++; };
+  fixture.clients.collectDmiWmsFrames = async () => { wmsCollections++; };
   const create = () => createWeatherCollector({
     ...fixture.options,
     mapEnabled: true,
@@ -612,15 +634,18 @@ test('collects DMI image frames through the persistent 15-minute collector coold
   });
   await create().runOnce();
   assert.equal(imageCollections, 1);
-  assert.equal(satelliteCollections, 4);
+  assert.equal(satelliteCollections, 5);
+  assert.equal(wmsCollections, 16);
   time += 15 * 60_000 - 1;
   await create().runOnce();
   assert.equal(imageCollections, 1);
-  assert.equal(satelliteCollections, 4);
+  assert.equal(satelliteCollections, 5);
+  assert.equal(wmsCollections, 16);
   time++;
   await create().runOnce();
   assert.equal(imageCollections, 2);
-  assert.equal(satelliteCollections, 8);
+  assert.equal(satelliteCollections, 10);
+  assert.equal(wmsCollections, 32);
 });
 
 test('stale radar and satellite locks do not block sibling image resources', async (t) => {
@@ -628,11 +653,14 @@ test('stale radar and satellite locks do not block sibling image resources', asy
   t.after(() => rm(dir, { recursive: true, force: true }));
   await mkdir(path.join(dir, 'collector-dmi-radar-frame.lock'));
   await mkdir(path.join(dir, 'collector-dmi-satellite-msg-hrv.lock'));
+  await mkdir(path.join(dir, 'collector-dmi-wms-radar.lock'));
   const fixture = fixtures();
   let radarCollections = 0;
   const satelliteCollections = [];
+  const wmsCollections = [];
   fixture.clients.collectDmiRadarFrame = async () => { radarCollections++; };
   fixture.clients.collectDmiSatelliteFrames = async (_policy, _shouldStop, layer) => { satelliteCollections.push(layer); };
+  fixture.clients.collectDmiWmsFrames = async (_policy, _shouldStop, layer) => { wmsCollections.push(layer); };
   const collector = createWeatherCollector({
     ...fixture.options,
     mapEnabled: true,
@@ -643,10 +671,12 @@ test('stale radar and satellite locks do not block sibling image resources', asy
     cache: createDmiSiteCache({ directory: dir })
   });
   await collector.runOnce();
-  assert.deepEqual(satelliteCollections, ['msg_ir', 'cloud_top', 'sattest']);
+  assert.deepEqual(satelliteCollections, ['msg_ir', 'cloud_top', 'sattest', 'hr_overview']);
+  assert.deepEqual(wmsCollections, dmiWmsLayers.filter(({ id }) => id !== 'radar').map(({ id }) => id));
   assert.equal(radarCollections, 0);
   assert.ok(fixture.errors.some(([message]) => message.includes('collector-dmi-radar-frame')));
   assert.ok(fixture.errors.some(([message]) => message.includes('collector-dmi-satellite-msg-hrv')));
+  assert.ok(fixture.errors.some(([message]) => message.includes('collector-dmi-wms-radar')));
 });
 
 test('preserves radar Retry-After across collection rounds', async (t) => {
@@ -726,14 +756,14 @@ test('rotates all new map locations across restarts, caches each resource and ar
     nextMapLocation: () => history.nextDmiMapLocation(newDmiMapIds),
     cache: createDmiSiteCache({ directory: path.join(dir, 'cache'), now: () => time })
   });
-  assert.equal(new Set(dmiMapIds).size, 147);
-  assert.equal(newDmiMapIds.length, 144);
+  assert.equal(new Set(dmiMapIds).size, 494);
+  assert.equal(newDmiMapIds.length, 491);
   assert.deepEqual(dmiMapIds.filter((id) => !newDmiMapIds.includes(id)).sort(), ['2614030', '2620956', '2624652']);
   await create().runOnce();
   assert.equal(calls.filter((url) => url.includes('cmd=llj')).length, 20);
-  assert.equal(calls.length, 24);
+  assert.equal(calls.length, 33);
   let rows = await history.list({ source: 'dmi-map' });
-  assert.equal(rows.length, 24);
+  assert.equal(rows.length, 33);
   const capability = rows.find((row) => row.resource === 'wms-capabilities');
   assert.deepEqual(JSON.parse(capability.payloadJson), { xml });
   assert.deepEqual(JSON.parse(rows.find((row) => row.resource.startsWith('forecast-')).payloadJson),
@@ -745,7 +775,7 @@ test('rotates all new map locations across restarts, caches each resource and ar
 
   // A restart inside the cooldown advances the rotation, but reuses the four fixed resources.
   await create().runOnce();
-  assert.equal(calls.length, 44);
+  assert.equal(calls.length, 53);
   assert.equal(calls.filter((url) => url.includes('GetCapabilities')).length, 1);
   for (let i = 0; i < 6; i++) {
     time += 16 * 60_000;
@@ -754,7 +784,7 @@ test('rotates all new map locations across restarts, caches each resource and ar
     assert.equal(calls.slice(before).filter((url) => url.includes('cmd=llj')).length, 20);
   }
   const forecasts = calls.filter((url) => url.includes('cmd=llj')).map((url) => new URL(url).searchParams.get('id'));
-  assert.equal(new Set(forecasts).size, 144);
+  assert.equal(new Set(forecasts).size, 160);
   assert.ok(forecasts.every((id) => newDmiMapIds.includes(id)));
   rows = await history.list({ source: 'dmi-map' });
   const beforeSnapshot = rows.length;
@@ -808,8 +838,8 @@ test('logs unavailable map services, continues other resources and spreads map r
     nextMapLocation: async () => newDmiMapIds[next++],
     wait: async (ms) => waits.push(ms), random: () => 0.5
   }).runOnce();
-  assert.equal(collected.length, 23);
-  assert.equal(waits.filter((delay) => delay === 10_000).length, 31);
+  assert.equal(collected.length, dmiMapAreas.length + 20);
+  assert.equal(waits.filter((delay) => delay === 10_000).length, 59);
   assert.ok(fixture.errors.some(([message]) => message.includes('HTTP 503')));
   assert.ok(fixture.errors.some(([message]) => message.includes('XML unavailable')));
   assert.ok(fixture.errors.some(([message]) => message.includes('forecast offline')));

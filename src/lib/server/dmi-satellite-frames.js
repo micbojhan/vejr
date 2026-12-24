@@ -6,9 +6,10 @@ import { PNG } from 'pngjs';
 import { createDmiCapabilitiesClient, getDmiCapabilities } from './dmi-capabilities.js';
 import { isWeatherArchiveOnly } from './raw-weather-fetch.js';
 
-export const satelliteLayers = Object.freeze(['msg_hrv', 'msg_ir', 'cloud_top', 'sattest']);
+export const satelliteLayers = Object.freeze(['msg_hrv', 'msg_ir', 'cloud_top', 'sattest', 'hr_overview']);
 const retention = 24 * 60 * 60_000;
 const maxSourceAge = 60 * 60_000;
+const maxFramesPerLayer = 5;
 const maxImageBytes = 2 * 1024 * 1024;
 const serviceUrl = 'https://www.dmi.dk/ZoombareKort/map';
 
@@ -134,19 +135,20 @@ function findLayer(items, name) {
   }
 }
 
-function latestTime(root, name, now) {
+function availableTimes(root, name, now) {
   const extents = findLayer(root, name)?.Extent;
   const extent = (Array.isArray(extents) ? extents : [extents]).find((item) => item?.['@_name'] === 'time');
   if (typeof extent?.['#text'] !== 'string') throw new Error('DMI mangler satellittidspunkter');
-  const entries = extent['#text'].split(',').map((item) => {
+  const entries = [...new Map(extent['#text'].split(',').map((item) => {
     const time = item.trim();
     const value = Date.parse(time);
     if (!Number.isFinite(value)) throw new Error('DMI returnerede ugyldige satellittidspunkter');
     return { time, value };
-  }).filter((entry) => entry.value <= now).sort((a, b) => a.value - b.value);
+  }).filter((entry) => entry.value <= now && now - entry.value <= retention)
+    .map((entry) => [entry.value, entry])).values()].sort((a, b) => a.value - b.value);
   const latest = entries.at(-1);
   if (!latest || now - latest.value > maxSourceAge) throw new Error('DMI mangler et aktuelt satellittidspunkt');
-  return latest;
+  return entries;
 }
 
 export function createDmiSatelliteFrameCollector({
@@ -172,36 +174,41 @@ export function createDmiSatelliteFrameCollector({
     for (const layer of layers) {
       if (shouldStop()) throw new Error('DMI satellite collection interrupted by shutdown');
       try {
-        const frame = latestTime(root, layer, now());
-        if (await store.has(layer, frame.value)) continue;
-        if (attempts) await wait(spacing * (1 + random() * 2));
-        if (shouldStop()) throw new Error('DMI satellite collection interrupted by shutdown');
-        attempts++;
-        const url = new URL(serviceUrl);
-        url.search = new URLSearchParams({
-          SERVICE: 'WMS', VERSION: '1.1.1', REQUEST: 'GetMap', FORMAT: 'image/png',
-          TRANSPARENT: 'false', TIME: frame.time, LAYERS: layer, WIDTH: '512', HEIGHT: '512',
-          SRS: 'EPSG:3575', BBOX: '-300000,-4050000,400000,-3350000'
-        });
-        policy?.setRequestUrl?.(url);
-        const response = await fetchImpl(url, {
-          headers: { Accept: 'image/png' }, signal: AbortSignal.timeout(10_000), redirect: 'error'
-        });
-        if (response.status === 429 || response.status === 503) {
-          const retryAfter = response.headers.get('retry-after');
-          if (retryAfter && /^\d+$/.test(retryAfter)) policy?.setMinimumDelay(Number(retryAfter) * 1000);
-          else if (retryAfter && Number.isFinite(Date.parse(retryAfter))) policy?.setExpiresAt(Date.parse(retryAfter));
-          const error = new Error(`DMI afviste satellitforespørgslen midlertidigt (HTTP ${response.status})`);
-          error.throttled = true;
-          throw error;
+        const frames = availableTimes(root, layer, now());
+        const missing = [];
+        for (const frame of frames) {
+          if (!(await store.has(layer, frame.value))) missing.push(frame);
         }
-        const length = Number(response.headers.get('content-length'));
-        if (!response.ok || !response.headers.get('content-type')?.toLowerCase().startsWith('image/png') ||
-            (Number.isFinite(length) && length > maxImageBytes)) {
-          throw new Error(`DMI returnerede ikke et gyldigt satellitbillede (HTTP ${response.status})`);
+        for (const frame of missing.slice(-maxFramesPerLayer)) {
+          if (attempts) await wait(spacing * (1 + random() * 2));
+          if (shouldStop()) throw new Error('DMI satellite collection interrupted by shutdown');
+          attempts++;
+          const url = new URL(serviceUrl);
+          url.search = new URLSearchParams({
+            SERVICE: 'WMS', VERSION: '1.1.1', REQUEST: 'GetMap', FORMAT: 'image/png',
+            TRANSPARENT: 'false', TIME: frame.time, LAYERS: layer, WIDTH: '512', HEIGHT: '512',
+            SRS: 'EPSG:3575', BBOX: '-300000,-4050000,400000,-3350000'
+          });
+          policy?.setRequestUrl?.(url);
+          const response = await fetchImpl(url, {
+            headers: { Accept: 'image/png' }, signal: AbortSignal.timeout(10_000), redirect: 'error'
+          });
+          if (response.status === 429 || response.status === 503) {
+            const retryAfter = response.headers.get('retry-after');
+            if (retryAfter && /^\d+$/.test(retryAfter)) policy?.setMinimumDelay(Number(retryAfter) * 1000);
+            else if (retryAfter && Number.isFinite(Date.parse(retryAfter))) policy?.setExpiresAt(Date.parse(retryAfter));
+            const error = new Error(`DMI afviste satellitforespørgslen midlertidigt (HTTP ${response.status})`);
+            error.throttled = true;
+            throw error;
+          }
+          const length = Number(response.headers.get('content-length'));
+          if (!response.ok || !response.headers.get('content-type')?.toLowerCase().startsWith('image/png') ||
+              (Number.isFinite(length) && length > maxImageBytes)) {
+            throw new Error(`DMI returnerede ikke et gyldigt satellitbillede (HTTP ${response.status})`);
+          }
+          const image = await readImage(response);
+          if ((await store.save({ layer, time: frame.value, capturedAt: now(), image })).saved) saved++;
         }
-        const image = await readImage(response);
-        if ((await store.save({ layer, time: frame.value, capturedAt: now(), image })).saved) saved++;
       } catch (error) {
         if (shouldStop()) throw new Error('DMI satellite collection interrupted by shutdown');
         if (error.throttled) throw error;

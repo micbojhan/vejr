@@ -112,18 +112,26 @@ test('global collection aggregates failures and respects persistent retry floors
   const calls = [];
   const dmi = 'https://www.dmi.dk/dmidk_byvejrWS/rest';
   const yr = 'https://www.yr.no/api/v0';
-  const urls = [
+  const dmiUrls = [
     `${dmi}/vandstand/active`, `${dmi}/json/Danmark/DK/WarningOverview`,
-    `${yr}/articles?language=nb`, `${yr}/serviceannouncements/web?language=nb`
+    `${dmi}/json/Danmark/DK/land`, `${dmi}/json/nuv_clear_cloud`, `${dmi}/json/uv10min`,
+    `${dmi}/json/recent_uv`,
+    'https://www.dmi.dk/NinJo2DmiDk/ninjo2dmidk?cmd=llj&lon=9.56&lat=56.20&hrs=24',
+    'https://www.dmi.dk/NinJo2DmiDk/ninjo2dmidk?cmd=odj&stations=20676&datatype=obs',
+    'https://www.dmi.dk/NinJo2DmiDk/ninjo2dmidk?cmd=odj&stations=20676&datatype=fcst',
+    ...['2988507', '6940424', '2618425', '3421319', '2611396', '2615876', '2623999']
+      .map((id) => `${dmi}/texts/varsler/geonameid/${id}`),
+    `${dmi}/texts.json/2623999`
   ];
+  const urls = [...dmiUrls, `${yr}/articles?language=nb`, `${yr}/serviceannouncements/web?language=nb`];
   const { client, advance } = await fixture(t, async (url) => {
     calls.push(url);
-    if (calls.length > 4) return Response.json({});
-    if (url === urls[0]) throw new Error('offline');
-    if (url === urls[1]) return new Response('not JSON');
-    if (url === urls[2]) return new Response(null, {
+    if (url === urls[0] && calls.filter((item) => item === url).length === 1) throw new Error('offline');
+    if (url === urls[1] && calls.filter((item) => item === url).length === 1) return new Response('not JSON');
+    if (url === urls[dmiUrls.length] && calls.filter((item) => item === url).length === 1) return new Response(null, {
       status: 503, headers: { 'cache-control': 'public, MAX-AGE="900"' }
     });
+    if (url.startsWith(dmi)) return Response.json({});
     return Response.json({}, { headers: {
       date: 'Sat, 19 Dec 2026 23:50:00 GMT', expires: 'Sun, 20 Dec 2026 00:10:00 GMT'
     } });
@@ -141,11 +149,11 @@ test('global collection aggregates failures and respects persistent retry floors
   assert.deepEqual(calls, urls);
   advance(1);
   await assert.rejects(run(), /yr-articles: HTTP 503/);
-  assert.deepEqual(calls.slice(4), urls.slice(0, 2));
+  assert.deepEqual(calls.slice(urls.length), dmiUrls);
   advance(300_000);
   await run();
-  assert.deepEqual(calls.slice(6), [urls[2]]);
+  assert.deepEqual(calls.slice(urls.length + dmiUrls.length), [urls[dmiUrls.length]]);
   advance(300_000);
   await run();
-  assert.deepEqual(calls.slice(7), [urls[0], urls[1], urls[3]]);
+  assert.deepEqual(calls.slice(urls.length + dmiUrls.length + 1), [...dmiUrls, urls.at(-1)]);
 });

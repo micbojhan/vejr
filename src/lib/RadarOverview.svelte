@@ -19,6 +19,7 @@
 
 <script>
   import { onMount } from 'svelte';
+  import { preloadSatelliteFrames } from './satellite-player.js';
   import 'leaflet/dist/leaflet.css';
 
   let { city } = $props();
@@ -29,6 +30,7 @@
   let timeline = $state(null);
   let index = $state(0);
   let playing = $state(false);
+  let autoplay = true;
   let error = $state(null);
   let radarTileError = $state(false);
   let coverageError = $state(false);
@@ -38,6 +40,10 @@
   let dmiFramesError = $state(null);
   let dmiFrameImageError = $state(false);
   let dmiPlaying = $state(false);
+  let dmiAutoplay = true;
+  let dmiImages = [];
+  let dmiController;
+  let dmiFailed = $state(0);
   let dmiFramesLoading = $state(false);
   let dmiAnimationTimer;
   let metError = $state(false);
@@ -71,10 +77,16 @@
 
   function toggleAnimation() {
     if (playing) {
+      autoplay = false;
       stop();
       return;
     }
-    if (!timeline) return;
+    autoplay = true;
+    startAnimation();
+  }
+
+  function startAnimation() {
+    if (!autoplay || playing || !timeline || timeline.frames.length < 2 || document.hidden) return;
     playing = true;
     if (index === timeline.frames.length - 1) showFrame(0);
     animationTimer = setInterval(() => showFrame((index + 1) % timeline.frames.length), 4000);
@@ -88,10 +100,17 @@
 
   function toggleDmiAnimation() {
     if (dmiAnimationTimer) {
+      dmiAutoplay = false;
       stopDmiAnimation();
       return;
     }
-    if (dmiFrames.length < 2) return;
+    dmiAutoplay = true;
+    startDmiAnimation();
+  }
+
+  function startDmiAnimation() {
+    if (!dmiAutoplay || dmiPlaying || dmiFramesLoading || dmiFrameImageError ||
+        dmiFrames.length < 2 || document.hidden) return;
     dmiPlaying = true;
     dmiAnimationTimer = setInterval(() => {
       dmiFrameIndex = (dmiFrameIndex + 1) % dmiFrames.length;
@@ -102,26 +121,44 @@
   async function loadDmiFrames() {
     if (dmiFramesLoading || document.hidden) return;
     dmiFramesLoading = true;
+    stopDmiAnimation();
+    const request = new AbortController();
+    dmiController = request;
     try {
-      const response = await fetch('/api/dmi-radar-frames');
+      const response = await fetch('/api/dmi-radar-frames', { signal: request.signal });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
       if (!validDmiFrames(result?.frames)) throw new Error('DMI returnerede en ugyldig radartidslinje');
       if (destroyed || document.hidden) return;
-      dmiFrames = result.frames;
+      const loaded = await preloadSatelliteFrames(result.frames, {
+        signal: request.signal,
+        onFrame: ({ frame, image }) => {
+          if (destroyed || request.signal.aborted) return;
+          dmiImages.push(image);
+          dmiFrames = [...dmiFrames.filter((item) => item.url !== frame.url), frame]
+            .sort((a, b) => a.time - b.time);
+          dmiFrameIndex = dmiFrames.length - 1;
+        }
+      });
+      if (destroyed || request.signal.aborted) return;
+      dmiImages = loaded.loaded.map((item) => item.image);
+      dmiFrames = loaded.loaded.map((item) => item.frame);
+      dmiFailed = loaded.failed;
       const lastObservation = dmiFrames.findLastIndex((frame) => frame.kind === 'observation');
       dmiFrameIndex = lastObservation >= 0 ? lastObservation : Math.max(0, dmiFrames.length - 1);
       dmiFrameImageError = false;
       dmiFramesError = null;
       if (dmiFrames.length < 2) stopDmiAnimation();
     } catch (cause) {
-      if (!destroyed) {
+      if (!destroyed && !request.signal.aborted) {
         stopDmiAnimation();
         dmiFrames = [];
         dmiFramesError = cause instanceof Error ? cause.message : 'Ukendt fejl ved DMI’s radarkort.';
       }
     } finally {
       dmiFramesLoading = false;
+      dmiController = undefined;
+      if (!destroyed) startDmiAnimation();
     }
   }
 
@@ -137,6 +174,7 @@
       timeline = result;
       error = null;
       showFrame(result.frames.length - 1);
+      startAnimation();
     } catch (cause) {
       if (!destroyed) {
         stop();
@@ -192,6 +230,7 @@
       if (document.hidden) {
         stop();
         stopDmiAnimation();
+        dmiController?.abort();
       }
       else {
         loadDmiFrames();
@@ -205,15 +244,17 @@
     const timer = setInterval(() => {
       loadDmiFrames();
       if (map) loadTimeline();
-    }, 10 * 60 * 1000);
+    }, 60 * 1000);
     document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
       destroyed = true;
+      dmiController?.abort();
       stop();
       stopDmiAnimation();
       clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisibilityChange);
       map?.remove();
+      dmiImages = [];
     };
   });
 </script>
@@ -226,7 +267,7 @@
   <div class="controls">
     <button onclick={toggleAnimation} disabled={!timeline}>{playing ? 'Pause' : 'Afspil'}</button>
     <label for="radar-time">Tidspunkt</label>
-    <input id="radar-time" type="range" min="0" max={Math.max(0, (timeline?.frames.length ?? 1) - 1)} step="1" value={index} disabled={!timeline} oninput={(event) => { stop(); showFrame(Number(event.currentTarget.value)); }} />
+    <input id="radar-time" type="range" min="0" max={Math.max(0, (timeline?.frames.length ?? 1) - 1)} step="1" value={index} disabled={!timeline} oninput={(event) => { autoplay = false; stop(); showFrame(Number(event.currentTarget.value)); }} />
     <output for="radar-time">{timeline ? displayTime(timeline.frames[index].time) : 'Afventer data'}</output>
   </div>
   <div class="legend" aria-label="Radarreflektivitet fra svag til kraftig"><span>Svagere</span><i></i><span>Kraftigere</span></div>
@@ -244,17 +285,18 @@
       {#if dmiFramesError}
         <p class="notice" role="status">DMI’s radartidslinje kunne ikke hentes.</p>
       {:else if dmiFrames.length}
-        <img src={dmiFrames[dmiFrameIndex].url} alt={`DMI-radar: ${dmiFrameLabel(dmiFrames[dmiFrameIndex])}`} loading="lazy" onerror={() => dmiFrameImageError = true} />
+        <img src={dmiFrames[dmiFrameIndex].url} alt={`DMI-radar: ${dmiFrameLabel(dmiFrames[dmiFrameIndex])}`} onerror={() => { stopDmiAnimation(); dmiFrameImageError = true; }} />
         <div class="dmi-controls">
-          <button onclick={toggleDmiAnimation} disabled={dmiFrames.length < 2}>{dmiPlaying ? 'Pause' : 'Afspil'}</button>
+          <button onclick={toggleDmiAnimation} disabled={dmiFramesLoading || dmiFrameImageError || dmiFrames.length < 2}>{dmiPlaying ? 'Pause' : 'Afspil'}</button>
           <label for="dmi-radar-time">Tidspunkt</label>
-          <input id="dmi-radar-time" type="range" min="0" max={dmiFrames.length - 1} step="1" value={dmiFrameIndex} aria-valuetext={dmiFrameLabel(dmiFrames[dmiFrameIndex])} disabled={dmiFrames.length < 2} oninput={(event) => { stopDmiAnimation(); dmiFrameIndex = Number(event.currentTarget.value); dmiFrameImageError = false; }} />
+          <input id="dmi-radar-time" type="range" min="0" max={dmiFrames.length - 1} step="1" value={dmiFrameIndex} aria-valuetext={dmiFrameLabel(dmiFrames[dmiFrameIndex])} disabled={dmiFramesLoading || dmiFrames.length < 2} oninput={(event) => { dmiAutoplay = false; stopDmiAnimation(); dmiFrameIndex = Number(event.currentTarget.value); dmiFrameImageError = false; }} />
           <output for="dmi-radar-time" aria-live="polite">{dmiFrameLabel(dmiFrames[dmiFrameIndex])}</output>
         </div>
         {#if dmiFrames[dmiFrameIndex].kind === 'forecast'}
           <p class="note">Prognosens referencetid: {displayDmiFrameTime(dmiFrames[dmiFrameIndex].referenceTime)}.</p>
         {/if}
         {#if dmiFrameImageError}<p class="notice" role="status">DMI-radarbilledet kunne ikke vises.</p>{/if}
+        {#if dmiFailed}<p class="notice" role="status">{dmiFailed} radarbillede(r) kunne ikke indlæses og er udeladt.</p>{/if}
       {:else if dmiFramesLoading}
         <p class="note" role="status">Henter DMI-radarbilleder …</p>
       {:else}

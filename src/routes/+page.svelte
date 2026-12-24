@@ -5,6 +5,7 @@
   import DmiOverview from '../lib/DmiOverview.svelte';
   import DmiClimate from '../lib/DmiClimate.svelte';
   import DmiMapImage from '../lib/DmiMapImage.svelte';
+  import DmiWmsOverview from '../lib/DmiWmsOverview.svelte';
   import ForecastCharts from '../lib/ForecastCharts.svelte';
   import Navigation from '../lib/Navigation.svelte';
   import RadarOverview from '../lib/RadarOverview.svelte';
@@ -532,9 +533,24 @@
       <SatelliteOverview {city} />
     </article>
 
+    <article class="card wide">
+      <div class="card-header"><h2>DMI’s radar- og vejrkort</h2><small>WMS · 24 timers arkiv</small></div>
+      <DmiWmsOverview {city} />
+    </article>
+
     <article class="card">
       <div class="card-header"><h2>Lufttrykskort</h2><small>DMI</small></div>
       <DmiMapImage type="pressure" alt="DMI lufttrykskort" />
+    </article>
+
+    <article class="card">
+      <div class="card-header"><h2>Polarsat</h2><small>DMI</small></div>
+      <DmiMapImage type="satellite" alt="DMI polarsat-billede" />
+    </article>
+
+    <article class="card">
+      <div class="card-header"><h2>DMI-radar</h2><small>GIF · 24 timers arkiv</small></div>
+      <DmiMapImage type="radar" alt="DMI-radarbillede" />
     </article>
     {/if}
 

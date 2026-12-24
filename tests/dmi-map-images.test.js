@@ -5,7 +5,7 @@ import path from 'node:path';
 import { PNG } from 'pngjs';
 import { climateMapIds, getClimateMaps } from '../src/lib/climate-maps.js';
 import { createDmiSiteCache } from '../src/lib/server/dmi-site-cache.js';
-import { createDmiMapImageClient, createDmiMapImageStore } from '../src/lib/server/dmi-map-images.js';
+import { createDmiMapImageClient, createDmiMapImageStore, getDmiMapImageContentType } from '../src/lib/server/dmi-map-images.js';
 
 async function directory(t) {
   const dir = await mkdtemp(path.resolve('.env.dmi-map-images-test-'));
@@ -17,6 +17,10 @@ function png() {
   const image = new PNG({ width: 512, height: 512 });
   image.data.fill(255);
   return PNG.sync.write(image);
+}
+
+function gif() {
+  return Buffer.from('47494638396101000100800000000000ffffff2c00000000010001000002024401003b', 'hex');
 }
 
 test('shutdown saves the current map and does not request the next one', async () => {
@@ -65,8 +69,9 @@ test('stores satellite, pressure and daily images locally for exactly 24 hours',
   await assert.rejects(store.save({ kind: 'climate', key: '999-20261219', image }), /Invalid climate map key/);
 });
 
-test('collects the current pressure map without requesting obsolete polarsat', async () => {
+test('collects DMI pressure, radar and polarsat images while sniffing the real image format', async () => {
   const image = png();
+  const gifImage = gif();
   const saved = [];
   const requests = [];
   const cooldowns = [];
@@ -80,18 +85,25 @@ test('collects the current pressure map without requesting obsolete polarsat', a
     wait: async () => {},
     fetchImpl: async (input, options) => {
       requests.push({ url: new URL(input), options });
-      return new Response(image, { headers: { 'Content-Type': 'image/png' } });
+      const isPng = new URL(input).pathname.endsWith('/Lufttryk');
+      return new Response(isPng ? image : gifImage, {
+        headers: { 'Content-Type': isPng || new URL(input).pathname.endsWith('/polarsat') ? 'image/png' : 'image/gif' }
+      });
     }
   });
   await client.collectCurrentMaps();
   assert.deepEqual(requests.map(({ url }) => url.href), [
-    'https://www.dmi.dk/dmidk_byvejrWS/rest/image/png/Lufttryk'
+    'https://www.dmi.dk/dmidk_byvejrWS/rest/image/png/Lufttryk',
+    'https://www.dmi.dk/dmidk_byvejrWS/rest/image/gif/Radar/',
+    'https://www.dmi.dk/dmidk_byvejrWS/rest/image/png/polarsat'
   ]);
-  assert.ok(requests.every(({ options }) => options.redirect === 'error' && options.headers.Accept === 'image/png'));
+  assert.ok(requests.every(({ options }) => options.redirect === 'error' && options.headers.Accept === 'image/png, image/gif'));
   assert.deepEqual(saved.map(({ kind, key }) => [kind, key]), [
-    ['pressure', 'current']
+    ['pressure', 'current'], ['radar', 'current'], ['satellite', 'current']
   ]);
-  assert.deepEqual(cooldowns, [15 * 60_000]);
+  assert.deepEqual(cooldowns, Array(3).fill(15 * 60_000));
+  assert.equal(getDmiMapImageContentType(gifImage), 'image/gif');
+  assert.equal(getDmiMapImageContentType(image), 'image/png');
 });
 
 test('collects only allowlisted daily map products and avoids fetching saved products again', async () => {
@@ -104,6 +116,7 @@ test('collects only allowlisted daily map products and avoids fetching saved pro
   const cache = async (_key, load) => ({
     data: await load({ setMinimumDelay: (value) => cooldowns.push(value) })
   });
+
   const client = createDmiMapImageClient({
     now: () => now,
     store: {
@@ -129,6 +142,29 @@ test('collects only allowlisted daily map products and avoids fetching saved pro
 
   await client.collectClimateMaps();
   assert.equal(requests.length, climateMapIds.length);
+});
+
+test('collects a newly added image independently of cached pressure results', async (t) => {
+  const now = Date.parse('2026-12-19T13:00:00Z');
+  const requests = [];
+  const saved = [];
+  const client = createDmiMapImageClient({
+    now: () => now,
+    cache: createDmiSiteCache({ directory: await directory(t), now: () => now }),
+    store: { cleanup: async () => {}, save: async (record) => saved.push(record) },
+    wait: async () => {},
+    fetchImpl: async (url) => {
+      requests.push(new URL(url).pathname);
+      return new Response(gif(), { headers: { 'Content-Type': 'image/png' } });
+    }
+  });
+  await client.collectCurrentMaps(undefined, 'pressure');
+  await client.collectCurrentMaps(undefined, 'pressure');
+  await client.collectCurrentMaps(undefined, 'radar');
+  await client.collectCurrentMaps(undefined, 'satellite');
+  assert.equal(requests.length, 3);
+  assert.deepEqual(saved.map(({ kind }) => kind), ['pressure', 'radar', 'satellite']);
+  await assert.rejects(client.collectCurrentMaps(undefined, 'unknown'), /Invalid current map image type/);
 });
 
 test('a missing daily product is retried only after the persistent six-hour cooldown', async (t) => {

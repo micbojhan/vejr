@@ -12,6 +12,8 @@ const instrumented = source
 let code = compile(instrumented, { generate: 'server', filename: 'RadarOverview.svelte' }).js.code;
 code = code.replace("import { dev } from '$app/environment';", 'const dev = true;');
 code = code.replace(/import 'leaflet\/dist\/leaflet\.css';/, '');
+code = code.replace(/from '(\.\/[^']+\.js)'/g, (_, specifier) =>
+  `from '${new URL(specifier, new URL('../src/lib/RadarOverview.svelte', import.meta.url)).href}'`);
 code = code.replace(/from '(svelte(?:\/[^']+)?)'/g, (_, specifier) =>
   `from '${import.meta.resolve(specifier)}'`);
 const { default: RadarOverview, validDmiFrames } = await import(`data:text/javascript,${encodeURIComponent(code)}`);

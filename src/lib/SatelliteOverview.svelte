@@ -8,7 +8,8 @@
     { id: 'sattest', name: 'Satellit' },
     { id: 'msg_hrv', name: 'Synligt lys (HRV)' },
     { id: 'msg_ir', name: 'Infrarød' },
-    { id: 'cloud_top', name: 'Skyernes top' }
+    { id: 'cloud_top', name: 'Skyernes top' },
+    { id: 'hr_overview', name: 'Højopløselig oversigt' }
   ];
   const markers = Object.values(cities).filter((item) => item.coverage?.dmi !== false)
     .map((item) => ({ ...item, position: satellitePosition(item) }));
@@ -19,6 +20,7 @@
   let index = $state(0);
   let zoomIndex = $state(0);
   let playing = $state(false);
+  let autoplay = true;
   let loading = $state(true);
   let progress = $state('');
   let error = $state(null);
@@ -45,8 +47,16 @@
 
   function toggle() {
     if (playing) {
+      autoplay = false;
       stop();
-    } else if (!loading && frames.length > 1) {
+    } else {
+      autoplay = true;
+      start();
+    }
+  }
+
+  function start() {
+    if (autoplay && !playing && !loading && !imageError && frames.length > 1 && !document.hidden) {
       playing = true;
       timer = setInterval(() => { index = (index + 1) % frames.length; }, 1500);
     }
@@ -94,13 +104,14 @@
       if (controller === request) {
         loading = false;
         controller = undefined;
+        start();
       }
     }
   }
 
   onMount(() => {
     loadFrames();
-    const refresh = setInterval(loadFrames, 15 * 60 * 1000);
+    const refresh = setInterval(loadFrames, 60 * 1000);
     function onVisibilityChange() {
       if (document.hidden) {
         stop();
@@ -144,7 +155,7 @@
     <div class="controls">
       <button onclick={toggle} disabled={loading || frames.length < 2 || imageError}>{playing ? 'Pause' : 'Afspil'}</button>
       <label for="satellite-time">Tidspunkt</label>
-      <input id="satellite-time" type="range" min="0" max={frames.length - 1} step="1" value={index} disabled={loading || frames.length < 2} oninput={(event) => { stop(); index = Number(event.currentTarget.value); imageError = false; }} />
+      <input id="satellite-time" type="range" min="0" max={frames.length - 1} step="1" value={index} disabled={loading || frames.length < 2} oninput={(event) => { autoplay = false; stop(); index = Number(event.currentTarget.value); imageError = false; }} />
       <output for="satellite-time" aria-live="polite">{displayTime(frame.time)}</output>
     </div>
     {#if loading}<p class="note" role="status">Forindlæser øvrige satellitbilleder {progress} …</p>{/if}

@@ -7,9 +7,11 @@ import { createDmiSiteCache } from './dmi-site-cache.js';
 import { getDiskRetention } from './disk-retention.js';
 import { collectDmiClimateDetails, getDmiClimate } from './dmi-climate.js';
 import { collectDmiStationMetadata } from './dmi-station-metadata.js';
-import { collectDmiClimateMaps, collectDmiMapImages, dmiMapImageStore } from './dmi-map-images.js';
+import { collectDmiClimateMaps, collectDmiMapImage, dmiMapImageStore } from './dmi-map-images.js';
 import { collectDmiRadarFrame, dmiRadarFrameStore } from './dmi-radar-frames.js';
 import { collectDmiSatelliteFrames, dmiSatelliteFrameStore, satelliteLayers } from './dmi-satellite-frames.js';
+import { collectDmiWmsFrames, dmiWmsFrameStore } from './dmi-wms-frames.js';
+import { dmiWmsLayers } from '../dmi-wms-layers.js';
 import { dmiMapAreas, dmiMapClient, newDmiMapIds } from './dmi-map.js';
 import { getDmiSite } from './dmi-site.js';
 import { fetchDmiForecast } from './dmi-forecast.js';
@@ -41,8 +43,8 @@ export function createWeatherCollector({
     getDmiClimate, getDmiSite, getYrSite, fetchDmiForecast, fetchKnmiForecast,
     fetchUkmoForecast, fetchIconForecast, fetchMetModel, fetchDmiObservations,
     fetchLongForecast: (city) => fetchLongForecast(undefined, city),
-    collectDmiMapImages, collectDmiClimateMaps,
-    collectDmiRadarFrame, collectDmiSatelliteFrames,
+    collectDmiMapImage, collectDmiClimateMaps,
+    collectDmiRadarFrame, collectDmiSatelliteFrames, collectDmiWmsFrames,
     fetchRadarTimeline,
     fetchMetForecast: (city) => fetchMetForecast(fetchMetJson, city, { includeAll: true })
   },
@@ -51,7 +53,8 @@ export function createWeatherCollector({
     const { retentionDays } = await getDiskRetention();
     const results = await Promise.allSettled([
       forecastHistory.cleanup({ retentionDays }), rawWeatherHistory.cleanup(),
-      dmiMapImageStore.cleanup(), dmiRadarFrameStore.cleanup(), dmiSatelliteFrameStore.cleanup()
+      dmiMapImageStore.cleanup(), dmiRadarFrameStore.cleanup(), dmiSatelliteFrameStore.cleanup(),
+      dmiWmsFrameStore.cleanup()
     ]);
     const failures = results.filter((result) => result.status === 'rejected').map((result) => result.reason);
     if (failures.length) throw new AggregateError(failures, 'Vejrhistorikken kunne ikke ryddes op');
@@ -242,13 +245,23 @@ export function createWeatherCollector({
           if (!stopped) return runJob(key, run);
           return false;
         }
-        await collect('collector-dmi-map-images', () => clients.collectDmiMapImages(() => stopped));
+        for (const kind of ['pressure', 'radar', 'satellite']) {
+          const throttled = await collect(`collector-dmi-map-${kind}`,
+            (policy) => clients.collectDmiMapImage(policy, () => stopped, kind));
+          if (throttled || stopped) return;
+        }
         await collect('collector-dmi-climate-maps', () => clients.collectDmiClimateMaps(() => stopped));
         for (const layer of satelliteLayers) {
           const key = `collector-dmi-satellite-${layer.replaceAll('_', '-')}`;
           const satelliteThrottled = await collect(key,
             (policy) => clients.collectDmiSatelliteFrames(policy, () => stopped, layer));
           if (satelliteThrottled || stopped) return;
+        }
+        for (const { id: layer } of dmiWmsLayers) {
+          const key = `collector-dmi-wms-${layer.replaceAll('_', '-')}`;
+          const wmsThrottled = await collect(key,
+            (policy) => clients.collectDmiWmsFrames(policy, () => stopped, layer));
+          if (wmsThrottled || stopped) return;
         }
         await collect('collector-dmi-radar-frame',
           (policy) => clients.collectDmiRadarFrame(policy, () => stopped));

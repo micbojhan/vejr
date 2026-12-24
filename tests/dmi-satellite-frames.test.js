@@ -50,7 +50,7 @@ test('archives per-layer observation times, deduplicates, sorts and expires by c
   assert.equal(await store.get('msg_ir', now - 1), null);
 });
 
-test('collects only the latest nonfuture advertised frame per layer, using fixed WMS requests', async (t) => {
+test('backfills up to five recent nonfuture frames per layer with fixed WMS requests', async (t) => {
   const now = Date.parse('2026-12-19T13:00:00Z');
   const store = createDmiSatelliteFrameStore({ directory: await directory(t), now: () => now });
   const requests = [], waits = [];
@@ -63,13 +63,14 @@ test('collects only the latest nonfuture advertised frame per layer, using fixed
       return new Response(png(), { headers: { 'Content-Type': 'image/png' } });
     }
   });
-  assert.deepEqual(await collect({ setRequestUrl: (url) => archivedUrls.push(url.toString()) }), { saved: 4, attempts: 4 });
+  assert.deepEqual(await collect({ setRequestUrl: (url) => archivedUrls.push(url.toString()) }), { saved: 10, attempts: 10 });
   assert.deepEqual(archivedUrls, requests.map(({ url }) => url.href));
-  assert.deepEqual(requests.map(({ url }) => url.searchParams.get('LAYERS')), satelliteLayers);
-  assert.deepEqual(waits, [10_000, 10_000, 10_000]);
+  assert.deepEqual([...new Set(requests.map(({ url }) => url.searchParams.get('LAYERS')))], satelliteLayers);
+  assert.deepEqual(waits, Array(9).fill(10_000));
   for (const { url, options } of requests) {
     assert.equal(url.origin + url.pathname, 'https://www.dmi.dk/ZoombareKort/map');
-    assert.equal(url.searchParams.get('TIME'), new Date(now).toISOString());
+    assert.ok([new Date(now - 15 * 60_000).toISOString(), new Date(now).toISOString()]
+      .includes(url.searchParams.get('TIME')));
     assert.equal(url.searchParams.get('SRS'), 'EPSG:3575');
     assert.equal(url.searchParams.get('BBOX'), '-300000,-4050000,400000,-3350000');
     assert.equal(url.searchParams.get('WIDTH'), '512');
@@ -77,7 +78,7 @@ test('collects only the latest nonfuture advertised frame per layer, using fixed
     assert.equal(options.redirect, 'error');
   }
   assert.deepEqual(await collect(), { saved: 0, attempts: 0 });
-  assert.equal(requests.length, 4);
+  assert.equal(requests.length, 10);
 });
 
 test('collects one satellite layer for its independent job key', async (t) => {
@@ -92,8 +93,8 @@ test('collects one satellite layer for its independent job key', async (t) => {
       return new Response(png(), { headers: { 'Content-Type': 'image/png' } });
     }
   });
-  assert.deepEqual(await collect(undefined, undefined, 'msg_ir'), { saved: 1, attempts: 1 });
-  assert.deepEqual(requestedLayers, ['msg_ir']);
+  assert.deepEqual(await collect(undefined, undefined, 'msg_ir'), { saved: 2, attempts: 2 });
+  assert.deepEqual(requestedLayers, ['msg_ir', 'msg_ir']);
   await assert.rejects(collect(undefined, undefined, 'unknown'), /Invalid satellite layer/);
 });
 
@@ -111,8 +112,8 @@ test('preserves successes on metadata or image errors and stops on provider thro
     }
   });
   await assert.rejects(collect(), /msg_hrv.*satellitbillede.*cloud_top/);
-  assert.equal(calls, 3);
-  assert.equal((await store.listRecent('msg_ir')).length, 1);
+  assert.equal(calls, 7);
+  assert.equal((await store.listRecent('msg_ir')).length, 2);
   let delay;
   calls = 0;
   const throttled = createDmiSatelliteFrameCollector({
@@ -154,7 +155,7 @@ test('rejects stale metadata and oversized images without archiving', async () =
       headers: { 'Content-Type': 'image/png' }
     }); }
   })(), /for stort satellitbillede/);
-  assert.equal(calls, 4);
+  assert.equal(calls, 5);
   assert.equal(saved, 0);
 });
 

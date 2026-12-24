@@ -182,8 +182,19 @@ function identity(input, strict = false) {
     source = 'dmi-site';
     if (pathname === '/NinJo2DmiDk/ninjo2dmidk' && params.get('cmd') === 'llj') {
       const id = params.get('id');
-      if (params.getAll('id').length !== 1 || !/^\d{1,20}$/.test(id ?? '')) return undefined;
-      ({ resource, city } = dmiSiteIdentity('forecast', id));
+      if (id !== null) {
+        if (params.getAll('id').length !== 1 || !/^\d{1,20}$/.test(id)) return undefined;
+        ({ resource, city } = dmiSiteIdentity('forecast', id));
+      } else {
+        const expected = new Set(['cmd', 'lon', 'lat', 'hrs', 'api_key']);
+        if (params.getAll('cmd').length !== 1 ||
+            params.getAll('lon').length !== 1 || params.get('lon') !== '9.56' ||
+            params.getAll('lat').length !== 1 || params.get('lat') !== '56.20' ||
+            params.getAll('hrs').length !== 1 || params.get('hrs') !== '24' ||
+            params.getAll('api_key').length > 1 ||
+            [...params.keys()].some((key) => !expected.has(key))) return undefined;
+        resource = 'forecast-coordinates';
+      }
     } else if (pathname === '/NinJo2DmiDk/ninjo2dmidk' && params.get('cmd') === 'odj') {
       const station = params.get('stations');
       const type = params.get('datatype');
@@ -193,6 +204,10 @@ function identity(input, strict = false) {
       resource = 'sea-level-active';
     } else if (pathname === '/dmidk_byvejrWS/rest/json/Danmark/DK/WarningOverview') {
       resource = 'warning-overview';
+    } else if (pathname === '/dmidk_byvejrWS/rest/json/Danmark/DK/land') {
+      resource = 'national-land';
+    } else if (/^\/dmidk_byvejrWS\/rest\/json\/(?:nuv_clear_cloud|uv10min|recent_uv)$/.test(pathname)) {
+      resource = `uv-${pathname.split('/').at(-1).replaceAll('_', '-')}`;
     } else {
       const match = /^\/dmidk_byvejrWS\/rest\/(json\/id|texts\/varsler\/geonameid|texts\.json)\/(\d{1,20})$/.exec(pathname);
       if (!match) return undefined;

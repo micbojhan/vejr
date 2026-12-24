@@ -311,8 +311,17 @@ test('archives complete responses with explicit identities and preserves the res
     ['https://www.dmi.dk/dmidk_byvejrWS/rest/texts.json/2614030', 'dmi-site', 'texts', 'silkeborg'],
     ['https://www.dmi.dk/dmidk_byvejrWS/rest/vandstand/active', 'dmi-site', 'sea-level-active'],
     ['https://www.dmi.dk/dmidk_byvejrWS/rest/json/Danmark/DK/WarningOverview', 'dmi-site', 'warning-overview'],
+    ['https://www.dmi.dk/dmidk_byvejrWS/rest/json/Danmark/DK/land', 'dmi-site', 'national-land'],
+    ['https://www.dmi.dk/dmidk_byvejrWS/rest/json/nuv_clear_cloud', 'dmi-site', 'uv-nuv-clear-cloud'],
+    ['https://www.dmi.dk/dmidk_byvejrWS/rest/json/uv10min', 'dmi-site', 'uv-uv10min'],
+    ['https://www.dmi.dk/dmidk_byvejrWS/rest/json/recent_uv', 'dmi-site', 'uv-recent-uv'],
+    ['https://www.dmi.dk/NinJo2DmiDk/ninjo2dmidk?cmd=llj&lon=9.56&lat=56.20&hrs=24', 'dmi-site', 'forecast-coordinates'],
     ['https://www.dmi.dk/NinJo2DmiDk/ninjo2dmidk?cmd=odj&stations=22331&datatype=obs', 'dmi-site', 'sea-level-22331-obs'],
     ['https://www.dmi.dk/NinJo2DmiDk/ninjo2dmidk?cmd=odj&stations=22331&datatype=fcst', 'dmi-site', 'sea-level-22331-fcst'],
+    ['https://www.dmi.dk/NinJo2DmiDk/ninjo2dmidk?cmd=odj&stations=20676&datatype=obs', 'dmi-site', 'sea-level-20676-obs'],
+    ['https://www.dmi.dk/NinJo2DmiDk/ninjo2dmidk?cmd=odj&stations=20676&datatype=fcst', 'dmi-site', 'sea-level-20676-fcst'],
+    ['https://www.dmi.dk/dmidk_byvejrWS/rest/texts/varsler/geonameid/2988507', 'dmi-site', 'warnings-2988507'],
+    ['https://www.dmi.dk/dmidk_byvejrWS/rest/texts.json/2623999', 'dmi-site', 'texts-2623999'],
     ['https://www.yr.no/api/v0/locations/2-2614030/forecast', 'yr', 'forecast', 'silkeborg'],
     ['https://www.yr.no/api/v0/locations/2-2614030?language=nb', 'yr', 'location', 'silkeborg'],
     ['https://www.yr.no/api/v0/locations/2-2614030/warnings?language=nb', 'yr', 'warnings', 'silkeborg'],
@@ -525,8 +534,11 @@ test('does not invent a city from unknown coordinates or GeoNames IDs', async ()
   });
   await wrapped('https://api.met.no/weatherapi/locationforecast/2.0/complete?lat=0&lon=0');
   await wrapped('https://www.yr.no/api/v0/locations/2-123/forecast');
+  await wrapped('https://www.dmi.dk/NinJo2DmiDk/ninjo2dmidk?cmd=llj&lon=9.57&lat=56.20&hrs=24');
+  await wrapped('https://www.dmi.dk/NinJo2DmiDk/ninjo2dmidk?cmd=llj&lon=9.56&lat=56.20&hrs=24&hrs=12');
   assert.equal(Object.hasOwn(records[0], 'city'), false);
   assert.equal(Object.hasOwn(records[1], 'city'), false);
+  assert.equal(records.length, 2);
 });
 
 test('logs and rejects archive failures', async () => {
