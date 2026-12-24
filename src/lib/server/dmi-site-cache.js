@@ -1,103 +1,196 @@
-import { mkdir, open, readFile, rename, rm, rmdir } from 'node:fs/promises';
+import { mkdir, open, readFile, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
 import { collectArchiveTimestamps, isWeatherArchiveOnly } from './raw-weather-fetch.js';
 
 const interval = 600_000;
+const retention = 30 * 24 * 60 * 60_000;
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// A lock left by an interrupted writer deliberately fails closed: removing it
-// automatically could allow another live process to overlap an upstream call.
+function safeRequestUrl(value) {
+  if (value === undefined) return null;
+  let url;
+  try { url = new URL(value); }
+  catch { throw new TypeError('Invalid DMI cache request URL'); }
+  if (url.protocol !== 'https:' || url.username || url.password || url.href.length > 8192) {
+    throw new TypeError('Invalid DMI cache request URL');
+  }
+  for (const key of [...url.searchParams.keys()]) {
+    if (/^(?:api[_-]?key|key|token|authorization|signature|sig|secret|password|passwd|credential)$/i.test(key)) {
+      url.searchParams.set(key, '[REDACTED]');
+    }
+  }
+  url.hash = '';
+  return url.href;
+}
+
 export function createDmiSiteCache({ directory = path.resolve('.env.dmi-site-cache'), now = Date.now } = {}) {
   const pending = new Map();
 
   async function run(key, load) {
     await mkdir(directory, { recursive: true, mode: 0o700 });
-    const lock = path.join(directory, `${key}.lock`);
-    const file = path.join(directory, `${key}.json`);
+    const databasePath = path.join(directory, 'cache.sqlite');
+    const legacyFile = path.join(directory, `${key}.json`);
+    const legacyLock = path.join(directory, `${key}.lock`);
+    const lockPath = path.join(directory, `${key}.lock.sqlite`);
+    const lockFile = await open(lockPath, 'a', 0o600);
+    await lockFile.close();
+    const lock = new DatabaseSync(lockPath);
     let acquired = false;
-    for (let i = 0; i < 300; i++) {
-      try {
-        await mkdir(lock, { mode: 0o700 });
-        acquired = true;
-        break;
-      } catch (error) {
-        if (error.code !== 'EEXIST') throw error;
-        await pause(100);
-      }
-    }
-    if (!acquired) throw new Error('DMI cache lock unavailable; an interrupted writer may need administrator attention');
-
-    let release = true;
-    async function write(record) {
-      const temp = path.join(directory, `${key}.${randomUUID()}.new`);
-      let handle;
-      try {
-        handle = await open(temp, 'wx', 0o600);
-        await handle.writeFile(JSON.stringify(record));
-        await handle.sync();
-        await handle.close();
-        handle = undefined;
-        await rename(temp, file);
-      } finally {
-        if (handle) await handle.close();
-        await rm(temp, { force: true });
-      }
-    }
-
     try {
+      for (let i = 0; i < 300; i++) {
+        try {
+          lock.exec('BEGIN IMMEDIATE');
+          acquired = true;
+          break;
+        } catch (error) {
+          if (error.code !== 'ERR_SQLITE_ERROR' || (error.errcode & 255) !== 5) throw error;
+          await pause(100);
+        }
+      }
+      if (!acquired) throw new Error('DMI cache lock unavailable after 30 seconds');
+    } catch (error) {
+      lock.close();
+      throw error;
+    }
+
+    let db;
+    try {
+      try {
+        await stat(legacyLock);
+        throw new Error('DMI cache has a legacy lock; stop older processes and investigate it before removing it');
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+      }
+
+      const file = await open(databasePath, 'a', 0o600);
+      await file.close();
+      db = new DatabaseSync(databasePath);
+      db.exec(`PRAGMA busy_timeout = 10000;
+        CREATE TABLE IF NOT EXISTS cache_entries (
+          cache_key TEXT PRIMARY KEY,
+          updated_at INTEGER NOT NULL,
+          request_url TEXT,
+          record_json TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS cache_request_urls (
+          cache_key TEXT NOT NULL,
+          request_url TEXT NOT NULL,
+          requested_at INTEGER NOT NULL,
+          PRIMARY KEY (cache_key, request_url)
+        )`);
+
+      async function write(record, requestUrl) {
+        db.exec('BEGIN IMMEDIATE');
+        try {
+          db.prepare(`INSERT INTO cache_entries (cache_key, updated_at, request_url, record_json)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(cache_key) DO UPDATE SET updated_at = excluded.updated_at,
+              request_url = COALESCE(excluded.request_url, cache_entries.request_url),
+              record_json = excluded.record_json`).run(
+            key, Number.isFinite(record.completedAt) ? record.completedAt : now(),
+            requestUrl ?? null, JSON.stringify(record)
+          );
+          db.prepare(`DELETE FROM cache_entries WHERE updated_at < ?
+            AND json_valid(record_json) AND json_extract(record_json, '$.inProgress') IS NOT 1`)
+            .run(now() - retention);
+          db.prepare('DELETE FROM cache_request_urls WHERE requested_at < ?').run(now() - retention);
+          db.exec('COMMIT');
+        } catch (error) {
+          try { db.exec('ROLLBACK'); } catch { /* Preserve the original failure. */ }
+          throw error;
+        }
+      }
+
+      let entry = db.prepare('SELECT request_url, record_json FROM cache_entries WHERE cache_key = ?').get(key);
+      if (!entry) {
+        let legacyRecord;
+        try {
+          legacyRecord = JSON.parse(await readFile(legacyFile, 'utf8'));
+        } catch (error) {
+          if (error.code !== 'ENOENT') throw new Error('DMI cache is unreadable; refusing an upstream request', { cause: error });
+        }
+        if (legacyRecord !== undefined) {
+          await write(legacyRecord, null);
+          await rm(legacyFile);
+          entry = { request_url: null, record_json: JSON.stringify(legacyRecord) };
+        }
+      }
+
       let record;
       try {
-        record = JSON.parse(await readFile(file, 'utf8'));
+        if (entry) record = JSON.parse(entry.record_json);
       } catch (error) {
-        if (error.code !== 'ENOENT') throw new Error('DMI cache is unreadable; refusing an upstream request');
+        throw new Error('DMI cache is unreadable; refusing an upstream request', { cause: error });
       }
       if (record !== undefined) {
+        if (record?.version === 1 && record.inProgress === true) {
+          throw new Error('DMI cache has an interrupted attempt with unknown deadlines; administrator review is required');
+        }
         if (!record || record.version !== 1 || !Number.isFinite(record.completedAt) ||
             (record.notBefore !== undefined && !Number.isFinite(record.notBefore)) ||
             !record.result || typeof record.result !== 'object' ||
-            !('data' in record.result || typeof record.result.error === 'string')) {
+        !('data' in record.result || typeof record.result.error === 'string') ||
+        (record.result.throttled !== undefined && typeof record.result.throttled !== 'boolean') ||
+        (record.result.throttled === true && typeof record.result.error !== 'string')) {
           throw new Error('DMI cache is invalid; refusing an upstream request');
         }
         if (now() - record.completedAt < interval || now() < (record.notBefore ?? -Infinity)) return record.result;
       }
 
-      // An interrupted attempt leaves both this marker and the lock in place.
-      await write({ version: 1, inProgress: true });
-      release = false;
+      await write({ version: 1, inProgress: true }, entry?.request_url ?? null);
       let result;
       let minimumDelay = 0;
       let expiresAt = 0;
+      let requestUrl = entry?.request_url ?? null;
       const policy = {
         setMinimumDelay(value) {
           if (Number.isFinite(value) && value >= 0) minimumDelay = Math.max(minimumDelay, value);
         },
         setExpiresAt(value) {
           if (Number.isFinite(value)) expiresAt = Math.max(expiresAt, value);
+        },
+        setRequestUrl(value) {
+          requestUrl = safeRequestUrl(value);
+          if (requestUrl) {
+            db.prepare(`INSERT OR IGNORE INTO cache_request_urls (cache_key, request_url, requested_at)
+              VALUES (?, ?, ?)`).run(key, requestUrl, now());
+          }
         }
       };
       try {
         result = { data: await load(policy), retrievedAt: new Date(now()).toISOString() };
       } catch (error) {
-        result = { error: error instanceof Error ? error.message : 'DMI upstream request failed' };
+        result = {
+          error: error instanceof Error ? error.message : 'DMI upstream request failed',
+          ...(error?.throttled === true ? { throttled: true } : {})
+        };
       }
       const completedAt = now();
       record = { version: 1, completedAt, result };
       if (minimumDelay || expiresAt) {
         record.notBefore = Math.min(Number.MAX_SAFE_INTEGER, Math.max(completedAt + minimumDelay, expiresAt));
       }
-      await write(record);
-      release = true;
+      await write(record, requestUrl);
       return result;
     } finally {
-      if (release) await rmdir(lock);
+      try {
+        db?.close();
+      } finally {
+        try {
+          lock.exec('ROLLBACK');
+        } finally {
+          lock.close();
+        }
+      }
     }
   }
 
   return function cached(key, load) {
     if (!/^[a-z0-9-]+$/.test(key)) return Promise.reject(new Error('Invalid DMI cache key'));
     if (isWeatherArchiveOnly()) {
-      return collectArchiveTimestamps(() => load({ setMinimumDelay() {}, setExpiresAt() {} }))
+      return collectArchiveTimestamps(() => load({ setMinimumDelay() {}, setExpiresAt() {}, setRequestUrl() {} }))
         .then(({ data, fetchedAt }) => ({ data, retrievedAt: fetchedAt }))
         .catch((error) => ({ error: error instanceof Error ? error.message : 'DMI archive unavailable' }));
     }

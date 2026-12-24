@@ -9,6 +9,7 @@ import { collectDmiClimateDetails, getDmiClimate } from './dmi-climate.js';
 import { collectDmiStationMetadata } from './dmi-station-metadata.js';
 import { collectDmiClimateMaps, collectDmiMapImages, dmiMapImageStore } from './dmi-map-images.js';
 import { collectDmiRadarFrame, dmiRadarFrameStore } from './dmi-radar-frames.js';
+import { collectDmiSatelliteFrames, dmiSatelliteFrameStore, satelliteLayers } from './dmi-satellite-frames.js';
 import { dmiMapAreas, dmiMapClient, newDmiMapIds } from './dmi-map.js';
 import { getDmiSite } from './dmi-site.js';
 import { fetchDmiForecast } from './dmi-forecast.js';
@@ -41,7 +42,7 @@ export function createWeatherCollector({
     fetchUkmoForecast, fetchIconForecast, fetchMetModel, fetchDmiObservations,
     fetchLongForecast: (city) => fetchLongForecast(undefined, city),
     collectDmiMapImages, collectDmiClimateMaps,
-    collectDmiRadarFrame,
+    collectDmiRadarFrame, collectDmiSatelliteFrames,
     fetchRadarTimeline,
     fetchMetForecast: (city) => fetchMetForecast(fetchMetJson, city, { includeAll: true })
   },
@@ -49,8 +50,8 @@ export function createWeatherCollector({
   prune = async () => {
     const { retentionDays } = await getDiskRetention();
     const results = await Promise.allSettled([
-      forecastHistory.cleanup({ retentionDays }), rawWeatherHistory.cleanup({ retentionDays }),
-      dmiMapImageStore.cleanup(), dmiRadarFrameStore.cleanup()
+      forecastHistory.cleanup({ retentionDays }), rawWeatherHistory.cleanup(),
+      dmiMapImageStore.cleanup(), dmiRadarFrameStore.cleanup(), dmiSatelliteFrameStore.cleanup()
     ]);
     const failures = results.filter((result) => result.status === 'rejected').map((result) => result.reason);
     if (failures.length) throw new AggregateError(failures, 'Vejrhistorikken kunne ikke ryddes op');
@@ -70,6 +71,9 @@ export function createWeatherCollector({
   let running = false;
   let stopped = false;
   let timer;
+  let imageTimer;
+  let imageRunning = false;
+  let imageRunFinished;
   let snapshotTimer;
   let runFinished;
   const pendingSnapshots = new Set();
@@ -212,11 +216,48 @@ export function createWeatherCollector({
         await status?.record(key, true, now());
         return { saved: true };
       });
-      if (result.error) logger.error(`Vejrindsamling ${key}: ${result.error}`);
+      if (result.error) {
+        logger.error(`Vejrindsamling ${key}: ${result.error}`);
+        return result.throttled === true;
+      }
+      return false;
     } catch (error) {
       try { await status?.record(key, false, now()); }
       catch (statusError) { logger.error('Kunne ikke gemme indsamlingsstatus:', statusError); }
       logger.error(`Vejrindsamling ${key} kunne ikke gennemføres:`, error);
+      return error?.throttled === true;
+    }
+  }
+
+  async function runDmiImageJobs() {
+    if (stopped || !mapEnabled || !places.some((city) => city.coverage?.dmi !== false) || imageRunning) return false;
+    imageRunning = true;
+    let finishRun;
+    imageRunFinished = new Promise((resolve) => { finishRun = resolve; });
+    try {
+      await runWithLiveWeather(async () => {
+        async function collect(key, run) {
+          const delay = Math.max(spacing, mapSpacing);
+          if (delay > 0) await wait(delay * (1 + random() * 2));
+          if (!stopped) return runJob(key, run);
+          return false;
+        }
+        await collect('collector-dmi-map-images', () => clients.collectDmiMapImages(() => stopped));
+        await collect('collector-dmi-climate-maps', () => clients.collectDmiClimateMaps(() => stopped));
+        for (const layer of satelliteLayers) {
+          const key = `collector-dmi-satellite-${layer.replaceAll('_', '-')}`;
+          const satelliteThrottled = await collect(key,
+            (policy) => clients.collectDmiSatelliteFrames(policy, () => stopped, layer));
+          if (satelliteThrottled || stopped) return;
+        }
+        await collect('collector-dmi-radar-frame',
+          (policy) => clients.collectDmiRadarFrame(policy, () => stopped));
+      });
+      return true;
+    } finally {
+      imageRunning = false;
+      finishRun();
+      imageRunFinished = undefined;
     }
   }
 
@@ -250,9 +291,6 @@ export function createWeatherCollector({
         }
       }
       if (hasDmiPlaces && mapEnabled) {
-        scheduled.push(['collector-dmi-map-images', () => clients.collectDmiMapImages(() => stopped), true]);
-        scheduled.push(['collector-dmi-climate-maps', () => clients.collectDmiClimateMaps(() => stopped), true]);
-        scheduled.push(['collector-dmi-radar-frame', (policy) => clients.collectDmiRadarFrame(policy, () => stopped), true]);
         for (const [index, area] of dmiMapAreas.entries()) {
           scheduled.push([`collector-dmi-map-area-${index + 1}`, () => mapClient.area(area), true]);
         }
@@ -278,13 +316,7 @@ export function createWeatherCollector({
         const index = Math.floor(random() * (i + 1));
         [scheduled[i], scheduled[index]] = [scheduled[index], scheduled[i]];
       }
-      const radarIndex = scheduled.findIndex(([key]) => key === 'collector-dmi-radar-frame');
-      const radar = radarIndex < 0 ? undefined : scheduled.splice(radarIndex, 1)[0];
-      const radarRun = radar ? (async () => {
-        const delay = Math.max(spacing, mapSpacing);
-        if (delay > 0) await wait(delay * (1 + random() * 2));
-        if (!stopped) await runWithLiveWeather(() => runJob(radar[0], radar[1]));
-      })().catch((error) => logger.error('Vejrindsamling radar kunne ikke gennemføres:', error)) : undefined;
+      const imageRun = runDmiImageJobs();
       try {
         for (const [key, run, mapJob, direct] of scheduled) {
           if (stopped) break;
@@ -294,7 +326,7 @@ export function createWeatherCollector({
           await runWithLiveWeather(() => direct ? run() : runJob(key, run));
         }
       } finally {
-        await radarRun;
+        await imageRun;
       }
       if (!stopped && places.length) await saveCachedSnapshot();
       return true;
@@ -324,6 +356,24 @@ export function createWeatherCollector({
     }
     timer = setTimeout(cycle, 0);
     timer.unref();
+    if (mapEnabled && places.some((city) => city.coverage?.dmi !== false)) {
+      async function imageCycle() {
+        imageTimer = undefined;
+        const startedAt = now();
+        try {
+          await runDmiImageJobs();
+        } catch (error) {
+          logger.error('Vejrindsamling DMI-billeder kunne ikke gennemføres:', error);
+        }
+        if (!stopped) {
+          const nextInterval = interval + random() * intervalVariation;
+          imageTimer = setTimeout(imageCycle, Math.max(0, nextInterval - (now() - startedAt)));
+          imageTimer.unref();
+        }
+      }
+      imageTimer = setTimeout(imageCycle, 0);
+      imageTimer.unref();
+    }
     if (places.length) {
       const snapshotCycle = async () => {
         snapshotTimer = undefined;
@@ -341,10 +391,16 @@ export function createWeatherCollector({
   function stop() {
     stopped = true;
     if (timer !== undefined) clearTimeout(timer);
+    if (imageTimer !== undefined) clearTimeout(imageTimer);
     if (snapshotTimer !== undefined) clearTimeout(snapshotTimer);
     timer = undefined;
+    imageTimer = undefined;
     snapshotTimer = undefined;
-    return Promise.all([...(runFinished ? [runFinished] : []), ...pendingSnapshots]);
+    return Promise.all([
+      ...(runFinished ? [runFinished] : []),
+      ...(imageRunFinished ? [imageRunFinished] : []),
+      ...pendingSnapshots
+    ]);
   }
 
   return { runOnce, start, stop };

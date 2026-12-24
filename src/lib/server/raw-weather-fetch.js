@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { cities } from '../cities.js';
-import { rawWeatherHistory } from './raw-weather-history.js';
+import { normalizeArchivedRequestUrl, rawWeatherHistory } from './raw-weather-history.js';
 
 const liveWeatherContext = new AsyncLocalStorage();
 const archiveTimestamps = new AsyncLocalStorage();
@@ -251,7 +251,8 @@ export function createArchivedWeatherFetch({ fetchImpl = (...args) => fetch(...a
       return response;
     }
     try {
-      await archive.save({ ...details, fetchedAt, payload });
+      const requestUrl = normalizeArchivedRequestUrl(args[0] instanceof Request ? args[0].url : args[0]);
+      await archive.save({ ...details, fetchedAt, requestUrl, payload });
     } catch (error) {
       console.error('Raw weather archive failed:', error);
       throw error;

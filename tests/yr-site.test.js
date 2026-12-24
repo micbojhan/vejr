@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { createDmiSiteCache } from '../src/lib/server/dmi-site-cache.js';
 import { createRawWeatherHistory } from '../src/lib/server/raw-weather-history.js';
 import { createArchivedWeatherFetch, runWithLiveWeather } from '../src/lib/server/raw-weather-fetch.js';
@@ -120,8 +121,12 @@ test('client isolates unknown sections, known cities, and concurrent requests', 
     'https://www.yr.no/api/v0/locations/2-2624652/warnings?language=nb',
     'https://www.yr.no/api/v0/locations/2-2624652?language=nb'
   ]);
-  const stored = JSON.parse(await readFile(path.join(dir, 'forecast-2624652.json'), 'utf8'));
-  assert.deepEqual(stored.result.data, forecast);
+  const db = new DatabaseSync(path.join(dir, 'cache.sqlite'));
+  try {
+    const stored = JSON.parse(db.prepare('SELECT record_json FROM cache_entries WHERE cache_key = ?')
+      .get('forecast-2624652').record_json);
+    assert.deepEqual(stored.result.data, forecast);
+  } finally { db.close(); }
   assert.ok(a.forecast.retrievedAt);
   await client('silkeborg');
   assert.ok(requests.some((url) => url.includes('2-2614030/warnings')));

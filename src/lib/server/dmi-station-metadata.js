@@ -86,6 +86,7 @@ export function createDmiStationMetadataCollector({
         if (shouldStop()) throw new Error('DMI station metadata collection interrupted by shutdown');
         if (now() >= start + timeout) throw new Error('DMI station metadata time limit exceeded');
         url.searchParams.set('offset', String(offset));
+        policy.setRequestUrl?.(url);
         const response = await fetchPage(url, start + timeout, shouldStop);
         if (!response.ok) throw new Error(`DMI station metadata HTTP ${response.status}`);
         let payload;

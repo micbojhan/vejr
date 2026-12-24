@@ -41,7 +41,7 @@ export function createDmiMapClient({
     const fetchedAt = new Date(now()).toISOString();
     let payload;
     try { payload = JSON.parse(text); } catch { throw new Error('DMI returned invalid JSON'); }
-    await archive.save({ source: 'dmi-map', resource, fetchedAt, payload });
+    await archive.save({ source: 'dmi-map', resource, fetchedAt, requestUrl: url, payload });
   }
   return {
     forecast(id) {

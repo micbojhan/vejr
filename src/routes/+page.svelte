@@ -9,6 +9,7 @@
   import Navigation from '../lib/Navigation.svelte';
   import RadarOverview from '../lib/RadarOverview.svelte';
   import RainAlert from '../lib/RainAlert.svelte';
+  import SatelliteOverview from '../lib/SatelliteOverview.svelte';
   import TodayTomorrow from '../lib/TodayTomorrow.svelte';
   import YrOverview from '../lib/YrOverview.svelte';
   import { createForecastSources } from '../lib/forecast-comparison.js';
@@ -527,8 +528,8 @@
 
     {#if hasDmiCoverage}
     <article class="card wide">
-      <div class="card-header"><h2>Satellit</h2><small>DMI polar-satellit</small></div>
-      <DmiMapImage type="satellite" alt="DMI satellit" />
+      <div class="card-header"><h2>Satellit</h2><small>DMI</small></div>
+      <SatelliteOverview {city} />
     </article>
 
     <article class="card">

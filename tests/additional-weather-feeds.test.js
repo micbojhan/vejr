@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { createAdditionalWeatherFeeds } from '../src/lib/server/additional-weather-feeds.js';
 import { createDmiSiteCache } from '../src/lib/server/dmi-site-cache.js';
@@ -62,8 +63,12 @@ test('city collection spaces misses, archives full JSON once and caches only suc
     assert.deepEqual(record.payload, payload);
   }
   for (const [provider, key] of [['dmi', 'texts'], ['yr', 'cameras']]) {
-    const file = path.join(dir, provider, `additional-${provider}-${key}-2624652.json`);
-    assert.equal(JSON.parse(await readFile(file, 'utf8')).result.data, true);
+    const db = new DatabaseSync(path.join(dir, provider, 'cache.sqlite'));
+    try {
+      const row = db.prepare('SELECT record_json FROM cache_entries WHERE cache_key = ?')
+        .get(`additional-${provider}-${key}-2624652`);
+      assert.equal(JSON.parse(row.record_json).result.data, true);
+    } finally { db.close(); }
   }
   await collectAdditionalCityFeeds('langaa');
   assert.equal(calls.length, 14);

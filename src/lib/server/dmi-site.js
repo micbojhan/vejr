@@ -99,7 +99,8 @@ export function createDmiSiteClient({ fetchImpl = (...args) => fetch(...args), c
 
   async function resource(key, url, parse) {
     try {
-      return await cache(key, async () => {
+      return await cache(key, async (policy) => {
+        policy.setRequestUrl?.(url);
         let response;
         try {
           response = await fetchImpl(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(20_000) });

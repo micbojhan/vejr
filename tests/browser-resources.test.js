@@ -74,6 +74,15 @@ test('DMI map image player renders archive status without contacting DMI in the 
   }
 });
 
+test('satellite display offers all four layers and identifies the local archive', async () => {
+  const body = await renderComponent('../src/lib/SatelliteOverview.svelte', false, { city: cities.aarhus });
+  for (const layer of ['sattest', 'msg_hrv', 'msg_ir', 'cloud_top']) {
+    assert.ok(body.includes(`value="${layer}"`));
+  }
+  assert.match(body, /Forindlæser satellitbilleder/);
+  assert.match(body, /DMI’s observationstidspunkter/);
+});
+
 test('stationsvalg viser alle stationer og den tilknyttede by uden at forveksle prognose og måling', async () => {
   const nav = await renderComponent('../src/lib/Navigation.svelte', false, {
     city, station: stations['05135'], selectedStation: true
@@ -214,6 +223,8 @@ test('radaren viser de samme kort i udvikling og produktion', async () => {
     assert.doesNotMatch(body, /radarkort og baggrundskortet er ikke tilgængelige i udviklingstilstand/);
     assert.match(body, /Der er endnu ikke arkiveret DMI-radarbilleder/);
     assert.match(body, /src="\/api\/nordic-radar"/);
+    assert.match(body, /https:\/\/www\.yr\.no\/nb\/kart\/radar\/2-2624652/);
+    assert.match(body, /“Nå” for observationer og korttidsfremskrivning eller “3 dager”/);
   }
 });
 

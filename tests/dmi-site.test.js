@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { DatabaseSync } from 'node:sqlite';
 import { createDmiSiteCache } from '../src/lib/server/dmi-site-cache.js';
 import { createDmiSiteClient, parseDmiSiteForecast, parseDmiSiteLocation, parseDmiSiteSeaLevel, parseDmiSiteWarnings } from '../src/lib/server/dmi-site.js';
 import { GET } from '../src/routes/api/dmi-site/+server.js';
@@ -109,6 +110,83 @@ test('two server processes serialize access to the same persistent cache', async
   assert.equal(await readFile(counter, 'utf8'), 'x');
 });
 
+test('different resources can be loaded independently', async (t) => {
+  const dir = await directory(t);
+  const cache = createDmiSiteCache({ directory: dir });
+  let release;
+  let started;
+  const startedPromise = new Promise((resolve) => { started = resolve; });
+  const blocked = new Promise((resolve) => { release = resolve; });
+  const first = cache('first', async () => { started(); await blocked; return 'first'; });
+  try {
+    await startedPromise;
+    const second = await Promise.race([
+      cache('second', async () => 'second'),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('different resource was blocked')), 1000))
+    ]);
+    assert.equal(second.data, 'second');
+  } finally {
+    release();
+    await first;
+  }
+});
+
+test('persists provider throttling so callers can pause sibling image jobs', async (t) => {
+  const dir = await directory(t);
+  let now = Date.parse('2026-03-29T00:00:00Z');
+  let calls = 0;
+  const cache = createDmiSiteCache({ directory: dir, now: () => now });
+  const throttledLoad = async (policy) => {
+    calls++;
+    policy.setMinimumDelay(1_200_000);
+    const error = new Error('DMI HTTP 503');
+    error.throttled = true;
+    throw error;
+  };
+  assert.deepEqual(await cache('satellite', throttledLoad), {
+    error: 'DMI HTTP 503', throttled: true
+  });
+  now += 600_000;
+  const restarted = createDmiSiteCache({ directory: dir, now: () => now });
+  assert.deepEqual(await restarted('satellite', throttledLoad), {
+    error: 'DMI HTTP 503', throttled: true
+  });
+  assert.equal(calls, 1);
+});
+
+test('process exit releases the SQLite lock but an interrupted request still fails closed', async (t) => {
+  const dir = await directory(t);
+  const moduleUrl = new URL('../src/lib/server/dmi-site-cache.js', import.meta.url).href;
+  const script = `import {createDmiSiteCache} from ${JSON.stringify(moduleUrl)};
+    await createDmiSiteCache({directory:process.argv[1]})('interrupted', async () => process.exit(23));`;
+  const code = await new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ['--input-type=module', '-e', script, dir], { stdio: 'ignore' });
+    child.on('error', reject);
+    child.on('close', resolve);
+  });
+  assert.equal(code, 23);
+  const lock = new DatabaseSync(path.join(dir, 'interrupted.lock.sqlite'));
+  try {
+    lock.exec('BEGIN IMMEDIATE');
+    lock.exec('ROLLBACK');
+  } finally {
+    lock.close();
+  }
+  let calls = 0;
+  const cache = createDmiSiteCache({ directory: dir });
+  await assert.rejects(cache('interrupted', async () => { calls++; }), /interrupted attempt with unknown deadlines/);
+  assert.equal(calls, 0);
+});
+
+test('legacy lock directories remain blocked until an administrator investigates them', async (t) => {
+  const dir = await directory(t);
+  await mkdir(path.join(dir, 'legacy.lock'));
+  const cache = createDmiSiteCache({ directory: dir });
+  let calls = 0;
+  await assert.rejects(cache('legacy', async () => { calls++; }), /legacy lock/);
+  assert.equal(calls, 0);
+});
+
 test('corrupt cache fails closed instead of retrying', async (t) => {
   const dir = await directory(t);
   await writeFile(path.join(dir, 'broken.json'), '{');
@@ -127,6 +205,12 @@ test('old cache records remain readable and extended expiry survives failure and
   let calls = 0;
   assert.deepEqual(await cache('old', () => { calls++; }), result);
   assert.equal(calls, 0);
+  await assert.rejects(stat(path.join(dir, 'old.json')), { code: 'ENOENT' });
+  const db = new DatabaseSync(path.join(dir, 'cache.sqlite'));
+  try {
+    assert.equal(JSON.parse(db.prepare('SELECT record_json FROM cache_entries WHERE cache_key = ?')
+      .get('old').record_json).result.data.old, true);
+  } finally { db.close(); }
 
   const fail = async (policy) => {
     calls++;
@@ -141,6 +225,32 @@ test('old cache records remain readable and extended expiry survives failure and
   now++;
   await restarted('failure', fail);
   assert.equal(calls, 2);
+});
+
+test('persists request URLs in SQLite, redacts credentials and prunes completed JSON after 30 days', async (t) => {
+  const dir = await directory(t);
+  let now = Date.parse('2026-03-29T00:00:00Z');
+  const cache = createDmiSiteCache({ directory: dir, now: () => now });
+  await cache('forecast', async (policy) => {
+    policy.setRequestUrl('https://api.example.test/forecast?api_key=secret&offset=20');
+    policy.setRequestUrl('https://api.example.test/forecast?api_key=secret&offset=40');
+    return { complete: true };
+  });
+  const db = new DatabaseSync(path.join(dir, 'cache.sqlite'));
+  try {
+    const row = db.prepare('SELECT request_url, record_json FROM cache_entries WHERE cache_key = ?').get('forecast');
+    assert.equal(row.request_url, 'https://api.example.test/forecast?api_key=%5BREDACTED%5D&offset=40');
+    assert.equal(row.record_json.includes('secret'), false);
+    const urls = db.prepare('SELECT request_url FROM cache_request_urls WHERE cache_key = ? ORDER BY request_url')
+      .all('forecast').map(({ request_url }) => request_url);
+    assert.deepEqual(urls, [
+      'https://api.example.test/forecast?api_key=%5BREDACTED%5D&offset=20',
+      'https://api.example.test/forecast?api_key=%5BREDACTED%5D&offset=40'
+    ]);
+    now += 30 * 24 * 60 * 60_000 + 1;
+    await cache('new-resource', async () => ({ fresh: true }));
+    assert.equal(db.prepare('SELECT 1 FROM cache_entries WHERE cache_key = ?').get('forecast'), undefined);
+  } finally { db.close(); }
 });
 
 test('client isolates sections and cities and reports partial failures', async (t) => {

@@ -64,6 +64,7 @@ test('retrieves all advertised observation and forecast times beyond 90 minutes'
   const store = createDmiRadarFrameStore({ directory: dir, now: () => now });
   const requests = [];
   const waits = [];
+  const archivedUrls = [];
   const image = png();
   const collect = createDmiRadarFrameCollector({
     now: () => now, store, spacing: 5_000, random: () => 0.5,
@@ -74,7 +75,8 @@ test('retrieves all advertised observation and forecast times beyond 90 minutes'
       return new Response(image, { headers: { 'Content-Type': 'image/png' } });
     }
   });
-  assert.deepEqual(await collect(), { saved: 7, attempts: 7 });
+  assert.deepEqual(await collect({ setRequestUrl: (url) => archivedUrls.push(url.toString()) }), { saved: 7, attempts: 7 });
+  assert.deepEqual(archivedUrls, requests.map(({ url }) => url.href));
   assert.deepEqual(requests.map(({ url }) => url.searchParams.get('TIME')), [
     ...forecast.map((time) => new Date(time).toISOString()),
     ...observed.toReversed().map((time) => new Date(time).toISOString())

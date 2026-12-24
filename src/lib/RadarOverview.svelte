@@ -258,7 +258,7 @@
       {:else if dmiFramesLoading}
         <p class="note" role="status">Henter DMI-radarbilleder …</p>
       {:else}
-        <p class="note" role="status">Der er endnu ikke arkiveret DMI-radarbilleder. Indsamlingen gemmer ét nyt billede cirka hvert 15. minut i 24 timer.</p>
+        <p class="note" role="status">Der er endnu ikke arkiveret DMI-radarbilleder. Indsamlingen kan være stoppet eller have fejlet; se “Drift og dataindsamling”.</p>
       {/if}
       <a href="https://www.dmi.dk/#radar">Åbn DMI’s interaktive radar</a>
     </article>
@@ -266,7 +266,8 @@
       <h4>MET Norway – nordisk radar</h4>
       <p class="note">Animation af de seneste cirka tre timers observationer.</p>
       {#if metError}<p class="notice">MET Norways radaranimation kunne ikke hentes.</p>{:else}<img src="/api/nordic-radar" alt="MET Norways animerede nordiske radarkort" loading="lazy" onerror={() => metError = true} />{/if}
-      <a href={`https://www.yr.no/nb/kart/radar/2-${city.yrId}`}>Åbn radaren for {city.name} hos Yr</a>
+      <a href={`https://www.yr.no/nb/kart/radar/2-${city.yrId}`}>Åbn Yr’s nedbørskort for {city.name}</a>
+      <p class="note">På Yr kan du vælge “Nå” for observationer og korttidsfremskrivning eller “3 dager” for nedbørsprognosen. Det er en separat visning fra MET-animationen ovenfor.</p>
     </article>
   </div>
   <p class="note">DMI og MET Norways kort er separate visninger og er ikke lagt oven i hinanden. MET Norways animation viser observationer, ikke en prognose. <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>.</p>

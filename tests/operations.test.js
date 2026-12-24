@@ -25,7 +25,7 @@ test('low disk policy requires both less than 5 GiB and less than 10 percent', a
   await assert.rejects(getDiskRetention({ getStats: async () => { throw new Error('disk error'); } }), /disk error/);
 });
 
-test('both history layers retain 30 days normally and only remove older than 14 days when requested', async (t) => {
+test('raw JSON keeps 30 days while processed history can shrink to 14 days', async (t) => {
   const dir = await temporaryDirectory(t);
   let time = Date.parse('2026-01-01T00:00:00Z');
   const now = () => time;
@@ -44,9 +44,10 @@ test('both history layers retain 30 days normally and only remove older than 14 
   let db = new DatabaseSync(path.join(dir, 'history.sqlite'), { readOnly: true });
   try { assert.equal(db.prepare('SELECT count(*) AS n FROM snapshots').get().n, 3); }
   finally { db.close(); }
-  await raw.cleanup({ retentionDays: 14 });
+  await raw.cleanup();
   await forecast.cleanup({ retentionDays: 14 });
-  assert.deepEqual((await raw.list()).map((row) => JSON.parse(row.payloadJson)), [6, 20]);
+  assert.deepEqual((await raw.list()).map((row) => JSON.parse(row.payloadJson)), [0, 6, 20]);
+  await assert.rejects(raw.cleanup({ retentionDays: 14 }), /fixed at 30 days/);
   db = new DatabaseSync(path.join(dir, 'history.sqlite'), { readOnly: true });
   try { assert.equal(db.prepare('SELECT count(*) AS n FROM snapshots').get().n, 2); }
   finally { db.close(); }

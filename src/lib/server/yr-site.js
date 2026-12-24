@@ -178,9 +178,11 @@ export function createYrSiteClient({
     if (!isWeatherArchiveOnly() && now() < holdUntil) return { error: 'Yr afventer udløbet af en tidligere cachefrist' };
     try {
       return await cache(`${name}-${id}`, async (policy) => {
+        const url = `${origin}/api/v0/locations/2-${id}${suffix}`;
+        policy.setRequestUrl?.(url);
         let response;
         try {
-          response = await fetchImpl(`${origin}/api/v0/locations/2-${id}${suffix}`, {
+          response = await fetchImpl(url, {
             headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(20_000)
           });
         } catch {

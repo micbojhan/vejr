@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdir, open, readFile, stat } from 'node:fs/promises';
+import { mkdir, open, readFile, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
@@ -134,6 +134,7 @@ export function createMetCacheStore({
       }
 
       let previous;
+      let importedLegacyFile = false;
       try {
         const row = db.prepare('SELECT record FROM met_cache WHERE cache_key = ?').get(key);
         if (row) {
@@ -142,12 +143,14 @@ export function createMetCacheStore({
           const legacy = await readFile(file, 'utf8');
           previous = JSON.parse(legacy);
           write(previous);
+          importedLegacyFile = true;
         }
       } catch (error) {
         if (error.code !== 'ENOENT') {
           throw new Error('MET cache is unreadable; refusing an upstream request', { cause: error });
         }
       }
+      if (importedLegacyFile) await rm(file);
 
       if (previous !== undefined) {
         if (!previous || previous.version !== 1 || previous.url !== url) {

@@ -24,6 +24,7 @@ export function createAdditionalWeatherFeeds({
       const cache = isYr ? yrCache : dmiCache;
       try {
         const result = await cache(`additional-${name}`, async (policy) => {
+          policy.setRequestUrl?.(url);
           if (requested) await wait(1_000 + Math.round(random() * 2_000));
           if (shouldStop()) throw new Error('Additional weather collection interrupted by shutdown');
           requested = true;

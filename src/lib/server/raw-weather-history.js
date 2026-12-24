@@ -4,6 +4,23 @@ import { DatabaseSync } from 'node:sqlite';
 
 const RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
+export function normalizeArchivedRequestUrl(value) {
+  if (value === undefined || value === null) return null;
+  let url;
+  try { url = new URL(value); }
+  catch { throw new TypeError('Invalid request URL'); }
+  if (url.protocol !== 'https:' || url.href.length > 8192) throw new TypeError('Invalid request URL');
+  url.username = '';
+  url.password = '';
+  url.hash = '';
+  for (const key of [...url.searchParams.keys()]) {
+    if (/^(?:api[_-]?key|key|token|authorization|signature|sig|secret|password|passwd|credential)$/i.test(key)) {
+      url.searchParams.set(key, '[REDACTED]');
+    }
+  }
+  return url.href;
+}
+
 function identifier(value, name) {
   if (typeof value !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(value)) {
     throw new TypeError(`Invalid ${name}`);
@@ -76,26 +93,37 @@ export function createRawWeatherHistory({ directory = path.resolve('.env.forecas
     await file.close();
     const db = new DatabaseSync(databasePath);
     try {
-      db.exec(`
-        PRAGMA busy_timeout = 10000;
-        CREATE TABLE IF NOT EXISTS raw_weather_snapshots (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          source TEXT NOT NULL,
-          resource TEXT NOT NULL,
-          city TEXT,
-          source_fetched_at TEXT NOT NULL,
-          archived_at INTEGER NOT NULL,
-          payload_json TEXT NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS raw_weather_snapshots_archived_at
-          ON raw_weather_snapshots(archived_at);
-        CREATE INDEX IF NOT EXISTS raw_weather_snapshots_key_latest
-          ON raw_weather_snapshots(source, resource, city, archived_at DESC, id DESC, source_fetched_at);
-        CREATE TABLE IF NOT EXISTS weather_collection_rotation (
-          name TEXT PRIMARY KEY,
-          last_id TEXT NOT NULL
-        );
-      `);
+      db.exec('PRAGMA busy_timeout = 10000; BEGIN IMMEDIATE');
+      try {
+        db.exec(`
+          CREATE TABLE IF NOT EXISTS raw_weather_snapshots (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            source TEXT NOT NULL,
+            resource TEXT NOT NULL,
+            city TEXT,
+            request_url TEXT,
+            source_fetched_at TEXT NOT NULL,
+            archived_at INTEGER NOT NULL,
+            payload_json TEXT NOT NULL
+          );
+          CREATE INDEX IF NOT EXISTS raw_weather_snapshots_archived_at
+            ON raw_weather_snapshots(archived_at);
+          CREATE INDEX IF NOT EXISTS raw_weather_snapshots_key_latest
+            ON raw_weather_snapshots(source, resource, city, archived_at DESC, id DESC, source_fetched_at);
+          CREATE TABLE IF NOT EXISTS weather_collection_rotation (
+            name TEXT PRIMARY KEY,
+            last_id TEXT NOT NULL
+          );
+        `);
+        const columns = db.prepare('PRAGMA table_info(raw_weather_snapshots)').all();
+        if (!columns.some((column) => column.name === 'request_url')) {
+          db.exec('ALTER TABLE raw_weather_snapshots ADD COLUMN request_url TEXT');
+        }
+        db.exec('COMMIT');
+      } catch (error) {
+        try { db.exec('ROLLBACK'); } catch { /* Preserve the original failure. */ }
+        throw error;
+      }
       return callback(db);
     } finally {
       db.close();
@@ -112,6 +140,7 @@ export function createRawWeatherHistory({ directory = path.resolve('.env.forecas
   async function save(input) {
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw new TypeError('Invalid snapshot');
     const { source, resource, city = null, fetchedAt, payload } = input;
+    const requestUrl = normalizeArchivedRequestUrl(input.requestUrl ?? input.url);
     identifier(source, 'source');
     identifier(resource, 'resource');
     if (city !== null) identifier(city, 'city');
@@ -121,10 +150,10 @@ export function createRawWeatherHistory({ directory = path.resolve('.env.forecas
     const archivedAt = archiveTime();
     return withDatabase((db) => {
       const result = db.prepare(`INSERT INTO raw_weather_snapshots
-        (source, resource, city, source_fetched_at, archived_at, payload_json)
-        VALUES (?, ?, ?, ?, ?, ?)`).run(source, resource, city, fetchedAt, archivedAt.getTime(), payloadJson);
+        (source, resource, city, request_url, source_fetched_at, archived_at, payload_json)
+        VALUES (?, ?, ?, ?, ?, ?, ?)`).run(source, resource, city, requestUrl, fetchedAt, archivedAt.getTime(), payloadJson);
       return {
-        id: Number(result.lastInsertRowid), source, resource, city, fetchedAt,
+        id: Number(result.lastInsertRowid), source, resource, city, requestUrl, fetchedAt,
         archivedAt: archivedAt.toISOString(), payloadJson
       };
     });
@@ -150,6 +179,7 @@ export function createRawWeatherHistory({ directory = path.resolve('.env.forecas
         JSON.parse(row.payload_json);
         return {
           id: row.id, source: row.source, resource: row.resource, city: row.city,
+          requestUrl: row.request_url,
           fetchedAt: row.source_fetched_at, archivedAt: new Date(row.archived_at).toISOString(),
           payloadJson: row.payload_json
         };
@@ -162,7 +192,7 @@ export function createRawWeatherHistory({ directory = path.resolve('.env.forecas
     identifier(resource, 'resource');
     if (city !== null) identifier(city, 'city');
     return withDatabase((db) => {
-      const row = db.prepare(`SELECT id, source, resource, city, source_fetched_at, archived_at, payload_json
+      const row = db.prepare(`SELECT id, source, resource, city, request_url, source_fetched_at, archived_at, payload_json
         FROM raw_weather_snapshots WHERE source = ? AND resource = ? AND city IS ?
         ORDER BY archived_at DESC, id DESC LIMIT 1`).get(source, resource, city);
       if (!row) return null;
@@ -170,6 +200,7 @@ export function createRawWeatherHistory({ directory = path.resolve('.env.forecas
       JSON.parse(row.payload_json);
       return {
         id: row.id, source: row.source, resource: row.resource, city: row.city,
+        requestUrl: row.request_url,
         fetchedAt: row.source_fetched_at, archivedAt: new Date(row.archived_at).toISOString(),
         payloadJson: row.payload_json
       };
@@ -210,8 +241,10 @@ export function createRawWeatherHistory({ directory = path.resolve('.env.forecas
   }
 
   async function cleanup({ retentionDays = 30 } = {}) {
-    if (![14, 30].includes(retentionDays)) throw new TypeError('Invalid retention');
-    const cutoff = archiveTime().getTime() - retentionDays * 24 * 60 * 60 * 1000;
+    if (retentionDays !== 30) {
+      throw new RangeError('Raw weather history retention is fixed at 30 days');
+    }
+    const cutoff = archiveTime().getTime() - RETENTION_MS;
     return withDatabase((db) => ({
       deleted: Number(db.prepare('DELETE FROM raw_weather_snapshots WHERE archived_at < ?').run(cutoff).changes)
     }));
@@ -262,8 +295,8 @@ export function createRawWeatherHistory({ directory = path.resolve('.env.forecas
         `).all(bucket, bucket, bucket + 900000);
         const getPayload = db.prepare('SELECT payload_json FROM raw_weather_snapshots WHERE id = ?');
         const insert = db.prepare(`INSERT INTO raw_weather_snapshots
-          (source, resource, city, source_fetched_at, archived_at, payload_json)
-          SELECT source, resource, city, source_fetched_at, ?, payload_json
+          (source, resource, city, request_url, source_fetched_at, archived_at, payload_json)
+          SELECT source, resource, city, request_url, source_fetched_at, ?, payload_json
           FROM raw_weather_snapshots WHERE id = ?`);
         let created = 0;
         for (const row of candidates) {

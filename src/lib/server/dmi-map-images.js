@@ -12,7 +12,6 @@ const maxImageBytes = 5 * 1024 * 1024;
 const maxImageDimension = 4096;
 const dmiOrigin = 'https://www.dmi.dk';
 const currentMaps = Object.freeze({
-  satellite: `${dmiOrigin}/dmidk_byvejrWS/rest/image/png/polarsat`,
   pressure: `${dmiOrigin}/dmidk_byvejrWS/rest/image/png/Lufttryk`
 });
 const climateIds = new Set(climateMapIds);
@@ -229,6 +228,7 @@ export function createDmiMapImageClient({
       try {
         const result = await cache(`collector-dmi-image-${kind}`, async (policy) => {
           policy.setMinimumDelay(currentMapInterval);
+          policy.setRequestUrl?.(url);
           const image = await fetchImage(new URL(url), shouldStop);
           await store.save({ kind, key: 'current', capturedAt: now(), image });
           return { saved: true };
@@ -238,6 +238,7 @@ export function createDmiMapImageClient({
         failures.push(`${kind}: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
+    if (shouldStop()) throw new Error('DMI map collection interrupted by shutdown');
     if (failures.length) throw new AggregateError(failures.map((message) => new Error(message)), failures.join('; '));
   }
 
@@ -253,7 +254,9 @@ export function createDmiMapImageClient({
         const result = await cache(`collector-dmi-climate-${key}`, async (policy) => {
           policy.setMinimumDelay(climateMapRetryInterval);
           if (await store.has('climate', key)) return { saved: false };
-          const image = await fetchImage(climateUrl(id, dayKey), shouldStop);
+          const url = climateUrl(id, dayKey);
+          policy.setRequestUrl?.(url);
+          const image = await fetchImage(url, shouldStop);
           await store.save({ kind: 'climate', key, capturedAt: now(), image });
           return { saved: true };
         });

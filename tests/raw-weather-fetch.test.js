@@ -75,6 +75,8 @@ test('archives all station parameters separately and serves them without live re
   const saved = await archive.list({ source: 'dmi-observation' });
   assert.equal(saved.length, expectedRequests);
   assert.equal(new Set(saved.map((record) => record.resource)).size, expectedRequests);
+  assert.ok(saved.every((record) => record.requestUrl?.startsWith('https://opendataapi.dmi.dk/')));
+  assert.ok(saved.every((record) => !record.requestUrl.includes('api_key=SECRET')));
   assert.ok(saved.every((record) => JSON.parse(record.payloadJson).original));
   for (const id of Object.keys(stations)) {
     const data = await client(id);
@@ -343,7 +345,11 @@ test('archives complete responses with explicit identities and preserves the res
     const response = await runWithLiveWeather(() => wrapped(request));
     assert.equal(response.headers.get('x-upstream'), 'value');
     assert.deepEqual(await response.json(), payload);
-    assert.deepEqual(records.at(-1), { source, resource, ...(city ? { city } : {}), fetchedAt, payload });
+    const requestUrl = new URL(request.url);
+    requestUrl.searchParams.set('api_key', '[REDACTED]');
+    assert.deepEqual(records.at(-1), {
+      source, resource, ...(city ? { city } : {}), fetchedAt, requestUrl: requestUrl.href, payload
+    });
     assert.ok(!JSON.stringify(records.at(-1)).includes('SECRET'));
   }
   assert.equal(requests.length, cases.length);

@@ -42,6 +42,7 @@ test('stores complete payloads and distinct snapshots in the existing history da
   assert.notEqual(first.id, second.id);
   assert.equal(first.fetchedAt, input.fetchedAt);
   assert.equal(first.archivedAt, '2026-03-29T23:59:59.123Z');
+  assert.equal(first.requestUrl, 'https://example.test/?api_key=%5BREDACTED%5D');
   assert.deepEqual(JSON.parse(first.payloadJson), payload);
   assert.deepEqual(await createRawWeatherHistory({ directory: dir }).list(), [first, second, global]);
   assert.deepEqual(await store.list({ source: 'met', resource: 'forecast', city: 'aarhus' }), [first, second]);
@@ -51,6 +52,7 @@ test('stores complete payloads and distinct snapshots in the existing history da
     assert.equal(db.prepare('SELECT count(*) AS count FROM snapshots').get().count, 1);
     const rows = db.prepare('SELECT * FROM raw_weather_snapshots').all();
     assert.equal(rows.length, 3);
+    assert.equal(rows[0].request_url, 'https://example.test/?api_key=%5BREDACTED%5D');
     assert.ok(!JSON.stringify(rows).includes('secret'));
   } finally { db.close(); }
 });

@@ -300,6 +300,7 @@ export function createDmiRadarFrameCollector({
           LAYERS: frame.kind === 'forecast' ? 'nowcast_radar' : 'prectype',
           WIDTH: '512', HEIGHT: '512', SRS: 'EPSG:3575', BBOX: bbox
         });
+        policy?.setRequestUrl?.(url);
         const response = await fetchImpl(url, {
           headers: { Accept: 'image/png' },
           signal: AbortSignal.timeout(10_000)

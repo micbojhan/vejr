@@ -65,7 +65,7 @@ test('stores satellite, pressure and daily images locally for exactly 24 hours',
   await assert.rejects(store.save({ kind: 'climate', key: '999-20261219', image }), /Invalid climate map key/);
 });
 
-test('collects current satellite and pressure maps only from fixed DMI image URLs', async () => {
+test('collects the current pressure map without requesting obsolete polarsat', async () => {
   const image = png();
   const saved = [];
   const requests = [];
@@ -85,14 +85,13 @@ test('collects current satellite and pressure maps only from fixed DMI image URL
   });
   await client.collectCurrentMaps();
   assert.deepEqual(requests.map(({ url }) => url.href), [
-    'https://www.dmi.dk/dmidk_byvejrWS/rest/image/png/polarsat',
     'https://www.dmi.dk/dmidk_byvejrWS/rest/image/png/Lufttryk'
   ]);
   assert.ok(requests.every(({ options }) => options.redirect === 'error' && options.headers.Accept === 'image/png'));
   assert.deepEqual(saved.map(({ kind, key }) => [kind, key]), [
-    ['satellite', 'current'], ['pressure', 'current']
+    ['pressure', 'current']
   ]);
-  assert.deepEqual(cooldowns, [15 * 60_000, 15 * 60_000]);
+  assert.deepEqual(cooldowns, [15 * 60_000]);
 });
 
 test('collects only allowlisted daily map products and avoids fetching saved products again', async () => {

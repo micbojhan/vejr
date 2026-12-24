@@ -25,6 +25,7 @@ export function createDmiCapabilitiesClient({
     }
     const result = await cache('collector-dmi-map-capabilities', async (policy) => {
       policy.setMinimumDelay(minimumInterval);
+      policy.setRequestUrl?.(url);
       const response = await fetchImpl(new URL(url), {
         headers: { Accept: 'application/xml, text/xml' },
         signal: AbortSignal.timeout(20_000)
@@ -36,7 +37,7 @@ export function createDmiCapabilitiesClient({
         throw new Error('DMI returned invalid WMS capabilities XML');
       }
       await archive.save({
-        source: 'dmi-map', resource: 'wms-capabilities', fetchedAt, payload: { xml }
+        source: 'dmi-map', resource: 'wms-capabilities', fetchedAt, requestUrl: url, payload: { xml }
       });
       return { xml, fetchedAt };
     });

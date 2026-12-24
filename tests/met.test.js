@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { access, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
@@ -248,6 +248,7 @@ test('importerer eksisterende JSON-cache til SQLite uden ekstra leverandørkald'
   } finally {
     db.close();
   }
+  await assert.rejects(access(path.join(directory, `${key}.json`)), { code: 'ENOENT' });
   assert.equal(calls, 0);
 });
 
@@ -286,6 +287,7 @@ test('bevarer en importeret blokeret tilstand til administratorgennemgang', asyn
     return Response.json({ value: 1 });
   }, () => 10_000_000, { directory });
   await assert.rejects(client(url), /legacy blocked state/);
+  await assert.rejects(access(path.join(directory, `${key}.json`)), { code: 'ENOENT' });
   assert.equal(calls, 0);
 });
 

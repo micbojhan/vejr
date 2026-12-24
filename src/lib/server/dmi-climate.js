@@ -183,6 +183,7 @@ export function createDmiClimateClient({
       const offset = url.searchParams.get('offset');
       const result = await cache(`${key}-page-${offset}`, async (policy) => {
         policy.setMinimumDelay(resolution === '10years' ? 24 * 60 * 60_000 : minimumDelay);
+        policy.setRequestUrl?.(url);
         const payload = await readPayload(url, true, deadline);
         const parsed = parseResponse(payload, municipalityId, parameterId, resolution, detailLimit, true);
         const next = parsed.points.length ? nextPage(payload, url) : undefined;
@@ -227,6 +228,7 @@ export function createDmiClimateClient({
           url.searchParams.set('datetime', `${new Date(time - (details && resolution === 'day' ? 30 * 24 : 48) * 3_600_000).toISOString()}/${new Date(time).toISOString()}`);
         }
         url.searchParams.set('limit', String(details ? detailLimit : limit));
+        policy.setRequestUrl?.(url);
         if (details) return collectPages(key, url, municipalityId, parameterId, resolution, time + resourceTimeout, shouldStop);
         return parseResponse(await readPayload(url), municipalityId, parameterId);
       });
