@@ -3,6 +3,7 @@
   import { dev } from '$app/environment';
   import BbcMaps from '../lib/BbcMaps.svelte';
   import CollectionStatus from '../lib/CollectionStatus.svelte';
+  import { hasDmiSiteCoverage } from '../lib/cities.js';
   import DmiOverview from '../lib/DmiOverview.svelte';
   import DmiClimate from '../lib/DmiClimate.svelte';
   import DmiMapImage from '../lib/DmiMapImage.svelte';
@@ -52,6 +53,9 @@
   let climate = $state(null);
   let climateError = $state(null);
   let climateLoading = $state(true);
+  let today = $derived(data.climate?.date ?? new Intl.DateTimeFormat('sv-SE', {
+    timeZone: city.timeZone ?? 'Europe/Copenhagen', year: 'numeric', month: '2-digit', day: '2-digit'
+  }).format(new Date()));
   let historicalForecast = $state([]);
   let historicalError = $state(null);
   let historicalLoading = $state(true);
@@ -76,7 +80,15 @@
       'met-model': metModel?.retrievedAt, icon: iconForecast?.retrievedAt,
       'dmi-model': dmiModel?.retrievedAt, knmi: europeanForecasts?.knmi?.data?.retrievedAt,
       ukmo: europeanForecasts?.ukmo?.data?.retrievedAt, ecmwf: europeanForecasts?.ecmwf?.data?.retrievedAt,
+      'ecmwf-open-data': europeanForecasts?.ecmwfOpenData?.data?.retrievedAt,
+      'dwd-global': europeanForecasts?.dwdGlobal?.data?.retrievedAt,
+      'dwd-aicon': europeanForecasts?.dwdAicon?.data?.retrievedAt,
+      'dwd-eu': europeanForecasts?.dwdEurope?.data?.retrievedAt,
+      'dwd-d2': europeanForecasts?.dwdD2?.data?.retrievedAt,
+      'dwd-d2-ruc': europeanForecasts?.dwdD2Ruc?.data?.retrievedAt,
       meteofrance: europeanForecasts?.meteofrance?.data?.retrievedAt, chmi: europeanForecasts?.chmi?.data?.retrievedAt,
+      'meteofrance-europe': europeanForecasts?.meteofranceEurope?.data?.retrievedAt,
+      'meteofrance-world': europeanForecasts?.meteofranceWorld?.data?.retrievedAt,
       gfs: globalForecasts?.gfs?.data?.retrievedAt, gem: globalForecasts?.gem?.data?.retrievedAt,
       jma: globalForecasts?.jma?.data?.retrievedAt,
       bbc: bbcForecast?.retrievedAt
@@ -88,10 +100,18 @@
       iconForecast: iconForecast?.points,
       dmiForecast: dmiSite?.forecast?.data?.points,
       dmiModelForecast: dmiModel?.points,
+      dwdGlobalForecast: europeanForecasts?.dwdGlobal?.data?.points,
+      dwdAiconForecast: europeanForecasts?.dwdAicon?.data?.points,
+      dwdEuForecast: europeanForecasts?.dwdEurope?.data?.points,
+      dwdD2Forecast: europeanForecasts?.dwdD2?.data?.points,
+      dwdD2RucForecast: europeanForecasts?.dwdD2Ruc?.data?.points,
       knmiForecast: europeanForecasts?.knmi?.data?.points,
       ukmoForecast: europeanForecasts?.ukmo?.data?.points,
       ecmwfForecast: europeanForecasts?.ecmwf?.data?.points,
+      ecmwfOpenDataForecast: europeanForecasts?.ecmwfOpenData?.data?.points,
       meteoFranceForecast: europeanForecasts?.meteofrance?.data?.points,
+      meteoFranceEuropeForecast: europeanForecasts?.meteofranceEurope?.data?.points,
+      meteoFranceWorldForecast: europeanForecasts?.meteofranceWorld?.data?.points,
       chmiForecast: europeanForecasts?.chmi?.data?.points,
       gfsForecast: globalForecasts?.gfs?.data?.points,
       gemForecast: globalForecasts?.gem?.data?.points,
@@ -103,12 +123,20 @@
   });
   let dailyForecasts = $derived([
     { id: 'icon', label: 'DWD ICON', data: iconForecast },
+    { id: 'dwd-global', label: 'DWD ICON Global', data: europeanForecasts?.dwdGlobal?.data },
+    { id: 'dwd-aicon', label: 'DWD AICON Global', data: europeanForecasts?.dwdAicon?.data },
+    { id: 'dwd-eu', label: 'DWD ICON Europe', data: europeanForecasts?.dwdEurope?.data },
+    { id: 'dwd-d2', label: 'DWD ICON-D2', data: europeanForecasts?.dwdD2?.data },
+    { id: 'dwd-d2-ruc', label: 'DWD ICON-D2 RUC', data: europeanForecasts?.dwdD2Ruc?.data },
     { id: 'met-model', label: 'MET Nordic', data: metModel },
     { id: 'dmi-model', label: 'DMI HARMONIE', data: dmiModel },
     { id: 'knmi', label: 'KNMI HARMONIE', data: europeanForecasts?.knmi?.data },
     { id: 'ukmo', label: 'Met Office', data: europeanForecasts?.ukmo?.data },
     { id: 'ecmwf', label: 'ECMWF IFS', data: europeanForecasts?.ecmwf?.data },
+    { id: 'ecmwf-open-data', label: 'ECMWF IFS Open Data', data: europeanForecasts?.ecmwfOpenData?.data },
     { id: 'meteofrance', label: 'Météo-France', data: europeanForecasts?.meteofrance?.data },
+    { id: 'meteofrance-europe', label: 'Météo-France ARPEGE Europe', data: europeanForecasts?.meteofranceEurope?.data },
+    { id: 'meteofrance-world', label: 'Météo-France ARPEGE World', data: europeanForecasts?.meteofranceWorld?.data },
     { id: 'chmi', label: 'CHMI ALADIN', data: europeanForecasts?.chmi?.data },
     { id: 'gfs', label: 'NOAA GFS', data: globalForecasts?.gfs?.data },
     { id: 'gem', label: 'Canada GEM', data: globalForecasts?.gem?.data },
@@ -127,7 +155,15 @@
     europeanForecasts?.knmi?.error && `KNMI: ${europeanForecasts.knmi.error}`,
     europeanForecasts?.ukmo?.error && `Met Office: ${europeanForecasts.ukmo.error}`,
     europeanForecasts?.ecmwf?.error && `ECMWF IFS: ${europeanForecasts.ecmwf.error}`,
+    europeanForecasts?.ecmwfOpenData?.error && `ECMWF IFS Open Data: ${europeanForecasts.ecmwfOpenData.error}`,
+    europeanForecasts?.dwdGlobal?.error && `DWD ICON Global: ${europeanForecasts.dwdGlobal.error}`,
+    europeanForecasts?.dwdAicon?.error && `DWD AICON Global: ${europeanForecasts.dwdAicon.error}`,
+    europeanForecasts?.dwdEurope?.error && `DWD ICON Europe: ${europeanForecasts.dwdEurope.error}`,
+    europeanForecasts?.dwdD2?.error && `DWD ICON-D2: ${europeanForecasts.dwdD2.error}`,
+    europeanForecasts?.dwdD2Ruc?.error && `DWD ICON-D2 RUC: ${europeanForecasts.dwdD2Ruc.error}`,
     europeanForecasts?.meteofrance?.error && `Météo-France: ${europeanForecasts.meteofrance.error}`,
+    europeanForecasts?.meteofranceEurope?.error && `Météo-France ARPEGE Europe: ${europeanForecasts.meteofranceEurope.error}`,
+    europeanForecasts?.meteofranceWorld?.error && `Météo-France ARPEGE World: ${europeanForecasts.meteofranceWorld.error}`,
     europeanForecasts?.chmi?.error && `CHMI ALADIN: ${europeanForecasts.chmi.error}`,
     globalError && `Globale modeller: ${globalError}`,
     globalForecasts?.gfs?.error && `NOAA GFS: ${globalForecasts.gfs.error}`,
@@ -137,6 +173,7 @@
   ].filter(Boolean));
   let failedMaps = $state([]);
   let hasDmiCoverage = $derived(city.coverage?.dmi !== false);
+  let hasDmiSite = $derived(hasDmiSiteCoverage(city));
   let hasMetNordicCoverage = $derived(city.coverage?.metNordic !== false);
 
   const formatNumber = (value, decimals = 1) =>
@@ -385,7 +422,7 @@
     loadWeather();
     loadLongForecast();
     loadIconForecast();
-    if (hasDmiCoverage) loadDmiSite();
+    if (hasDmiSite) loadDmiSite();
     else dmiLoading = false;
     loadYrSite();
     if (hasDmiCoverage) {
@@ -491,9 +528,9 @@
       {#if hasDmiCoverage}<DmiClimate {city} {climate} loading={climateLoading} error={climateError} />{/if}
     </div>
 
-    {#if hasDmiCoverage}
+    {#if hasDmiSite}
       <div class="comparison">
-        <DmiOverview {city} site={dmiSite} loading={dmiLoading} error={dmiError} today={data.climate.date} />
+        <DmiOverview {city} site={dmiSite} loading={dmiLoading} error={dmiError} {today} />
       </div>
     {/if}
 

@@ -7,14 +7,14 @@ export function parseOpenMeteoPoints(data) {
   if (hourly.time.length === 0) {
     throw new Error('Open-Meteo returnerede ingen prognosepunkter');
   }
-  if (data.hourly_units?.time !== 'unixtime' ||
-      data.hourly_units?.temperature_2m !== '°C' ||
-      data.hourly_units?.apparent_temperature !== '°C' ||
-      data.hourly_units?.precipitation !== 'mm' ||
-      data.hourly_units?.wind_speed_10m !== 'm/s' ||
-      data.hourly_units?.cloud_cover !== '%' ||
-      data.hourly_units?.relative_humidity_2m !== '%' ||
-      data.hourly_units?.pressure_msl !== 'hPa') {
+  const expectedUnits = {
+    time: 'unixtime', temperature_2m: '°C', apparent_temperature: '°C',
+    precipitation: 'mm', wind_speed_10m: 'm/s', cloud_cover: '%',
+    relative_humidity_2m: '%', pressure_msl: 'hPa'
+  };
+  for (const [field, expected] of Object.entries(expectedUnits)) {
+    if (data.hourly_units?.[field] === expected) continue;
+    if (data.hourly_units?.[field] === 'undefined' && hourly[field].every((value) => value === null)) continue;
     throw new Error('Open-Meteo returnerede uventede enheder');
   }
 

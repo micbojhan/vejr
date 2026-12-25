@@ -33,8 +33,10 @@ export async function collectArchiveTimestamps(callback) {
 const knownCities = Object.values(cities);
 const models = new Set([
   'dwd_icon_seamless', 'dmi_harmonie_arome_europe', 'metno_nordic',
-  'knmi_harmonie_arome_europe', 'ukmo_global_deterministic_10km', 'ecmwf_ifs',
-  'meteofrance_seamless', 'chmi_aladin_central_europe_2km',
+  'knmi_harmonie_arome_europe', 'ukmo_global_deterministic_10km', 'ecmwf_ifs', 'ecmwf_ifs025',
+  'dwd_icon_global', 'dwd_aicon_global_native', 'dwd_icon_eu', 'dwd_icon_d2', 'dwd_icon_d2_ruc_native',
+  'meteofrance_seamless', 'meteofrance_arpege_europe', 'meteofrance_arpege_world',
+  'chmi_aladin_central_europe_2km',
   'ncep_gfs_seamless', 'cmc_gem_seamless', 'jma_seamless'
 ]);
 const safePart = (value) => typeof value === 'string' && /^[a-zA-Z0-9_]{1,30}$/.test(value);

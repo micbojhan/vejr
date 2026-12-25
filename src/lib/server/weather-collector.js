@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { cities } from '../cities.js';
+import { cities, hasDmiSiteCoverage } from '../cities.js';
 import { stations } from '../stations.js';
 import { collectAdditionalCityFeeds, collectAdditionalGlobalFeeds } from './additional-weather-feeds.js';
 import { fetchBbcForecast } from './bbc-forecast.js';
@@ -17,7 +17,12 @@ import { dmiWmsLayers } from '../dmi-wms-layers.js';
 import { dmiMapAreas, dmiMapClient, newDmiMapIds } from './dmi-map.js';
 import { getDmiSite } from './dmi-site.js';
 import { fetchDmiForecast } from './dmi-forecast.js';
-import { fetchChmiForecast, fetchEcmwfForecast, fetchGemForecast, fetchGfsForecast, fetchJmaForecast, fetchKnmiForecast, fetchMeteoFranceForecast, fetchUkmoForecast } from './european-forecasts.js';
+import {
+  fetchChmiForecast, fetchDwdAiconForecast, fetchDwdD2Forecast, fetchDwdD2RucForecast,
+  fetchDwdEuropeForecast, fetchDwdGlobalForecast, fetchEcmwfForecast, fetchEcmwfOpenDataForecast,
+  fetchGemForecast, fetchGfsForecast, fetchJmaForecast, fetchKnmiForecast, fetchMeteoFranceEuropeForecast,
+  fetchMeteoFranceForecast, fetchMeteoFranceWorldForecast, fetchUkmoForecast
+} from './european-forecasts.js';
 import { forecastHistory } from './forecast-history.js';
 import { recordHistory } from './history-recording.js';
 import { fetchIconForecast } from './icon.js';
@@ -43,7 +48,9 @@ export function createWeatherCollector({
   clients = {
     collectAdditionalCityFeeds, collectAdditionalGlobalFeeds, collectDmiClimateDetails, collectDmiStationMetadata,
     getDmiClimate, getDmiSite, getYrSite, fetchBbcForecast, collectBbcMaps, fetchDmiForecast, fetchKnmiForecast,
-    fetchUkmoForecast, fetchEcmwfForecast, fetchMeteoFranceForecast, fetchChmiForecast,
+    fetchUkmoForecast, fetchEcmwfForecast, fetchEcmwfOpenDataForecast,
+    fetchDwdGlobalForecast, fetchDwdAiconForecast, fetchDwdEuropeForecast, fetchDwdD2Forecast, fetchDwdD2RucForecast,
+    fetchMeteoFranceForecast, fetchMeteoFranceEuropeForecast, fetchMeteoFranceWorldForecast, fetchChmiForecast,
     fetchGfsForecast, fetchGemForecast, fetchJmaForecast, fetchIconForecast, fetchMetModel, fetchDmiObservations,
     fetchLongForecast: (city) => fetchLongForecast(undefined, city),
     collectDmiMapImage, collectDmiClimateMaps,
@@ -188,7 +195,15 @@ export function createWeatherCollector({
     ['knmi', async (city) => saveForecast(city, 'knmi', await clients.fetchKnmiForecast(city))],
     ['ukmo', async (city) => saveForecast(city, 'ukmo', await clients.fetchUkmoForecast(city))],
     ['ecmwf', async (city) => saveForecast(city, 'ecmwf', await clients.fetchEcmwfForecast(city))],
+    ['ecmwf-open-data', async (city) => saveForecast(city, 'ecmwf-open-data', await clients.fetchEcmwfOpenDataForecast(city))],
+    ['dwd-global', async (city) => saveForecast(city, 'dwd-global', await clients.fetchDwdGlobalForecast(city))],
+    ['dwd-aicon', async (city) => saveForecast(city, 'dwd-aicon', await clients.fetchDwdAiconForecast(city))],
+    ['dwd-eu', async (city) => saveForecast(city, 'dwd-eu', await clients.fetchDwdEuropeForecast(city))],
+    ['dwd-d2', async (city) => saveForecast(city, 'dwd-d2', await clients.fetchDwdD2Forecast(city))],
+    ['dwd-d2-ruc', async (city) => saveForecast(city, 'dwd-d2-ruc', await clients.fetchDwdD2RucForecast(city))],
     ['meteofrance', async (city) => saveForecast(city, 'meteofrance', await clients.fetchMeteoFranceForecast(city))],
+    ['meteofrance-europe', async (city) => saveForecast(city, 'meteofrance-europe', await clients.fetchMeteoFranceEuropeForecast(city))],
+    ['meteofrance-world', async (city) => saveForecast(city, 'meteofrance-world', await clients.fetchMeteoFranceWorldForecast(city))],
     ['chmi', async (city) => saveForecast(city, 'chmi', await clients.fetchChmiForecast(city))],
     ['gfs', async (city) => saveForecast(city, 'gfs', await clients.fetchGfsForecast(city))],
     ['gem', async (city) => saveForecast(city, 'gem', await clients.fetchGemForecast(city))],
@@ -212,11 +227,14 @@ export function createWeatherCollector({
 
   function supportsCityJob(city, name) {
     const coverage = city.coverage ?? {};
-    if (['dmi', 'dmi-model', 'climate', 'climate-details'].includes(name) && coverage.dmi === false) return false;
+    if (name === 'dmi' && !hasDmiSiteCoverage(city)) return false;
+    if (['dmi-model', 'climate', 'climate-details'].includes(name) && coverage.dmi === false) return false;
     if (name === 'met-model' && coverage.metNordic === false) return false;
     if (name === 'knmi' && coverage.knmi === false) return false;
     if (name === 'ukmo' && coverage.ukmo === false) return false;
     if (name === 'chmi' && coverage.chmi === false) return false;
+    if (['dwd-eu', 'dwd-d2', 'dwd-d2-ruc'].includes(name) && coverage.dwdRegional === false) return false;
+    if (name === 'meteofrance-europe' && coverage.meteoFranceEurope === false) return false;
     if (name === 'bbc' && !city.bbcId) return false;
     return true;
   }

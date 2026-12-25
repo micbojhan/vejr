@@ -158,7 +158,7 @@
     {#if selectedPeriod === 'yesterday' || pastPeriodValues.includes(selectedPeriod)}
       <p class="note">Valgt dato: {new Date(currentPeriod.start).toLocaleDateString('da-DK', { timeZone: city.timeZone, dateStyle: 'full' })}.</p>
     {/if}
-    <p>Graferne viser prognoser for {city.name}. Den stiplede hvide linje viser et simpelt gennemsnit, kun hvor mindst to kilder har en værdi.</p>
+    <p>Graferne viser prognoser for {city.name}. Den stiplede hvide linje er et simpelt gennemsnit, hvor modeller fra samme leverandør først samles i én leverandørværdi. Der kræves mindst to leverandørgrupper.</p>
     {#if hasHistory}
       <p class="note">Før nu vises tidligere gemte prognoser sammen med særskilt markerede DMI-stationsmålinger og kommuneværdier, når de er tilgængelige. Stationsmålinger er rå punktmålinger; kommuneværdier er arealværdier og ikke målinger på stationen. De indgår ikke i prognosegennemsnittet. Efter nu vises aktuelle prognoser. Manglende data efterlades tomme.</p>
     {:else if buckets}
@@ -181,7 +181,7 @@
         </details>
       {/if}
     {/if}
-    <p class="note">Præcist identiske værdier fra beslægtede kilder skjules og tælles kun én gang for samme tidspunkt og måling. Værdier fra andre kilder bevares, også når de tilfældigvis er ens.</p>
+    <p class="note">Præcist identiske værdier fra beslægtede kilder skjules og tælles kun én gang for samme tidspunkt og måling. DWD's modelvarianter, ECMWF's modelvarianter og Météo-France's modelvarianter vægtes samlet som én leverandør hver, så flere modeller fra samme tjeneste ikke får ekstra vægt. Værdier fra andre kilder bevares, også når de tilfældigvis er ens.</p>
     <p class="note">Modellerne er ikke nødvendigvis statistisk uafhængige. “Føles som” kan være beregnet forskelligt. Perioder og enheder for Yr og DMI's hjemmeside-data bygger på undersøgelser af brugen, ikke officiel dokumentation af disse endpoints. Yr bidrager kun med temperatur, vind og nedbør; DMI's tryk, skydække og “føles som” indgår ikke, da felterne ikke er tilstrækkeligt verificeret. DMI's stationsmålinger er observationer og indgår ikke i prognosegennemsnittet. TV 2 og AccuWeather indgår ikke som selvstændige prognoser.</p>
     <p class="note">I visninger med historik fremhæves de historiske punkter for den prognose, der i gennemsnit lå nærmest de faktiske værdier. Sammenligningen er vejledende: station og kommune repræsenterer ikke nødvendigvis prognosens sted eller tidsinterval. Gennemsnittets vægte ændres ikke.</p>
     {#each historyErrors as historyError}
@@ -193,12 +193,12 @@
         <li><strong>Yr direkte:</strong> <a href="https://hjelp.yr.no/hc/en-us/articles/206550539-Facts-about-Yr">Yr</a> er Norges meteorologiske instituts vejrtjeneste sammen med NRK.</li>
         <li><strong>MET Norway:</strong> Norges meteorologiske instituts separate punktprognose.</li>
         <li><strong>MET Nordic / Open-Meteo:</strong> En beslægtet model og fallback, men ikke nødvendigvis den samme prognose som Yr.</li>
-        <li><strong>DWD ICON / Open-Meteo:</strong> En vejrmodel fra Tysklands meteorologiske tjeneste, DWD. <a href="https://open-meteo.com/en/docs/dwd-api">Open-Meteo</a> henter og bearbejder modeldata og stiller dem til rådighed via sit API.</li>
+        <li><strong>DWD ICON og AICON / Open-Meteo:</strong> Globale og europæiske ICON-prognoser, ICON-D2 og den maskinlæringsbaserede AICON fra Tysklands meteorologiske tjeneste. <a href="https://open-meteo.com/en/docs/dwd-api">Open-Meteo</a> leverer særskilte modelvarianter; de tælles samlet som én DWD-gruppe i gennemsnittet.</li>
         <li><strong>DMI byvejr:</strong> Byprognosen hentes direkte fra DMI.</li>
         <li><strong>DMI HARMONIE / Open-Meteo:</strong> En supplerende modelprognose, som også bruges, hvis byprognosen ikke kan hentes.</li>
         <li><strong>KNMI HARMONIE / Open-Meteo:</strong> Det nederlandske meteorologiske instituts europæiske HARMONIE-AROME-model. Den er beslægtet med andre HARMONIE-prognoser, men er ikke nødvendigvis den samme modelkørsel.</li>
         <li><strong>Met Office / Open-Meteo:</strong> Den britiske vejrtjenestes globale 10 km-model. Open-Meteo oplyser, at de åbne data er cirka fire timer forsinkede.</li>
-        <li><strong>ECMWF IFS / Open-Meteo:</strong> En global modelprognose fra <a href="https://www.ecmwf.int/">ECMWF</a>, bearbejdet af <a href="https://open-meteo.com/en/docs/ecmwf-api">Open-Meteo</a>, som interpolerer nogle tidspunkter og beregner visse felter. Data er prognoser, ikke målinger.</li>
+        <li><strong>ECMWF IFS / Open-Meteo:</strong> Den globale IFS HRES-prognose og den separate 0,25° Open Data-variant fra <a href="https://www.ecmwf.int/">ECMWF</a>, bearbejdet af <a href="https://open-meteo.com/en/docs/ecmwf-api">Open-Meteo</a>, som interpolerer nogle tidspunkter og beregner visse felter. De tælles samlet som én ECMWF-gruppe.</li>
         <li><strong>Météo-France / Open-Meteo:</strong> <a href="https://open-meteo.com/en/docs/meteofrance-api">ARPEGE og AROME</a> kombineres efter dækning; uden for AROME-området bruges ARPEGE. Open-Meteo interpolerer nogle tidspunkter og beregner visse felter.</li>
         <li><strong>CHMI ALADIN / Open-Meteo:</strong> <a href="https://open-meteo.com/en/docs/chmi-api">CHMI's centraleuropæiske model</a> dækker de danske byer i appen. Den viser kun ALADIN-data, ikke ECMWF-fallback.</li>
         <li><strong>NOAA GFS / Open-Meteo:</strong> <a href="https://open-meteo.com/en/docs/gfs-api">USA's globale GFS-model</a>; Open-Meteo interpolerer nogle af de senere tidspunkter.</li>

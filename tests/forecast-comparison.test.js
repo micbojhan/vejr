@@ -95,27 +95,49 @@ test('kilderne matcher sammenligningsdiagrammet og udelader tomme kilder', () =>
   assert.deepEqual(createForecastSources({
     yrForecast: points, metForecast: points, metModelForecast: points, iconForecast: points,
     dmiForecast: points, dmiModelForecast: points, knmiForecast: points, ukmoForecast: points, ecmwfForecast: points,
-    meteoFranceForecast: points, chmiForecast: points, gfsForecast: points, gemForecast: points, jmaForecast: points
+    ecmwfOpenDataForecast: points, dwdGlobalForecast: points, dwdAiconForecast: points, dwdEuForecast: points,
+    dwdD2Forecast: points, dwdD2RucForecast: points, meteoFranceForecast: points,
+    meteoFranceEuropeForecast: points, meteoFranceWorldForecast: points,
+    chmiForecast: points, gfsForecast: points, gemForecast: points, jmaForecast: points
   }), [
-    { id: 'yr', label: 'Yr', color: '#f285a7', points },
-    { id: 'met', label: 'MET Norway', color: '#68c6ff', points, duplicateOf: ['yr'] },
-    { id: 'met-model', label: 'MET Nordic', color: '#6edcb5', points, duplicateOf: ['yr', 'met'] },
-    { id: 'icon', label: 'DWD ICON', color: '#ffb861', points },
-    { id: 'dmi', label: 'DMI', color: '#b294ff', points },
-    { id: 'dmi-model', label: 'DMI HARMONIE', color: '#e68cff', points, duplicateOf: ['dmi'] },
-    { id: 'knmi', label: 'KNMI HARMONIE', color: '#f0d264', points },
-    { id: 'ukmo', label: 'Met Office', color: '#ff806e', points },
-    { id: 'ecmwf', label: 'ECMWF IFS', color: '#c4f268', points },
-    { id: 'meteofrance', label: 'Météo-France', color: '#51d1cf', points },
-    { id: 'chmi', label: 'CHMI ALADIN', color: '#f5a4ec', points },
-    { id: 'gfs', label: 'NOAA GFS', color: '#8bb9ff', points },
-    { id: 'gem', label: 'Canada GEM', color: '#ffa98f', points },
-    { id: 'jma', label: 'JMA GSM', color: '#d3b9f5', points }
+    { id: 'yr', label: 'Yr', color: '#f285a7', averageGroup: 'met-norway', points },
+    { id: 'met', label: 'MET Norway', color: '#68c6ff', averageGroup: 'met-norway', points, duplicateOf: ['yr'] },
+    { id: 'met-model', label: 'MET Nordic', color: '#6edcb5', averageGroup: 'met-norway', points, duplicateOf: ['yr', 'met'] },
+    { id: 'icon', label: 'DWD ICON Seamless', color: '#ffb861', averageGroup: 'dwd', points },
+    { id: 'dwd-global', label: 'DWD ICON Global', color: '#ff9861', averageGroup: 'dwd', points },
+    { id: 'dwd-aicon', label: 'DWD AICON Global', color: '#ffd166', averageGroup: 'dwd', points },
+    { id: 'dwd-eu', label: 'DWD ICON Europe', color: '#e58dff', averageGroup: 'dwd', points },
+    { id: 'dwd-d2', label: 'DWD ICON-D2', color: '#f08080', averageGroup: 'dwd', points },
+    { id: 'dwd-d2-ruc', label: 'DWD ICON-D2 RUC', color: '#c081d8', averageGroup: 'dwd', points, duplicateOf: ['dwd-d2'] },
+    { id: 'dmi', label: 'DMI', color: '#b294ff', averageGroup: 'uwc-west', points },
+    { id: 'dmi-model', label: 'DMI HARMONIE', color: '#e68cff', averageGroup: 'uwc-west', points, duplicateOf: ['dmi'] },
+    { id: 'knmi', label: 'KNMI HARMONIE', color: '#f0d264', averageGroup: 'uwc-west', points },
+    { id: 'ukmo', label: 'Met Office', color: '#ff806e', averageGroup: 'met-office', points },
+    { id: 'ecmwf', label: 'ECMWF IFS HRES', color: '#c4f268', averageGroup: 'ecmwf', points },
+    { id: 'ecmwf-open-data', label: 'ECMWF IFS Open Data', color: '#9bc34d', averageGroup: 'ecmwf', points },
+    { id: 'meteofrance', label: 'Météo-France Seamless', color: '#51d1cf', averageGroup: 'meteofrance', points },
+    { id: 'meteofrance-europe', label: 'Météo-France ARPEGE Europe', color: '#42a9b5', averageGroup: 'meteofrance', points },
+    { id: 'meteofrance-world', label: 'Météo-France ARPEGE World', color: '#83d7c7', averageGroup: 'meteofrance', points },
+    { id: 'chmi', label: 'CHMI ALADIN', color: '#f5a4ec', averageGroup: 'chmi', points },
+    { id: 'gfs', label: 'NOAA GFS', color: '#8bb9ff', averageGroup: 'noaa', points },
+    { id: 'gem', label: 'Canada GEM', color: '#ffa98f', averageGroup: 'canada', points },
+    { id: 'jma', label: 'JMA GSM', color: '#d3b9f5', averageGroup: 'jma', points }
   ]);
   assert.deepEqual(createForecastSources({ metForecast: [], iconForecast: points }).map(({ id }) => id), ['icon']);
   assert.deepEqual(createForecastSources({ bbcForecast: points }), [
     { id: 'bbc', label: 'BBC Weather', color: '#ffe2a0', points }
   ]);
+});
+
+test('grupperer samme leverandørs modelvarianter til ét gennemsnitsbidrag', () => {
+  const time = '2026-12-19T14:00:00Z';
+  const sources = createForecastSources({
+    dwdGlobalForecast: [{ time, temperature: 2 }],
+    dwdEuForecast: [{ time, temperature: 10 }],
+    ukmoForecast: [{ time, temperature: 14 }]
+  });
+  const [row] = combineForecasts(sources, Date.parse(time));
+  assert.equal(row.average.temperature, 10);
 });
 
 test('valgfri slutning er eksklusiv og standardvinduet er stadig 24 timer', () => {

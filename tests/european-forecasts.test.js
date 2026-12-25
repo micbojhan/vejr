@@ -32,25 +32,46 @@ test('henter modeller og deler vedvarende cache pr. model og by', async (t) => {
     fetchImpl, now: () => now, cache: createDmiSiteCache({ directory: dir, now: () => now })
   });
   const first = client();
-  const [knmi, sameKnmi, ukmo, ecmwf, meteoFrance, chmi] = await Promise.all([
+  const [knmi, sameKnmi, ukmo, ecmwf, ecmwfOpenData, dwdGlobal, dwdAicon, dwdEurope,
+    dwdD2, dwdD2Ruc, meteoFrance, meteoFranceEurope, meteoFranceWorld, chmi] = await Promise.all([
     first.fetchKnmiForecast(cities.aarhus),
     first.fetchKnmiForecast(cities.aarhus),
     first.fetchUkmoForecast(cities.aarhus),
     first.fetchEcmwfForecast(cities.aarhus),
+    first.fetchEcmwfOpenDataForecast(cities.aarhus),
+    first.fetchDwdGlobalForecast(cities.aarhus),
+    first.fetchDwdAiconForecast(cities.aarhus),
+    first.fetchDwdEuropeForecast(cities.aarhus),
+    first.fetchDwdD2Forecast(cities.aarhus),
+    first.fetchDwdD2RucForecast(cities.aarhus),
     first.fetchMeteoFranceForecast(cities.aarhus),
+    first.fetchMeteoFranceEuropeForecast(cities.aarhus),
+    first.fetchMeteoFranceWorldForecast(cities.aarhus),
     first.fetchChmiForecast(cities.aarhus)
   ]);
   assert.deepEqual(knmi, sameKnmi);
   assert.equal(knmi.points[0].precipitation, 0.8);
   assert.equal(ukmo.points[1].precipitation, null);
   assert.equal(ecmwf.points[0].temperature, 3);
+  assert.equal(ecmwfOpenData.points[0].temperature, 3);
+  assert.equal(dwdGlobal.points[0].temperature, 3);
+  assert.equal(dwdAicon.points[0].temperature, 3);
+  assert.equal(dwdEurope.points[0].temperature, 3);
+  assert.equal(dwdD2.points[0].temperature, 3);
+  assert.equal(dwdD2Ruc.points[0].temperature, 3);
   assert.equal(meteoFrance.points[0].temperature, 3);
+  assert.equal(meteoFranceEurope.points[0].temperature, 3);
+  assert.equal(meteoFranceWorld.points[0].temperature, 3);
   assert.equal(chmi.points[0].temperature, 3);
-  assert.deepEqual(urls.map((url) => url.searchParams.get('models')).sort(),
-    ['chmi_aladin_central_europe_2km', 'ecmwf_ifs', 'knmi_harmonie_arome_europe', 'meteofrance_seamless', 'ukmo_global_deterministic_10km']);
-  assert.ok(urls.every((url) => url.searchParams.get('forecast_days') ===
-    (['meteofrance_seamless', 'chmi_aladin_central_europe_2km'].includes(url.searchParams.get('models')) ? '4'
-      : url.searchParams.get('models') === 'ecmwf_ifs' ? '15' : '16')));
+  const forecastDays = {
+    chmi_aladin_central_europe_2km: '4', ecmwf_ifs: '15', ecmwf_ifs025: '15',
+    dwd_icon_global: '8', dwd_aicon_global_native: '8', dwd_icon_eu: '5',
+    dwd_icon_d2: '3', dwd_icon_d2_ruc_native: '2', knmi_harmonie_arome_europe: '16',
+    meteofrance_seamless: '4', meteofrance_arpege_europe: '4', meteofrance_arpege_world: '4',
+    ukmo_global_deterministic_10km: '16'
+  };
+  assert.deepEqual(urls.map((url) => url.searchParams.get('models')).sort(), Object.keys(forecastDays).sort());
+  for (const url of urls) assert.equal(url.searchParams.get('forecast_days'), forecastDays[url.searchParams.get('models')]);
   assert.ok(urls.every((url) => url.searchParams.get('daily').split(',').includes('temperature_2m_max')));
   assert.ok(urls.every((url) => url.searchParams.get('daily').split(',').includes('precipitation_sum')));
   assert.ok(urls.every((url) => url.searchParams.get('latitude') === String(cities.aarhus.lat)));
@@ -59,12 +80,36 @@ test('henter modeller og deler vedvarende cache pr. model og by', async (t) => {
   await client().fetchEcmwfForecast(cities.aarhus);
   await client().fetchMeteoFranceForecast(cities.aarhus);
   await client().fetchChmiForecast(cities.aarhus);
-  assert.equal(urls.length, 5);
+  assert.equal(urls.length, 13);
   await client().fetchKnmiForecast(cities.silkeborg);
-  assert.equal(urls.length, 6);
+  assert.equal(urls.length, 14);
   now++;
   await client().fetchKnmiForecast(cities.aarhus);
-  assert.equal(urls.length, 7);
+  assert.equal(urls.length, 15);
+});
+
+test('AICON accepterer manglende variabler kun når Open-Meteo markerer dem som undefined', async (t) => {
+  const dir = await directory(t);
+  const unsupportedUnits = { ...units, apparent_temperature: 'undefined', cloud_cover: 'undefined' };
+  const unavailableValues = { ...hourly, apparent_temperature: [null, null], cloud_cover: [null, null] };
+  const client = createEuropeanForecasts({
+    fetchImpl: async () => Response.json({ hourly_units: unsupportedUnits, hourly: unavailableValues }),
+    cache: createDmiSiteCache({ directory: dir })
+  });
+  const forecast = await client.fetchDwdAiconForecast(cities.aarhus);
+  assert.equal(forecast.points[0].temperature, 3);
+  assert.equal(forecast.points[0].apparentTemperature, null);
+  assert.equal(forecast.points[0].cloudCover, null);
+
+  const invalidDir = await directory(t);
+  const invalidClient = createEuropeanForecasts({
+    fetchImpl: async () => Response.json({
+      hourly_units: unsupportedUnits,
+      hourly: { ...unavailableValues, cloud_cover: [50, null] }
+    }),
+    cache: createDmiSiteCache({ directory: invalidDir })
+  });
+  await assert.rejects(invalidClient.fetchDwdAiconForecast(cities.aarhus), /uventede enheder/);
 });
 
 test('fejl caches i 30 minutter uden at påvirke den anden model', async (t) => {

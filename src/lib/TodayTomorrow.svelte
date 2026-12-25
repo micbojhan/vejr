@@ -24,10 +24,18 @@
   });
   const difference = (forecast, actual) => Number.isFinite(forecast) && Number.isFinite(actual)
     ? `${forecast - actual > 0 ? '+' : ''}${(forecast - actual).toFixed(1)}` : '–';
+  const averageGroupLabels = {
+    'met-norway': 'MET Norway', dwd: 'DWD', 'uwc-west': 'UWC-West',
+    'met-office': 'Met Office', ecmwf: 'ECMWF', meteofrance: 'Météo-France',
+    chmi: 'CHMI', noaa: 'NOAA', canada: 'Canada', jma: 'JMA'
+  };
   function sourceText(point, key) {
     const contribution = point.contributors?.[key];
     if (!contribution?.count) return '';
-    if (contribution.count > 1) return `gns. ${contribution.count} kilder`;
+    if (contribution.count > 1) return `gns. ${contribution.count} leverandørgrupper`;
+    if (contribution.modelCount > 1) {
+      return `gns. ${contribution.modelCount} modeller fra ${averageGroupLabels[contribution.group] ?? contribution.group}`;
+    }
     return forecastSourceStyles[contribution.source]?.label ??
       sources.find((source) => source.id === contribution.source)?.label ?? contribution.source;
   }

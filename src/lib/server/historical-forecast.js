@@ -1,4 +1,4 @@
-import { combineForecasts, createForecastSources } from '../forecast-comparison.js';
+import { combineForecasts, createForecastSources, forecastAverageContribution } from '../forecast-comparison.js';
 import { forecastHistory } from './forecast-history.js';
 import { forecastTimestamp as timestamp } from './forecast-timestamp.js';
 import { cities } from '../cities.js';
@@ -8,7 +8,11 @@ const sourceKeys = {
   yr: 'yrForecast', met: 'metForecast', 'met-model': 'metModelForecast',
   icon: 'iconForecast', dmi: 'dmiForecast', 'dmi-model': 'dmiModelForecast',
   knmi: 'knmiForecast', ukmo: 'ukmoForecast', ecmwf: 'ecmwfForecast',
-  meteofrance: 'meteoFranceForecast', chmi: 'chmiForecast',
+  'dwd-global': 'dwdGlobalForecast', 'dwd-aicon': 'dwdAiconForecast', 'dwd-eu': 'dwdEuForecast',
+  'dwd-d2': 'dwdD2Forecast', 'dwd-d2-ruc': 'dwdD2RucForecast',
+  'ecmwf-open-data': 'ecmwfOpenDataForecast',
+  meteofrance: 'meteoFranceForecast', 'meteofrance-europe': 'meteoFranceEuropeForecast',
+  'meteofrance-world': 'meteoFranceWorldForecast', chmi: 'chmiForecast',
   gfs: 'gfsForecast', gem: 'gemForecast', jma: 'jmaForecast', bbc: 'bbcForecast'
 };
 const metrics = ['temperature', 'precipitation', 'windSpeed'];
@@ -53,9 +57,10 @@ export async function getHistoricalForecast(city, { now = Date.now(), history = 
     const values = {};
     const used = new Set();
     for (const key of metrics) {
+      const contribution = forecastAverageContribution(sources, row, key);
+      contributors[key] = { count: contribution.count, source: contribution.source };
+      values[key] = contribution.value;
       const available = sources.filter((source) => Number.isFinite(row.values[source.id]?.[key]));
-      contributors[key] = { count: available.length, source: available.length === 1 ? available[0].id : null };
-      values[key] = available.length === 1 ? row.values[available[0].id][key] : row.average[key];
       for (const source of available) used.add(source.id);
     }
     if (!used.size) continue;

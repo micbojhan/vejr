@@ -9,26 +9,36 @@ export const forecastMetrics = [
 ];
 
 export const forecastSourceStyles = {
-  yr: { label: 'Yr', color: '#f285a7' },
-  met: { label: 'MET Norway', color: '#68c6ff' },
-  'met-model': { label: 'MET Nordic', color: '#6edcb5' },
-  icon: { label: 'DWD ICON', color: '#ffb861' },
-  dmi: { label: 'DMI', color: '#b294ff' },
-  'dmi-model': { label: 'DMI HARMONIE', color: '#e68cff' },
-  knmi: { label: 'KNMI HARMONIE', color: '#f0d264' },
-  ukmo: { label: 'Met Office', color: '#ff806e' },
-  ecmwf: { label: 'ECMWF IFS', color: '#c4f268' },
-  meteofrance: { label: 'Météo-France', color: '#51d1cf' },
-  chmi: { label: 'CHMI ALADIN', color: '#f5a4ec' },
-  gfs: { label: 'NOAA GFS', color: '#8bb9ff' },
-  gem: { label: 'Canada GEM', color: '#ffa98f' },
-  jma: { label: 'JMA GSM', color: '#d3b9f5' },
+  yr: { label: 'Yr', color: '#f285a7', averageGroup: 'met-norway' },
+  met: { label: 'MET Norway', color: '#68c6ff', averageGroup: 'met-norway' },
+  'met-model': { label: 'MET Nordic', color: '#6edcb5', averageGroup: 'met-norway' },
+  icon: { label: 'DWD ICON Seamless', color: '#ffb861', averageGroup: 'dwd' },
+  'dwd-global': { label: 'DWD ICON Global', color: '#ff9861', averageGroup: 'dwd' },
+  'dwd-aicon': { label: 'DWD AICON Global', color: '#ffd166', averageGroup: 'dwd' },
+  'dwd-eu': { label: 'DWD ICON Europe', color: '#e58dff', averageGroup: 'dwd' },
+  'dwd-d2': { label: 'DWD ICON-D2', color: '#f08080', averageGroup: 'dwd' },
+  'dwd-d2-ruc': { label: 'DWD ICON-D2 RUC', color: '#c081d8', averageGroup: 'dwd' },
+  dmi: { label: 'DMI', color: '#b294ff', averageGroup: 'uwc-west' },
+  'dmi-model': { label: 'DMI HARMONIE', color: '#e68cff', averageGroup: 'uwc-west' },
+  knmi: { label: 'KNMI HARMONIE', color: '#f0d264', averageGroup: 'uwc-west' },
+  ukmo: { label: 'Met Office', color: '#ff806e', averageGroup: 'met-office' },
+  ecmwf: { label: 'ECMWF IFS HRES', color: '#c4f268', averageGroup: 'ecmwf' },
+  'ecmwf-open-data': { label: 'ECMWF IFS Open Data', color: '#9bc34d', averageGroup: 'ecmwf' },
+  meteofrance: { label: 'Météo-France Seamless', color: '#51d1cf', averageGroup: 'meteofrance' },
+  'meteofrance-europe': { label: 'Météo-France ARPEGE Europe', color: '#42a9b5', averageGroup: 'meteofrance' },
+  'meteofrance-world': { label: 'Météo-France ARPEGE World', color: '#83d7c7', averageGroup: 'meteofrance' },
+  chmi: { label: 'CHMI ALADIN', color: '#f5a4ec', averageGroup: 'chmi' },
+  gfs: { label: 'NOAA GFS', color: '#8bb9ff', averageGroup: 'noaa' },
+  gem: { label: 'Canada GEM', color: '#ffa98f', averageGroup: 'canada' },
+  jma: { label: 'JMA GSM', color: '#d3b9f5', averageGroup: 'jma' },
   bbc: { label: 'BBC Weather', color: '#ffe2a0' }
 };
 
 export function createForecastSources({
   yrForecast, metForecast, metModelForecast, iconForecast,
   dmiForecast, dmiModelForecast, knmiForecast, ukmoForecast, ecmwfForecast, meteoFranceForecast, chmiForecast,
+  dwdGlobalForecast, dwdAiconForecast, dwdEuForecast, dwdD2Forecast, dwdD2RucForecast,
+  ecmwfOpenDataForecast, meteoFranceEuropeForecast, meteoFranceWorldForecast,
   gfsForecast, gemForecast, jmaForecast, bbcForecast
 } = {}) {
   return [
@@ -36,12 +46,20 @@ export function createForecastSources({
     ...(metForecast?.length ? [{ id: 'met', ...forecastSourceStyles.met, points: metForecast, duplicateOf: ['yr'] }] : []),
     ...(metModelForecast?.length ? [{ id: 'met-model', ...forecastSourceStyles['met-model'], points: metModelForecast, duplicateOf: ['yr', 'met'] }] : []),
     ...(iconForecast?.length ? [{ id: 'icon', ...forecastSourceStyles.icon, points: iconForecast }] : []),
+    ...(dwdGlobalForecast?.length ? [{ id: 'dwd-global', ...forecastSourceStyles['dwd-global'], points: dwdGlobalForecast }] : []),
+    ...(dwdAiconForecast?.length ? [{ id: 'dwd-aicon', ...forecastSourceStyles['dwd-aicon'], points: dwdAiconForecast }] : []),
+    ...(dwdEuForecast?.length ? [{ id: 'dwd-eu', ...forecastSourceStyles['dwd-eu'], points: dwdEuForecast }] : []),
+    ...(dwdD2Forecast?.length ? [{ id: 'dwd-d2', ...forecastSourceStyles['dwd-d2'], points: dwdD2Forecast }] : []),
+    ...(dwdD2RucForecast?.length ? [{ id: 'dwd-d2-ruc', ...forecastSourceStyles['dwd-d2-ruc'], points: dwdD2RucForecast, duplicateOf: ['dwd-d2'] }] : []),
     ...(dmiForecast?.length ? [{ id: 'dmi', ...forecastSourceStyles.dmi, points: dmiForecast }] : []),
     ...(dmiModelForecast?.length ? [{ id: 'dmi-model', ...forecastSourceStyles['dmi-model'], points: dmiModelForecast, duplicateOf: ['dmi'] }] : []),
     ...(knmiForecast?.length ? [{ id: 'knmi', ...forecastSourceStyles.knmi, points: knmiForecast }] : []),
     ...(ukmoForecast?.length ? [{ id: 'ukmo', ...forecastSourceStyles.ukmo, points: ukmoForecast }] : []),
     ...(ecmwfForecast?.length ? [{ id: 'ecmwf', ...forecastSourceStyles.ecmwf, points: ecmwfForecast }] : []),
+    ...(ecmwfOpenDataForecast?.length ? [{ id: 'ecmwf-open-data', ...forecastSourceStyles['ecmwf-open-data'], points: ecmwfOpenDataForecast }] : []),
     ...(meteoFranceForecast?.length ? [{ id: 'meteofrance', ...forecastSourceStyles.meteofrance, points: meteoFranceForecast }] : []),
+    ...(meteoFranceEuropeForecast?.length ? [{ id: 'meteofrance-europe', ...forecastSourceStyles['meteofrance-europe'], points: meteoFranceEuropeForecast }] : []),
+    ...(meteoFranceWorldForecast?.length ? [{ id: 'meteofrance-world', ...forecastSourceStyles['meteofrance-world'], points: meteoFranceWorldForecast }] : []),
     ...(chmiForecast?.length ? [{ id: 'chmi', ...forecastSourceStyles.chmi, points: chmiForecast }] : []),
     ...(gfsForecast?.length ? [{ id: 'gfs', ...forecastSourceStyles.gfs, points: gfsForecast }] : []),
     ...(gemForecast?.length ? [{ id: 'gem', ...forecastSourceStyles.gem, points: gemForecast }] : []),
@@ -54,6 +72,7 @@ export function combineForecasts(sources, now = Date.now(), end = Math.floor(now
   const sourcePoints = sources.map((source) => ({
     id: source.id,
     duplicateOf: source.duplicateOf ?? [],
+    averageGroup: source.averageGroup ?? source.id,
     includeInAverage: source.includeInAverage !== false,
     points: new Map(source.points.flatMap((point) => {
       const time = Date.parse(point.time);
@@ -78,14 +97,51 @@ export function combineForecasts(sources, now = Date.now(), end = Math.floor(now
           values[source.id][key] = null;
         }
       }
-      const numbers = sourcePoints
-        .filter((source) => source.includeInAverage)
-        .map((source) => values[source.id]?.[key])
-        .filter((value) => Number.isFinite(value));
-      average[key] = numbers.length >= 2 ? numbers.reduce((sum, value) => sum + value, 0) / numbers.length : null;
+      const groups = new Map();
+      for (const source of sourcePoints) {
+        const value = values[source.id]?.[key];
+        if (!source.includeInAverage || !Number.isFinite(value)) continue;
+        const group = groups.get(source.averageGroup) ?? [];
+        group.push(value);
+        groups.set(source.averageGroup, group);
+      }
+      const groupMeans = [...groups.values()].map((numbers) =>
+        numbers.reduce((sum, value) => sum + value, 0) / numbers.length);
+      average[key] = groupMeans.length >= 2
+        ? groupMeans.reduce((sum, value) => sum + value, 0) / groupMeans.length
+        : null;
     }
     return { time: new Date(time).toISOString(), values, average };
   });
+}
+
+export function forecastAverageContribution(sources, row, metric) {
+  const groups = new Map();
+  for (const source of sources) {
+    const value = row.values[source.id]?.[metric];
+    if (source.includeInAverage === false || !Number.isFinite(value)) continue;
+    const group = source.averageGroup ?? source.id;
+    const models = groups.get(group) ?? [];
+    models.push({ id: source.id, value });
+    groups.set(group, models);
+  }
+  const entries = [...groups.entries()];
+  if (!entries.length) return { count: 0, modelCount: 0, source: null, value: null, group: null };
+  if (entries.length > 1) return {
+    count: entries.length,
+    modelCount: entries.reduce((sum, [, models]) => sum + models.length, 0),
+    source: null,
+    value: row.average[metric],
+    group: null
+  };
+  const [group, models] = entries[0];
+  return {
+    count: 1,
+    modelCount: models.length,
+    source: models[0].id,
+    value: models.reduce((sum, model) => sum + model.value, 0) / models.length,
+    group
+  };
 }
 
 export function compareHistoricalForecasts(rows, sources, metric, now) {

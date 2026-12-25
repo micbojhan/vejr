@@ -1,12 +1,12 @@
 import { json } from '@sveltejs/kit';
-import { getCity } from '../../../lib/cities.js';
+import { getCity, hasDmiSiteCoverage } from '../../../lib/cities.js';
 import { getDmiSite } from '../../../lib/server/dmi-site.js';
 import { historyWarning, recordHistory } from '../../../lib/server/history-recording.js';
 
 export async function GET({ url }) {
   const city = getCity(url.searchParams);
   if (!city) return json({ error: 'Unknown city' }, { status: 400, headers: { 'Cache-Control': 'no-store' } });
-  if (city.coverage?.dmi === false) {
+  if (!hasDmiSiteCoverage(city)) {
     return json({ error: 'DMI-data er ikke tilgængelige for denne by.' }, { status: 400, headers: { 'Cache-Control': 'no-store' } });
   }
   const result = await getDmiSite(city.id);

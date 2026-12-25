@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
-import { cities, getCity } from '../src/lib/cities.js';
+import { cities, getCity, hasDmiSiteCoverage } from '../src/lib/cities.js';
 import { load } from '../src/routes/+page.server.js';
 import { forecastHistory } from '../src/lib/server/forecast-history.js';
 import { rawWeatherHistory } from '../src/lib/server/raw-weather-history.js';
@@ -47,6 +47,10 @@ test('byvalg har en standard og afviser ukendte eller gentagne værdier', async 
   assert.equal(load(event('?city=hurghada')).city, cities.hurghada);
   assert.equal(load(event('?city=hurghada')).station, undefined);
   assert.equal(load(event('?city=hurghada')).climate, null);
+  assert.equal(hasDmiSiteCoverage(cities.hurghada), true);
+  assert.equal(cities.hurghada.coverage.dmi, false);
+  assert.equal(hasDmiSiteCoverage({ coverage: { dmi: false } }), false);
+  assert.equal(hasDmiSiteCoverage({ coverage: { dmi: true, dmiSite: false } }), false);
   assert.throws(() => load(event('?city=hurghada&station=06072')), (error) => error.status === 404);
   assert.throws(() => load(event('?city=unknown')), (error) => error.status === 404);
   for (const get of [weather, longForecast, iconForecast, dmiForecast, globalForecasts]) {
@@ -56,7 +60,7 @@ test('byvalg har en standard og afviser ukendte eller gentagne værdier', async 
   }
 });
 
-test('Hurghada afviser regionale kilder og henter globale modeller fra arkivet', async (t) => {
+test('Hurghada bruger DMI- og Yr-stedprognoser, afviser regionale modeller og henter globale modeller', async (t) => {
   const previousEnv = process.env.NODE_ENV;
   process.env.NODE_ENV = 'development';
   t.after(() => {
@@ -64,7 +68,28 @@ test('Hurghada afviser regionale kilder og henter globale modeller fra arkivet',
     else process.env.NODE_ENV = previousEnv;
   });
   const fetch = t.mock.method(globalThis, 'fetch', async () => { throw new Error('Uventet netværkskald'); });
-  const latest = t.mock.method(rawWeatherHistory, 'latest', async () => ({
+  const latest = t.mock.method(rawWeatherHistory, 'latest', async ({ source, resource }) => {
+    if (source === 'dmi-site') {
+      const payloads = {
+        forecast: {
+          id: '361291', timezone: 'Africa/Cairo',
+          timeserie: [{ localTimeIso: '2026-12-19T14:00:00+02:00', temp: 25, windSpeed: 3 }]
+        },
+        location: {
+          regionalForecast: {
+            area: 'Hurghada', headline: 'Solrigt', date: '2026-12-19',
+            valid: '2026-12-19', weatherForecast: 'Solrigt og tørt'
+          },
+          sun: []
+        },
+        warnings: { warnings: [] }
+      };
+      return {
+        payloadJson: JSON.stringify(payloads[resource]),
+        fetchedAt: '2026-12-19T12:00:00Z'
+      };
+    }
+    return ({
     payloadJson: JSON.stringify({
       hourly: {
         time: [1797688800], temperature_2m: [25], apparent_temperature: [25],
@@ -77,9 +102,10 @@ test('Hurghada afviser regionale kilder og henter globale modeller fra arkivet',
       }
     }),
     fetchedAt: '2026-12-19T12:00:00Z'
-  }));
+    });
+  });
   const request = event('?city=hurghada');
-  for (const get of [dmiSite, dmiForecast, metModel, rainAlert]) {
+  for (const get of [dmiForecast, metModel, rainAlert]) {
     const response = await get(request);
     assert.equal(response.status, 400);
     assert.equal(response.headers.get('cache-control'), 'no-store');
@@ -87,18 +113,38 @@ test('Hurghada afviser regionale kilder og henter globale modeller fra arkivet',
   }
   assert.equal(latest.mock.callCount(), 0);
 
+  const dmiResponse = await dmiSite(request);
+  assert.equal(dmiResponse.status, 200);
+  const dmiData = await dmiResponse.json();
+  assert.equal(dmiData.forecast.data.points[0].temperature, 25);
+  assert.equal(dmiData.location.data.regionalForecast.area, 'Hurghada');
+  assert.equal(latest.mock.callCount(), 3);
+
   const response = await europeanForecasts(request);
   assert.equal(response.status, 200);
   const data = await response.json();
   assert.match(data.knmi.unavailable, /dækker ikke/);
   assert.equal(data.ukmo.data.points[0].temperature, 25);
   assert.equal(data.ecmwf.data.points[0].temperature, 25);
+  assert.equal(data.ecmwfOpenData.data.points[0].temperature, 25);
+  assert.equal(data.dwdGlobal.data.points[0].temperature, 25);
+  assert.equal(data.dwdAicon.data.points[0].temperature, 25);
+  assert.equal(data.dwdEurope.unavailable.includes('dækker ikke'), true);
+  assert.equal(data.dwdD2.unavailable.includes('dækker ikke'), true);
   assert.equal(data.meteofrance.data.points[0].temperature, 25);
+  assert.equal(data.meteofranceWorld.data.points[0].temperature, 25);
+  assert.equal(data.meteofranceEurope.unavailable.includes('dækker ikke'), true);
   assert.match(data.chmi.unavailable, /dækker ikke/);
   assert.equal(data.ecmwf.data.retrievedAt, '2026-12-19T12:00:00Z');
-  assert.equal(latest.mock.callCount(), 3);
-  assert.deepEqual(latest.mock.calls.map((call) => call.arguments[0]).sort((a, b) => a.resource.localeCompare(b.resource)), [
+  const modelArchives = latest.mock.calls.map((call) => call.arguments[0])
+    .filter(({ source }) => source === 'open-meteo');
+  assert.equal(modelArchives.length, 7);
+  assert.deepEqual(modelArchives.sort((a, b) => a.resource.localeCompare(b.resource)), [
+    { source: 'open-meteo', resource: 'forecast-dwd_aicon_global_native', city: 'hurghada' },
+    { source: 'open-meteo', resource: 'forecast-dwd_icon_global', city: 'hurghada' },
     { source: 'open-meteo', resource: 'forecast-ecmwf_ifs', city: 'hurghada' },
+    { source: 'open-meteo', resource: 'forecast-ecmwf_ifs025', city: 'hurghada' },
+    { source: 'open-meteo', resource: 'forecast-meteofrance_arpege_world', city: 'hurghada' },
     { source: 'open-meteo', resource: 'forecast-meteofrance_seamless', city: 'hurghada' },
     { source: 'open-meteo', resource: 'forecast-ukmo_global_deterministic_10km', city: 'hurghada' }
   ]);
@@ -108,8 +154,8 @@ test('Hurghada afviser regionale kilder og henter globale modeller fra arkivet',
     assert.equal(globalData[source].data.points[0].temperature, 25);
     assert.equal(globalData[source].data.retrievedAt, '2026-12-19T12:00:00Z');
   }
-  assert.equal(latest.mock.callCount(), 6);
-  assert.deepEqual(latest.mock.calls.slice(3).map((call) => call.arguments[0].resource).sort(),
+  assert.equal(latest.mock.callCount(), 13);
+  assert.deepEqual(latest.mock.calls.slice(10).map((call) => call.arguments[0].resource).sort(),
     ['forecast-cmc_gem_seamless', 'forecast-jma_seamless', 'forecast-ncep_gfs_seamless']);
   assert.equal(fetch.mock.callCount(), 0);
 });

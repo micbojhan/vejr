@@ -45,10 +45,13 @@ test('forecast uses comparison averages and duplicate rules, and labels single c
     precipitation: comparison.average.precipitation, windSpeed: 4, cloudCover: 50,
     humidity: 0, pressure: 1005, precipitationProbability: 25, windGust: 0, kind: 'forecast',
     contributors: {
-      temperature: { count: 3, source: null }, apparentTemperature: { count: 1, source: 'met-model' },
-      precipitation: { count: 3, source: null }, windSpeed: { count: 2, source: null },
-      cloudCover: { count: 1, source: 'icon' }, humidity: { count: 1, source: 'yr' },
-      pressure: { count: 2, source: null }
+      temperature: { count: 3, modelCount: 3, source: null, value: comparison.average.temperature, group: null },
+      apparentTemperature: { count: 1, modelCount: 1, source: 'met-model', value: -2, group: 'met-norway' },
+      precipitation: { count: 2, modelCount: 3, source: null, value: 1.25, group: null },
+      windSpeed: { count: 2, modelCount: 2, source: null, value: 4, group: null },
+      cloudCover: { count: 1, modelCount: 1, source: 'icon', value: 50, group: 'dwd' },
+      humidity: { count: 1, modelCount: 1, source: 'yr', value: 0, group: 'met-norway' },
+      pressure: { count: 2, modelCount: 2, source: null, value: 1005, group: null }
     }
   });
 });
@@ -61,9 +64,13 @@ test('missing forecast fields remain null and MET-only fields never fall back to
   ];
   const [row] = buildHourlyOverview(sources, undefined, Date.parse(time)).forecast;
   assert.equal(row.temperature, 2);
-  assert.deepEqual(row.contributors.temperature, { count: 2, source: null });
+  assert.deepEqual(row.contributors.temperature, {
+    count: 2, modelCount: 2, source: null, value: 2, group: null
+  });
   assert.equal(row.precipitation, null);
-  assert.deepEqual(row.contributors.precipitation, { count: 0, source: null });
+  assert.deepEqual(row.contributors.precipitation, {
+    count: 0, modelCount: 0, source: null, value: null, group: null
+  });
   assert.equal(row.windGust, null);
   assert.equal(row.precipitationProbability, null);
   assert.deepEqual(buildHourlyOverview([], null, Date.parse(time)), { actual: [], forecast: [] });

@@ -1,4 +1,4 @@
-import { combineForecasts, forecastMetrics } from './forecast-comparison.js';
+import { combineForecasts, forecastAverageContribution, forecastMetrics } from './forecast-comparison.js';
 import { selectTodayTomorrow } from './today-tomorrow.js';
 
 export function buildHourlyOverview(sources, climate, now = Date.now(), timeZone = 'Europe/Copenhagen') {
@@ -9,9 +9,8 @@ export function buildHourlyOverview(sources, climate, now = Date.now(), timeZone
     const contributors = {};
     const metrics = {};
     for (const { key } of forecastMetrics) {
-      const available = sources.filter((source) => Number.isFinite(row.values[source.id]?.[key]));
-      contributors[key] = { count: available.length, source: available.length === 1 ? available[0].id : null };
-      metrics[key] = available.length === 1 ? row.values[available[0].id][key] : row.average[key];
+      contributors[key] = forecastAverageContribution(sources, row, key);
+      metrics[key] = contributors[key].value;
     }
     const met = row.values.met;
     return {
