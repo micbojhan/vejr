@@ -1,5 +1,6 @@
 <script>
   import { onMount } from 'svelte';
+  import { reportWeatherErrors } from './weather-errors.svelte.js';
   import 'leaflet/dist/leaflet.css';
 
   let { locations = [] } = $props();
@@ -33,6 +34,11 @@
   let destroyed = false;
   let indexController;
   let observationController;
+  reportWeatherErrors('bbc-maps', () => [
+    error && `BBC-kort: ${error}`,
+    tileError && 'BBC-kort: Nogle kortfliser er ikke tilgængelige.',
+    observationsError && `BBC-observationer: ${observationsError}`
+  ]);
   let indexTimer;
 
   const selectedProduct = $derived(products.find((product) => product.id === selectedProductId));

@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { cities } from './cities.js';
   import { DMI_ANIMATION_INTERVAL_MS, preloadSatelliteFrames, satellitePosition, validSatelliteFrames } from './satellite-player.js';
+  import { reportWeatherErrors } from './weather-errors.svelte.js';
 
   let { city } = $props();
   const layers = [
@@ -31,6 +32,11 @@
   let destroyed = false;
   let frame = $derived(frames[index]);
   let selectedPosition = $derived(satellitePosition(city));
+  reportWeatherErrors('satellite', () => [
+    error && `DMI satellit: ${error}`,
+    imageError && 'DMI satellit: Billedet kunne ikke vises.',
+    failed && `DMI satellit: ${failed} billeder kunne ikke indlæses.`
+  ]);
 
   function displayTime(value) {
     return new Date(value).toLocaleString('da-DK', {

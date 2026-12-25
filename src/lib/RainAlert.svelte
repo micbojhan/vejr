@@ -1,5 +1,6 @@
 <script>
   import { onMount } from 'svelte';
+  import { reportWeatherErrors } from './weather-errors.svelte.js';
 
   let forecast = $state(null);
   let error = $state(null);
@@ -8,6 +9,10 @@
   let notificationError = $state(null);
   let notified = false;
   let pending = false;
+  reportWeatherErrors('rain-alert', () => [
+    error && `Regnvarsel: ${error}`,
+    notificationError && `Regnvarsel: ${notificationError}`
+  ]);
 
   const time = (value) => new Date(value).toLocaleTimeString('da-DK', {
     timeZone: 'Europe/Copenhagen', hour: '2-digit', minute: '2-digit'

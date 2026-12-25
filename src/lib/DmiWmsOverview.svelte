@@ -4,6 +4,7 @@
   import outlines from './dmi-map-outlines.json';
   import { dmiWmsLayers } from './dmi-wms-layers.js';
   import { DMI_ANIMATION_INTERVAL_MS, preloadSatelliteFrames, satellitePosition } from './satellite-player.js';
+  import { reportWeatherErrors } from './weather-errors.svelte.js';
 
   let { city } = $props();
   const markers = Object.values(cities).filter((item) => item.coverage?.dmi !== false)
@@ -28,6 +29,12 @@
   let destroyed = false;
   let frame = $derived(frames[index]);
   let selectedPosition = $derived(satellitePosition(city));
+  reportWeatherErrors('dmi-wms', () => [
+    error && `DMI-kort: ${error}`,
+    imageError && 'DMI-kort: Billedet kunne ikke vises.',
+    failed && `DMI-kort: ${failed} billeder kunne ikke indlæses.`,
+    background === 'osm' && osmError && "DMI-kort: Baggrundskortet er ikke tilgængeligt i arkivet."
+  ]);
 
   function displayTime(value) {
     return new Date(value).toLocaleString('da-DK', {

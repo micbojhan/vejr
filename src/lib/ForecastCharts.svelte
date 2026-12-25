@@ -93,9 +93,21 @@
     const combined = combineForecasts(selectedSources, now, domain.end, domain.start);
     return combined;
   });
+  const bbcMetrics = [
+    { key: 'windGust', label: 'BBC vindstød', unit: 'm/s', bbcOnly: true },
+    { key: 'precipitationProbability', label: 'BBC nedbørsrisiko', unit: '%', bbcOnly: true }
+  ];
+  let bbcSources = $derived((hasHistory ? graphSources : futureSources).filter((source) => source.id === 'bbc')
+    .map((source) => ({
+      ...source,
+      points: [...source.points, ...(availableSources.find((item) => item.id === 'bbc')?.points ?? [])
+        .filter((point) => Date.parse(point.time) >= Math.floor(now / 3_600_000) * 3_600_000 && Date.parse(point.time) < now)]
+    })));
+  let bbcRows = $derived(combineForecasts(bbcSources, now, domain.end, domain.start));
   let sources = $derived(selectedSources.filter((source) => rows.some((row) =>
     forecastMetrics.some(({ key }) => Number.isFinite(row.values[source.id]?.[key]))
-  )));
+  ) || (source.id === 'bbc' && bbcRows.some((row) =>
+    bbcMetrics.some(({ key }) => Number.isFinite(row.values.bbc?.[key]))))));
   let activeHighlights = $derived(highlightedSources.filter((id) => sources.some((source) => source.id === id)));
   let visibleHighlights = $derived(hoveredSource && sources.some((source) => source.id === hoveredSource)
     ? [hoveredSource] : activeHighlights);
@@ -109,17 +121,6 @@
       ? highlightedSources.filter((sourceId) => sourceId !== id)
       : [...highlightedSources, id];
   }
-  const bbcMetrics = [
-    { key: 'windGust', label: 'BBC vindstød', unit: 'm/s', bbcOnly: true },
-    { key: 'precipitationProbability', label: 'BBC nedbørsrisiko', unit: '%', bbcOnly: true }
-  ];
-  let bbcSources = $derived((hasHistory ? graphSources : futureSources).filter((source) => source.id === 'bbc')
-    .map((source) => ({
-      ...source,
-      points: [...source.points, ...(availableSources.find((item) => item.id === 'bbc')?.points ?? [])
-        .filter((point) => Date.parse(point.time) >= Math.floor(now / 3_600_000) * 3_600_000 && Date.parse(point.time) < now)]
-    })));
-  let bbcRows = $derived(combineForecasts(bbcSources, now, domain.end, domain.start));
   let charts = $derived([...forecastMetrics, ...bbcMetrics].map((metric) => {
     const chartSources = metric.bbcOnly ? bbcSources : sources;
     const chartRows = metric.bbcOnly ? bbcRows : rows;
@@ -235,7 +236,7 @@
     {#if (['21', 'week2', 'week3'].includes(selectedPeriod) || calendarWeekIndex >= 0) && !ensembleLoading && !ensembleRanges.some((range) => range.mean !== null)}
       <p class="notice" role="status">NOAA GEFS-temperaturspredning er ikke tilgængelig for de viste tidspunkter.</p>
     {/if}
-    {#if rows.length === 0 || (buckets && !sources.length)}
+    {#if (rows.length === 0 && bbcRows.length === 0) || (buckets && !sources.length)}
       <p role="status">Ingen prognosepunkter til grafen endnu.</p>
       {#if buckets && selectedPeriod !== 'threeDays'}
         <p class="note">Dage i perioden: {buckets.map((bucket) => calendarLabel(bucket.date)).join(' · ')}</p>
@@ -494,27 +495,29 @@
       {#if !city.bbcId}<p class="note">BBC Weather er endnu ikke verificeret for {city.name}.</p>{/if}
     </details>
 
-    {#each charts as chart (chart.key)}
-      {#if chart.graph && !chart.bbcOnly && (hasHistory || chart.key === 'precipitation')}
-        <h3>{chart.label}</h3>
-              <details class="chart-details">
-                <summary>Reference og datagrundlag</summary>
-                {#if hasHistory}
-                  {#each (actualHistory?.sources ?? []) as source (source.id)}
-                    <p class="note">{source.label}: {actualAge(source, chart.key)}.</p>
-                  {/each}
-                {/if}
-                {#if chart.key === 'precipitation'}
-                  <p class="note">Nedbør sammenlignes for afsluttede timer. Stationsmålinger kan forekomme med kortere mellemrum end de øvrige serier.</p>
-                {/if}
-                {#if chart.comparison}
-                  <p class="note">Tættest på {chart.comparison.reference.label}: {chart.comparison.winners.map(({ source }) => source.label).join(', ')}.
-                    Gennemsnitlig absolut afvigelse {chart.comparison.winners[0].error.toFixed(2)} {chart.unit} over {chart.comparison.count} fælles timer.
-                    Gul markering viser de sammenlignede punkter; overlappende kilder kan dele en linje.</p>
-                {/if}
-              </details>
-      {/if}
-    {/each}
+    {#if charts.some((chart) => chart.graph && !chart.bbcOnly && (hasHistory || chart.key === 'precipitation'))}
+      <details class="chart-details">
+        <summary>Reference og datagrundlag</summary>
+        {#each charts as chart (chart.key)}
+          {#if chart.graph && !chart.bbcOnly && (hasHistory || chart.key === 'precipitation')}
+            <h3>{chart.label}</h3>
+            {#if hasHistory}
+              {#each (actualHistory?.sources ?? []) as source (source.id)}
+                <p class="note">{source.label}: {actualAge(source, chart.key)}.</p>
+              {/each}
+            {/if}
+            {#if chart.key === 'precipitation'}
+              <p class="note">Nedbør sammenlignes for afsluttede timer. Stationsmålinger kan forekomme med kortere mellemrum end de øvrige serier.</p>
+            {/if}
+            {#if chart.comparison}
+              <p class="note">Tættest på {chart.comparison.reference.label}: {chart.comparison.winners.map(({ source }) => source.label).join(', ')}.
+                Gennemsnitlig absolut afvigelse {chart.comparison.winners[0].error.toFixed(2)} {chart.unit} over {chart.comparison.count} fælles timer.
+                Gul markering viser de sammenlignede punkter; overlappende kilder kan dele en linje.</p>
+            {/if}
+          {/if}
+        {/each}
+      </details>
+    {/if}
 {/snippet}
 {#snippet comparisonErrors()}
     {#if hasPendingLoads || hasFetchErrors}

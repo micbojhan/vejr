@@ -1,5 +1,5 @@
 <script>
-  import { onMount } from 'svelte';
+  import { onMount, setContext } from 'svelte';
   import { dev } from '$app/environment';
   import BbcMaps from '../lib/BbcMaps.svelte';
   import CollectionStatus from '../lib/CollectionStatus.svelte';
@@ -18,8 +18,11 @@
   import YrOverview from '../lib/YrOverview.svelte';
   import { createForecastSources } from '../lib/forecast-comparison.js';
   import { EXTENDED_GRAPH_HISTORY_HOURS, LONG_GRAPH_HISTORY_HOURS } from '../lib/graph-history-range.js';
+  import { weatherErrorsContext } from '../lib/weather-errors.svelte.js';
 
   let { data } = $props();
+  let localErrors = $state({});
+  setContext(weatherErrorsContext, localErrors);
   let city = $derived(data.city);
   let station = $derived(data.station);
   let selectedStation = $derived(data.selectedStation);
@@ -761,6 +764,16 @@
       <p role="status">Den gemte BBC-prognose indeholder ingen aktuelle eller fremtidige tidspunkter.</p>
     {/if}
     {#if failedMaps.length}<p role="status">DMI-klimakort kunne ikke hentes: {failedMaps.join(', ')}.</p>{/if}
+    {#if dmiSite?.location?.error}<p role="status">DMI regionaludsigt: {dmiSite.location.error}</p>{/if}
+    {#if dmiSite?.warnings?.error}<p role="status">DMI varsler: {dmiSite.warnings.error}</p>{/if}
+    {#if dmiSite?.seaLevel?.error}<p role="status">DMI vandstand: {dmiSite.seaLevel.error}</p>{/if}
+    {#if dmiSite?.seaLevel?.data?.observations?.error}<p role="status">DMI vandstandsmålinger: {dmiSite.seaLevel.data.observations.error}</p>{/if}
+    {#if dmiSite?.seaLevel?.data?.forecast?.error}<p role="status">DMI vandstandsprognose: {dmiSite.seaLevel.data.forecast.error}</p>{/if}
+    {#if yrSite?.warnings?.error}<p role="status">Yr varsler: {yrSite.warnings.error}</p>{/if}
+    {#if yrSite?.celestial?.error}<p role="status">Yr sol og måne: {yrSite.celestial.error}</p>{/if}
+    {#each Object.values(localErrors).flat() as localError}
+      <p role="status">{localError}</p>
+    {/each}
   </section>
 </main>
   {/snippet}
@@ -796,13 +809,7 @@
   .metric small, .observation-time, .source-note { color: var(--muted); font-size: .8rem; }
   .observation-time { margin: .4rem 0 1rem; }
   .source-note { margin: 1rem 0 0; }
-  .forecast { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(145px, 1fr); gap: .75rem; overflow-x: auto; padding-bottom: .25rem; }
   .chart-note { margin: 0 0 .6rem; color: var(--muted); font-size: .8rem; }
-  .forecast-item { min-width: 110px; padding: .75rem; border-radius: 10px; background: var(--panel-2); text-align: center; }
-  .forecast-item time { display: block; color: var(--muted); font-size: .8rem; }
-  .forecast-item strong { display: block; margin: .3rem 0; font-size: 1.25rem; }
-  .forecast-item span { display: block; color: var(--muted); font-size: .8rem; }
-  .forecast:focus-visible { outline: 2px solid #a9d8ff; outline-offset: 3px; }
   .weather-image { display: block; width: 100%; min-height: 240px; object-fit: contain; background: #edf4f7; }
   .bottom-box { margin-top: 1.25rem; padding: 1rem; border: 1px solid var(--border); border-radius: 14px; background: var(--panel); }
   .bottom-box h2 { margin: 0 0 .75rem; }

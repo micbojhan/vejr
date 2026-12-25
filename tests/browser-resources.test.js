@@ -127,6 +127,13 @@ test('BBC wind gust and precipitation probability remain source-specific graphs'
     }
     assert.match(body, /Risiko er ikke en nedbørsmængde/);
   }
+  const bbcOnly = await renderComponent('../src/lib/ForecastCharts.svelte', false, {
+    city: cities.aarhus, sources: [{
+      id: 'bbc', label: 'BBC Weather', color: '#fff', includeInAverage: false,
+      points: [{ time: '2026-12-19T10:00:00Z', precipitationProbability: 42 }]
+    }]
+  });
+  assert.match(bbcOnly, /BBC Weather:[^<]*42\.0/);
 });
 
 test('DMI map image player renders archive status without contacting DMI in the browser', async () => {

@@ -20,6 +20,7 @@
 <script>
   import { onMount } from 'svelte';
   import { DMI_ANIMATION_INTERVAL_MS, preloadSatelliteFrames } from './satellite-player.js';
+  import { reportWeatherErrors } from './weather-errors.svelte.js';
   import 'leaflet/dist/leaflet.css';
 
   let { city } = $props();
@@ -52,6 +53,16 @@
   let pending = false;
   let initializing = false;
   let destroyed = false;
+  reportWeatherErrors('radar', () => [
+    error && `Radar: ${error}`,
+    radarTileError && 'Radar: Nogle radarbilleder kunne ikke hentes.',
+    coverageError && 'Radar: Dækningslaget kunne ikke hentes.',
+    baseMapError && 'Radar: Baggrundskortet kunne ikke hentes.',
+    dmiFramesError && `DMI-radar: Tidslinjen kunne ikke hentes: ${dmiFramesError}`,
+    dmiFrameImageError && 'DMI-radar: Billedet kunne ikke vises.',
+    dmiFailed && `DMI-radar: ${dmiFailed} billeder kunne ikke indlæses.`,
+    metError && 'MET Norway: Radaranimationen kunne ikke hentes.'
+  ]);
 
   const displayTime = (seconds) => new Date(seconds * 1000).toLocaleString('da-DK', {
     timeZone: 'Europe/Copenhagen', weekday: 'short', hour: '2-digit', minute: '2-digit'

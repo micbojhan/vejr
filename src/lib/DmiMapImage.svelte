@@ -1,6 +1,7 @@
 <script>
   import { onMount } from 'svelte';
   import { DMI_ANIMATION_INTERVAL_MS, preloadSatelliteFrames } from './satellite-player.js';
+  import { reportWeatherErrors } from './weather-errors.svelte.js';
 
   let { type, alt } = $props();
   let frames = $state([]);
@@ -17,6 +18,11 @@
   let destroyed = false;
   let animationTimer;
   const frame = $derived(frames[index]);
+  reportWeatherErrors(`dmi-image-${type}`, () => [
+    error && `${alt}: ${error}`,
+    frameError && `${alt}: Billedet kunne ikke vises.`,
+    failed && `${alt}: ${failed} billeder kunne ikke indlæses.`
+  ]);
 
   function displayTime(value) {
     return new Date(value).toLocaleString('da-DK', {

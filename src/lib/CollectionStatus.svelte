@@ -1,7 +1,15 @@
 <script>
+  import { reportWeatherErrors } from './weather-errors.svelte.js';
+
   let status = $state(null);
   let error = $state(null);
   let loading = $state(false);
+  reportWeatherErrors('collection-status', () => [
+    error && `Dataindsamling: ${error}`,
+    status?.disk?.lowSpace && 'Dataindsamling: Lav diskplads.',
+    ...(status?.jobs ?? []).filter((job) => !job.lastSucceeded)
+      .map((job) => `Dataindsamling: ${job.key} fejlede ved seneste forsøg; se serverloggen.`)
+  ]);
 
   async function load() {
     loading = true;
