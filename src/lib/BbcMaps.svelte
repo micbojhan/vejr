@@ -37,7 +37,10 @@
   reportWeatherErrors('bbc-maps', () => [
     error && `BBC-kort: ${error}`,
     tileError && 'BBC-kort: Nogle kortfliser er ikke tilgængelige.',
-    observationsError && `BBC-observationer: ${observationsError}`
+    observationsError && `BBC-observationer: ${observationsError}`,
+    indexStale && 'BBC-kort: Et ældre kortindeks fra arkivet kan være forældet.',
+    observationsStale && 'BBC-observationer: Ældre arkiverede observationer kan være forældede.',
+    omittedProducts.length && `BBC-kort: Ugyldige eller ukendte produkter er udeladt: ${omittedProducts.join(', ')}.`
   ]);
   let indexTimer;
 
