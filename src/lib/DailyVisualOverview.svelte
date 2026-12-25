@@ -11,7 +11,7 @@
     <h2 id="daily-visual-overview-title">Dagsoversigt – {city.name}</h2>
     <span>Prognose</span>
   </div>
-  <p class="note">Ikonet viser prognosticeret skydække. Temperaturen er spændet i timer med data. Nedbør er summen af MET Norways tilgængelige timeprognoser, ikke nødvendigvis hele døgnet.</p>
+  <p class="note">Ikonet viser prognosticeret skydække eller nedbør, hvis skydække mangler. Temperaturen er spændet i timer med data. Nedbør er summen af MET Norways tilgængelige timeprognoser, ikke nødvendigvis hele døgnet.</p>
   {#if loading && !sources.length}
     <p role="status">Henter dagens prognose …</p>
   {:else}
