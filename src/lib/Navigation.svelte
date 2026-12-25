@@ -11,17 +11,21 @@
   {/each}
 </nav>
 {#if city.coverage?.dmi !== false}
-  <nav aria-label="Vejrstationer" data-sveltekit-reload>
-    <span>Vejrstationer:</span>
-    {#each Object.values(stations) as item (item.id)}
-      <a href={`/?station=${item.id}`} aria-current={selectedStation && station?.id === item.id ? 'page' : undefined}>{item.name} <small>{item.id}</small></a>
-    {/each}
-  </nav>
+  <details class="stations" open={selectedStation}>
+    <summary>Vejrstationer</summary>
+    <nav aria-label="Vejrstationer" data-sveltekit-reload>
+      {#each Object.values(stations) as item (item.id)}
+        <a href={`/?station=${item.id}`} aria-current={selectedStation && station?.id === item.id ? 'page' : undefined}>{item.name} <small>{item.id}</small></a>
+      {/each}
+    </nav>
+  </details>
 {/if}
 
 <style>
   nav { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1rem; }
   nav span { align-self: center; }
+  .stations { margin-top: 1rem; }
+  summary { color: #a9d8ff; cursor: pointer; }
   a { color: #edf5ff; background: #15273d; border: 1px solid #253a55; border-radius: 8px; padding: .5rem .8rem; text-decoration: none; }
   a:hover, a:focus-visible { background: #253a55; text-decoration: underline; }
   a[aria-current="page"] { background: #36506b; }

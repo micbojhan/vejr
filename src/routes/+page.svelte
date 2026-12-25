@@ -503,6 +503,11 @@
     <p class="archive-notice" role="status">Vejrdata læses først fra databasen. Mangler data, forsøger serveren et livekald og gemmer et gyldigt svar til næste gang. Automatisk indsamling sker separat.</p>
   {/if}
   <Navigation {city} {station} {selectedStation} />
+  <nav class="section-links" aria-label="Hop til afsnit">
+    <a href="#hourly-title">Time for time</a>
+    <a href="#comparison-title">Sammenlign</a>
+    <a href="#weather-maps">Vejrkort</a>
+  </nav>
 </header>
 
 <main>
@@ -694,9 +699,9 @@
       </div>
     </article>
 
-    {#if city.coverage?.radar !== false}<div class="comparison"><RadarOverview {city} /></div>{/if}
+    {#if city.coverage?.radar !== false}<div class="comparison" id="weather-maps"><RadarOverview {city} /></div>{/if}
 
-    <div class="comparison"><BbcMaps locations={city.bbcId ? [city.bbcId] : []} /></div>
+    <div class="comparison" id={city.coverage?.radar === false ? 'weather-maps' : undefined}><BbcMaps locations={city.bbcId ? [city.bbcId] : []} /></div>
 
     {#if hasDmiCoverage}
     <article class="card wide">
@@ -778,6 +783,8 @@
   h1 { margin-bottom: .25rem; }
   header p { color: var(--muted); }
   header .archive-notice { color: #ffd78c; font-size: .9rem; }
+  .section-links { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: 1rem; }
+  .section-links a { color: #a9d8ff; }
   main { max-width: 1160px; margin: 0 auto; padding: 0 1.25rem 3rem; }
   .grid { display: grid; grid-template-columns: repeat(12, 1fr); gap: 1rem; }
   .card { grid-column: span 4; min-width: 0; overflow: hidden; border: 1px solid var(--border); border-radius: 14px; background: rgba(16, 29, 47, .96); box-shadow: 0 14px 38px rgba(0, 0, 0, .18); }

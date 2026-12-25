@@ -51,7 +51,7 @@
   let hasPendingLoads = $derived(Boolean(graphHistoryLoading || (hasHistory && actualHistoryLoading) ||
     yrLoading || iconLoading || dmiLoading || dmiModelLoading || metModelLoading || europeanLoading ||
     globalLoading || ensembleLoading || bbcLoading));
-  let hasFetchErrors = $derived(Boolean(graphHistoryError || (hasHistory && actualHistoryError) ||
+  let hasFetchErrors = $derived(Boolean(graphHistoryError || (hasHistory && (actualHistoryError || actualHistory?.errors?.length)) ||
     historyErrors.length || yrError || metError || metModelError || iconError || dmiError ||
     dmiModelError || europeanError || knmiError || ukmoError || ecmwfError || meteoFranceError ||
     chmiError || globalError || gfsError || ensembleError || gemError || jmaError || cmaError || bbcError));
@@ -184,12 +184,14 @@
 <section aria-labelledby="comparison-title">
   <div class="heading"><h2 id="comparison-title">Sammenlign vejrudsigter</h2><span>{periodLabels[selectedPeriod]}</span></div>
   <div class="body">
-    <label for="forecast-period">Vis periode</label>
-    <select id="forecast-period" bind:value={selectedPeriod} onchange={(event) => onPeriodChange?.(event.currentTarget.value)}>
-      {#each periodOrder as value}
-        <option {value}>{optionLabel(value)}</option>
-      {/each}
-    </select>
+    <div class="period-control">
+      <label for="forecast-period">Vis periode</label>
+      <select id="forecast-period" bind:value={selectedPeriod} onchange={(event) => onPeriodChange?.(event.currentTarget.value)}>
+        {#each periodOrder as value}
+          <option {value}>{optionLabel(value)}</option>
+        {/each}
+      </select>
+    </div>
     {#if selectedPeriod === 'yesterday' || pastPeriodValues.includes(selectedPeriod)}
       <p class="note">Valgt dato: {new Date(`${currentPeriod.date}T12:00:00Z`).toLocaleDateString('da-DK', { timeZone: 'UTC', dateStyle: 'full' })}.</p>
     {/if}
@@ -223,31 +225,15 @@
             </table>
           </div>
         </details>
-      {:else if !ensembleLoading}
-        <p class="notice" role="status">NOAA GEFS-temperaturspredning er ikke tilgængelig for de viste tidspunkter.</p>
-      {/if}
-    {/if}
-    {#if graphHistoryLoading}<p role="status">Henter gemt grafhistorik...</p>{/if}
-    {#if graphHistoryError}<p class="notice" role="status">Gemt grafhistorik kunne ikke hentes: {graphHistoryError}</p>{/if}
-    {#if hasHistory && actualHistoryLoading}<p role="status">Henter faktisk vejrhistorik...</p>{/if}
-    {#if hasHistory && actualHistoryError}<p class="notice" role="status">Faktisk vejrhistorik kunne ikke hentes: {actualHistoryError}</p>{/if}
-    {#if hasHistory}
-      {#if actualHistory && !actualHistoryLoading && !actualHistory.sources.some((source) => source.points.some((point) => Date.parse(point.time) >= domain.start && Date.parse(point.time) < domain.end))}
-        <p class="notice" role="status">Ingen faktiske værdier eller reanalyse i den valgte periode.</p>
-      {/if}
-      {#if actualHistory?.errors?.length}
-        <details class="notice">
-          <summary>Målehistorik: {actualHistory.errors.length} bemærkninger om tilgængelige data</summary>
-          <ul>{#each actualHistory.errors as actualError}<li>{actualError}</li>{/each}</ul>
-        </details>
       {/if}
     {/if}
     <p class="note">Præcist identiske værdier fra beslægtede kilder skjules og tælles kun én gang for samme tidspunkt og måling. DWD's modelvarianter, ECMWF's modelvarianter og Météo-France's modelvarianter vægtes samlet som én leverandør hver, så flere modeller fra samme tjeneste ikke får ekstra vægt. Værdier fra andre kilder bevares, også når de tilfældigvis er ens.</p>
     <p class="note">Modellerne er ikke nødvendigvis statistisk uafhængige. “Føles som” kan være beregnet forskelligt. Perioder og enheder for Yr og DMI's hjemmeside-data bygger på undersøgelser af brugen, ikke officiel dokumentation af disse endpoints. Yr bidrager kun med temperatur, vind og nedbør; DMI's tryk, skydække og “føles som” indgår ikke, da felterne ikke er tilstrækkeligt verificeret. DMI's stationsmålinger er observationer og indgår ikke i prognosegennemsnittet. TV 2 og AccuWeather indgår ikke som selvstændige prognoser.</p>
     <p class="note">I visninger med historik fremhæves den prognose, der i gennemsnit lå nærmest referenceværdierne på fælles, afsluttede timer. Sammenligningen er vejledende: en station, kommune eller reanalyse repræsenterer ikke nødvendigvis prognosens præcise sted eller tidsinterval. Gennemsnittets vægte ændres ikke.</p>
-    {#each historyErrors as historyError}
-      <p class="notice" role="status">{historyError}</p>
-    {/each}
+    </details>
+    {#if hasHistory && actualHistory && !actualHistoryLoading && !actualHistory.sources.some((source) => source.points.some((point) => Date.parse(point.time) >= domain.start && Date.parse(point.time) < domain.end))}
+      <p class="notice" role="status">Ingen faktiske værdier eller reanalyse i den valgte periode.</p>
+    {/if}
     <details class="source-details">
       <summary>Hvor kommer vejrudsigterne fra?</summary>
       <ul>
@@ -273,48 +259,23 @@
         <li><strong>BBC Weather:</strong> Byprognosen hentes fra BBC's webtjeneste for Aarhus og Hurghada. Tjenesten er ikke et dokumenteret offentligt API og kan ændre sig. BBC vises separat, men indgår ikke i gennemsnittet: {forecastSourceStyles.bbc.averageExclusionReason}</li>
       </ul>
       <p><a href="https://vejr.tv2.dk/">TV 2</a> angiver også MET Norway som en kilde, men vi har ikke verificeret en selvstændig TV 2-prognose til sammenligning. Modellerne kan bruge fælles grunddata og er ikke nødvendigvis uafhængige.</p>
-    </details>
-    {#if yrError}<p class="notice" role="status">Yr-prognosen kunne ikke bruges: {yrError}</p>{/if}
-    {#if metError}<p class="notice" role="status">MET Norway-prognosen kunne ikke hentes: {metError}</p>{/if}
-    {#if metModelError}<p class="notice" role="status">MET Nordic / Open-Meteo kunne ikke hentes: {metModelError}</p>{/if}
-    {#if iconError}<p class="notice" role="status">{iconError} Gennemsnit kræver mindst to kilder.</p>{/if}
-    {#if dmiError}<p class="notice" role="status">DMI byvejr kunne ikke hentes: {dmiError}</p>{/if}
-    {#if dmiModelError}<p class="notice" role="status">DMI HARMONIE / Open-Meteo kunne ikke hentes: {dmiModelError}</p>{/if}
-    {#if europeanError}<p class="notice" role="status">Europæiske modeldata kunne ikke hentes: {europeanError}</p>{/if}
-    {#if knmiError}<p class="notice" role="status">{knmiError}</p>{/if}
-    {#if ukmoError}<p class="notice" role="status">{ukmoError}</p>{/if}
-    {#if ecmwfError}<p class="notice" role="status">{ecmwfError}</p>{/if}
-    {#if meteoFranceError}<p class="notice" role="status">{meteoFranceError}</p>{/if}
-    {#if chmiError}<p class="notice" role="status">{chmiError}</p>{/if}
-    {#if globalError}<p class="notice" role="status">Globale modeldata kunne ikke hentes: {globalError}</p>{/if}
-    {#if gfsError}<p class="notice" role="status">{gfsError}</p>{/if}
-    {#if ensembleError}<p class="notice" role="status">Langtidsprognosen fra NOAA GEFS kunne ikke hentes: {ensembleError}</p>{/if}
-    {#if gemError}<p class="notice" role="status">{gemError}</p>{/if}
-    {#if jmaError}<p class="notice" role="status">{jmaError}</p>{/if}
-    {#if cmaError}<p class="notice" role="status">{cmaError}</p>{/if}
-    {#if bbcError}<p class="notice" role="status">BBC Weather kunne ikke hentes: {bbcError}</p>{/if}
-    {#if !city.bbcId}<p class="note">BBC Weather er endnu ikke verificeret for {city.name}.</p>{/if}
-    {#if yrLoading}<p role="status">Henter Yr-prognose...</p>{/if}
-    {#if iconLoading}<p role="status">Henter DWD ICON-prognose...</p>{/if}
-    {#if dmiLoading}<p role="status">Henter DMI's byprognose...</p>{/if}
-    {#if dmiModelLoading}<p role="status">Henter DMI HARMONIE fra Open-Meteo...</p>{/if}
-    {#if metModelLoading}<p role="status">Henter MET Nordic fra Open-Meteo...</p>{/if}
-    {#if europeanLoading}<p role="status">Henter modelprognoser fra Open-Meteo...</p>{/if}
-    {#if globalLoading}<p role="status">Henter globale modelprognoser fra Open-Meteo...</p>{/if}
-    {#if ensembleLoading}<p role="status">Henter NOAA GEFS ensemble...</p>{/if}
-    {#if bbcLoading}<p role="status">Henter BBC Weather...</p>{/if}
+      {#if !city.bbcId}<p class="note">BBC Weather er endnu ikke verificeret for {city.name}.</p>{/if}
     </details>
 
     {#if hasPendingLoads || hasFetchErrors}
       <div class="fetch-status">
         {#if hasPendingLoads}<p role="status">Henter prognosedata…</p>{/if}
-        {#if hasFetchErrors}<p class="notice" role="status">Nogle data kunne ikke hentes. Se <a href="#forecast-fetch-details">fejl og status</a>.</p>{/if}
-        <details id="forecast-fetch-details">
+        {#if hasFetchErrors}<p class="notice" role="status">Nogle data kunne ikke hentes. Se detaljer nedenfor.</p>{/if}
+        <details id="forecast-fetch-details" open={hasFetchErrors}>
           <summary>Vis detaljer om hentestatus og fejl</summary>
           {#if graphHistoryLoading}<p role="status">Henter gemt grafhistorik...</p>{/if}
           {#if graphHistoryError}<p class="notice" role="status">Gemt grafhistorik kunne ikke hentes: {graphHistoryError}</p>{/if}
           {#if hasHistory && actualHistoryLoading}<p role="status">Henter faktisk vejrhistorik...</p>{/if}
           {#if hasHistory && actualHistoryError}<p class="notice" role="status">Faktisk vejrhistorik kunne ikke hentes: {actualHistoryError}</p>{/if}
+          {#if hasHistory && actualHistory?.errors?.length}
+            <p class="notice">Målehistorik: {actualHistory.errors.length} bemærkninger om tilgængelige data</p>
+            <ul>{#each actualHistory.errors as actualError}<li>{actualError}</li>{/each}</ul>
+          {/if}
           {#each historyErrors as historyError}
             <p class="notice" role="status">{historyError}</p>
           {/each}
@@ -337,9 +298,20 @@
           {#if jmaError}<p class="notice" role="status">{jmaError}</p>{/if}
           {#if cmaError}<p class="notice" role="status">{cmaError}</p>{/if}
           {#if bbcError}<p class="notice" role="status">BBC Weather kunne ikke hentes: {bbcError}</p>{/if}
-          {#if !city.bbcId}<p class="note">BBC Weather er endnu ikke verificeret for {city.name}.</p>{/if}
+          {#if yrLoading}<p role="status">Henter Yr-prognose...</p>{/if}
+          {#if iconLoading}<p role="status">Henter DWD ICON-prognose...</p>{/if}
+          {#if dmiLoading}<p role="status">Henter DMI's byprognose...</p>{/if}
+          {#if dmiModelLoading}<p role="status">Henter DMI HARMONIE fra Open-Meteo...</p>{/if}
+          {#if metModelLoading}<p role="status">Henter MET Nordic fra Open-Meteo...</p>{/if}
+          {#if europeanLoading}<p role="status">Henter modelprognoser fra Open-Meteo...</p>{/if}
+          {#if globalLoading}<p role="status">Henter globale modelprognoser fra Open-Meteo...</p>{/if}
+          {#if ensembleLoading}<p role="status">Henter NOAA GEFS ensemble...</p>{/if}
+          {#if bbcLoading}<p role="status">Henter BBC Weather...</p>{/if}
         </details>
       </div>
+    {/if}
+    {#if (['21', 'week2', 'week3'].includes(selectedPeriod) || calendarWeekIndex >= 0) && !ensembleLoading && !ensembleRanges.some((range) => range.mean !== null)}
+      <p class="notice" role="status">NOAA GEFS-temperaturspredning er ikke tilgængelig for de viste tidspunkter.</p>
     {/if}
     {#if rows.length === 0 || (buckets && !sources.length)}
       <p role="status">Ingen prognosepunkter til grafen endnu.</p>
@@ -497,10 +469,13 @@
         <p class="note">MET Norways langtidsprognose er ikke tilgængelig.</p>
       {/if}
     {/if}
-    <p class="attribution">Prognoser fra <a href="https://www.yr.no/">Yr</a>, <a href="https://api.met.no/">MET Norway</a>, <a href="https://www.dmi.dk/">DMI</a>, DWD, <a href="https://www.knmi.nl/">KNMI</a>, <a href="https://www.ecmwf.int/">ECMWF</a>, <a href="https://meteofrance.com/">Météo-France</a>, <a href="https://www.chmi.cz/">CHMI</a> og <a href="https://www.metoffice.gov.uk/">Met Office</a>; modellerne fra DWD, KNMI, ECMWF, Météo-France, CHMI og Met Office leveres og bearbejdes af <a href="https://open-meteo.com/">Open-Meteo</a>. Data er bearbejdet og sammenlignet. ECMWF, MET Norway, KNMI og Open-Meteo: <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. Powered by Met Office data: <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>; beregninger baseret på Met Office-data skal deles på samme eller kompatible vilkår.</p>
-    <p class="attribution">Globale prognoser fra <a href="https://www.weather.gov/">NOAA</a>, <a href="https://weather.gc.ca/">Canadas vejrtjeneste</a> og <a href="https://www.jma.go.jp/">JMA</a>, leveret og bearbejdet af <a href="https://open-meteo.com/">Open-Meteo</a> (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>).</p>
-    {#if city.id === 'hurghada'}<p class="attribution">Historiske målinger: <a href="https://registry.opendata.aws/noaa-ghcnh/">NOAA GHCNh</a>, Hurghada lufthavn HEGN (CC0; forsinkede data). Supplerende reference: <a href="https://open-meteo.com/en/docs/historical-weather-api">Open-Meteo Historical Weather API</a>, ECMWF IFS 9 km reanalyse (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>). Reanalyse er en observationstilpasset modelanalyse, ikke en lokal målestation.</p>{/if}
-    {#if city.bbcId}<p class="attribution">Prognose fra <a href={`https://www.bbc.com/weather/${city.bbcId}`}>BBC Weather</a>.</p>{/if}
+    <details class="attribution-details">
+      <summary>Kilder og licenser</summary>
+      <p class="attribution">Prognoser fra <a href="https://www.yr.no/">Yr</a>, <a href="https://api.met.no/">MET Norway</a>, <a href="https://www.dmi.dk/">DMI</a>, DWD, <a href="https://www.knmi.nl/">KNMI</a>, <a href="https://www.ecmwf.int/">ECMWF</a>, <a href="https://meteofrance.com/">Météo-France</a>, <a href="https://www.chmi.cz/">CHMI</a> og <a href="https://www.metoffice.gov.uk/">Met Office</a>; modellerne fra DWD, KNMI, ECMWF, Météo-France, CHMI og Met Office leveres og bearbejdes af <a href="https://open-meteo.com/">Open-Meteo</a>. Data er bearbejdet og sammenlignet. ECMWF, MET Norway, KNMI og Open-Meteo: <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. Powered by Met Office data: <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>; beregninger baseret på Met Office-data skal deles på samme eller kompatible vilkår.</p>
+      <p class="attribution">Globale prognoser fra <a href="https://www.weather.gov/">NOAA</a>, <a href="https://weather.gc.ca/">Canadas vejrtjeneste</a> og <a href="https://www.jma.go.jp/">JMA</a>, leveret og bearbejdet af <a href="https://open-meteo.com/">Open-Meteo</a> (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>).</p>
+      {#if city.id === 'hurghada'}<p class="attribution">Historiske målinger: <a href="https://registry.opendata.aws/noaa-ghcnh/">NOAA GHCNh</a>, Hurghada lufthavn HEGN (CC0; forsinkede data). Supplerende reference: <a href="https://open-meteo.com/en/docs/historical-weather-api">Open-Meteo Historical Weather API</a>, ECMWF IFS 9 km reanalyse (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>). Reanalyse er en observationstilpasset modelanalyse, ikke en lokal målestation.</p>{/if}
+      {#if city.bbcId}<p class="attribution">Prognose fra <a href={`https://www.bbc.com/weather/${city.bbcId}`}>BBC Weather</a>.</p>{/if}
+    </details>
   </div>
 </section>
 
@@ -510,12 +485,16 @@
   h2 { margin: 0; }
   .heading span, .note, .attribution { color: #b7c8dc; }
   .body { padding: 1rem; }
-  select { margin-left: .5rem; padding: .45rem; color: #eef6ff; background: #15273d; border: 1px solid #536d89; border-radius: 6px; }
+  .period-control { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: center; gap: .5rem; max-width: 34rem; }
+  select { width: 100%; min-width: 0; padding: .55rem; color: #eef6ff; background: #15273d; border: 1px solid #536d89; border-radius: 6px; }
   .note, .attribution { font-size: .85rem; }
   .accuracy { color: #ffe294; font-size: .85rem; }
-  .source-details { color: #b7c8dc; font-size: .9rem; }
+  .source-details, .method-details, .attribution-details { color: #b7c8dc; font-size: .9rem; }
+  .method-details, .source-details, .attribution-details, .fetch-status { margin-top: .75rem; }
   .source-details li + li { margin-top: .5rem; }
   .notice { color: #ffd78c; }
+  .fetch-status { padding: .1rem .75rem; border-left: 3px solid #ffd78c; }
+  .fetch-status p { margin: .4rem 0; }
   .legend { display: flex; flex-wrap: wrap; gap: 1rem; margin: 1rem 0; }
   .legend span { display: inline-flex; align-items: center; gap: .4rem; }
   .legend .prominent { font-weight: 700; }
@@ -547,8 +526,16 @@
   .average-outline { stroke: #07111f; stroke-width: 7; }
   details { margin-top: .4rem; }
   summary { cursor: pointer; color: #a9d8ff; }
+  summary:focus-visible, select:focus-visible, a:focus-visible, .chart-scroll:focus-visible { outline: 2px solid #a9d8ff; outline-offset: 3px; }
   table { border-collapse: collapse; width: 100%; margin-top: .5rem; text-align: left; }
   th, td { padding: .4rem .7rem; border-bottom: 1px solid #253a55; white-space: nowrap; }
   th { font-weight: 600; }
   a { color: #a9d8ff; }
+  @media (max-width: 520px) {
+    .body { padding: .75rem; }
+    .period-control { grid-template-columns: 1fr; gap: .3rem; }
+    .heading { align-items: flex-start; }
+    figure { margin: .85rem 0; padding: .5rem; }
+    .legend { gap: .55rem .8rem; }
+  }
 </style>

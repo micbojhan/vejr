@@ -62,6 +62,18 @@
   {:else}—{/if}
 {/snippet}
 
+{#snippet celestialDay(day)}
+  <article class="celestial-day">
+    <h4>{dayLabel(day.date)}</h4>
+    <dl>
+      <div><dt>Sol op</dt><dd>{@render eventValue(day.sun?.sunrise)}</dd></div>
+      <div><dt>Sol ned</dt><dd>{@render eventValue(day.sun?.sunset)}</dd></div>
+      <div><dt>Måne op</dt><dd>{@render eventValue(day.moon?.moonrise)}</dd></div>
+      <div><dt>Måne ned</dt><dd>{@render eventValue(day.moon?.moonset)}</dd></div>
+    </dl>
+  </article>
+{/snippet}
+
 <section aria-labelledby="yr-overview-title">
   <h2 id="yr-overview-title">Yr for {city.name}</h2>
   {#if loading}
@@ -89,18 +101,18 @@
     {:else if celestialDays.length}
       <p class="note">Arkiverede Yr-data · tider i {timeZone}</p>
       <div class="celestial-days">
-        {#each celestialDays as day (day.date)}
-          <article class="celestial-day">
-            <h4>{dayLabel(day.date)}</h4>
-            <dl>
-              <div><dt>Sol op</dt><dd>{@render eventValue(day.sun?.sunrise)}</dd></div>
-              <div><dt>Sol ned</dt><dd>{@render eventValue(day.sun?.sunset)}</dd></div>
-              <div><dt>Måne op</dt><dd>{@render eventValue(day.moon?.moonrise)}</dd></div>
-              <div><dt>Måne ned</dt><dd>{@render eventValue(day.moon?.moonset)}</dd></div>
-            </dl>
-          </article>
-        {/each}
+        {@render celestialDay(celestialDays[0])}
       </div>
+      {#if celestialDays.length > 1}
+        <details>
+          <summary>Vis sol og måne de næste dage</summary>
+          <div class="celestial-days">
+            {#each celestialDays.slice(1) as day (day.date)}
+              {@render celestialDay(day)}
+            {/each}
+          </div>
+        </details>
+      {/if}
     {:else}
       <p class="note" role="status">Ingen kommende sol- eller månetider er gemt i Yr-arkivet.</p>
     {/if}
@@ -116,6 +128,8 @@
   .note { color: #b7c8dc; font-size: .85rem; }
   .notice { color: #ffd78c; }
   a { color: #a9d8ff; }
+  details { margin-top: .75rem; }
+  summary { color: #a9d8ff; cursor: pointer; margin-bottom: .65rem; }
   .celestial-days { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: .65rem; }
   .celestial-day { padding: .7rem; border: 1px solid #253a55; border-radius: 10px; }
   dl { display: grid; gap: .3rem; margin: 0; }

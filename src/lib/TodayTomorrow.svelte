@@ -47,14 +47,16 @@
   }
   function showCurrentHour() {
     const firstForecast = overview.forecast[0];
-    if (!firstForecast || !chartRegion || !cardsRegion || !chart) return;
-    const first = Date.parse(points[0].time);
-    const last = Date.parse(points.at(-1).time);
-    const time = Date.parse(firstForecast.time);
-    const x = first === last ? (chart.left + chart.right) / 2
-      : chart.left + (time - first) * (chart.right - chart.left) / (last - first);
-    const svg = chartRegion.querySelector('svg');
-    chartRegion.scrollLeft = Math.max(0, x * svg.clientWidth / chart.width - chartRegion.clientWidth * 0.2);
+    if (!firstForecast || !cardsRegion) return;
+    if (chart && chartRegion?.clientWidth) {
+      const first = Date.parse(points[0].time);
+      const last = Date.parse(points.at(-1).time);
+      const time = Date.parse(firstForecast.time);
+      const x = first === last ? (chart.left + chart.right) / 2
+        : chart.left + (time - first) * (chart.right - chart.left) / (last - first);
+      const svg = chartRegion.querySelector('svg');
+      chartRegion.scrollLeft = Math.max(0, x * svg.clientWidth / chart.width - chartRegion.clientWidth * 0.2);
+    }
     const card = cardsRegion.querySelector('.forecast-item:not(.observed)');
     if (card) cardsRegion.scrollLeft += card.getBoundingClientRect().left - cardsRegion.getBoundingClientRect().left;
   }
@@ -72,11 +74,15 @@
     <span>I dag og i morgen</span>
   </div>
   <div class="body">
+    <p>Et hurtigt overblik for i dag og i morgen. <a href="#comparison-title">Sammenlign modeller og historik</a>.</p>
+    <details class="explanation">
+      <summary>Sådan beregnes oversigten</summary>
     <p>Vejret tidligere i dag og prognosen resten af i dag og i morgen, i lokal tid. Prognosen er et simpelt gennemsnit af de tilgængelige kilder, efter samme regler som sammenligningen nedenfor.</p>
     {#if city.bbcId}<p class="note">BBC vises separat i sammenligningen, men indgår ikke i gennemsnittet. {forecastSourceStyles.bbc.averageExclusionReason}</p>{/if}
     {#if city.coverage?.dmi !== false}<p class="note">Tidligere vejr er DMI's beregnede kommuneværdier{climate?.municipality?.name ? ` for ${climate.municipality.name} Kommune` : ''}: temperatur og vind er timegennemsnit, og nedbøren gælder timen fra det viste tidspunkt. De er ikke punktmålinger og kan blive revideret. Prognosens nedbør gælder også den efterfølgende time.</p>{/if}
     {#if city.coverage?.dmi !== false}<p class="note">Gemt prognose er den seneste prognose pr. kilde, der var gemt før timen begyndte. Den beregnes med samme gennemsnitsregler som den aktuelle prognose. Tynde linjer viser de enkelte gemte kilder for temperatur og vind. Afvigelsen er prognose minus kommuneværdi; prognosens punktværdi og kommunens arealværdi er ikke direkte sammenlignelige.</p>{/if}
     <p class="note">Hvor kun én kilde har en værdi, vises den som enkeltkilde i stedet for et gennemsnit. Vindstød og nedbørsrisiko kommer kun fra MET Norway. Manglende værdier er ikke nul.</p>
+    </details>
     {#if forecastLoading || climateLoading}
       <p role="status">Henter de resterende vejrdata...</p>
     {/if}
@@ -88,7 +94,10 @@
       <p class="note">Ingen gemte prognoser fra før dagens afsluttede timer er tilgængelige endnu.</p>
     {/if}
     {#if forecastErrors?.length}
-      <p class="notice" role="status">Nogle prognoser mangler: {forecastErrors.join('; ')}.</p>
+      <details class="notice">
+        <summary><span role="status">Nogle prognoser mangler ({forecastErrors.length})</span></summary>
+        <ul>{#each forecastErrors as forecastError}<li>{forecastError}</li>{/each}</ul>
+      </details>
     {/if}
     {#if climateError || climate?.error}
       <p class="notice" role="status">Tidligere kommuneværdier er ikke tilgængelige: {climateError ?? climate.error}</p>
@@ -101,6 +110,8 @@
       <p class="notice" role="status">Ingen timeprognose er tilgængelig.</p>
     {/if}
     {#if chart}
+      <details class="combined-chart" ontoggle={(event) => { if (event.currentTarget.open) tick().then(showCurrentHour); }}>
+        <summary>Vis samlet graf for temperatur, nedbør og vind</summary>
       <div class="legend" aria-label="Oversigtens signaturforklaring">
         <span><i class="temperature"></i>Temperatur, prognose °C</span>
         {#if overview.actual.length}<span><i class="temperature actual"></i>Temperatur, kommuneværdi °C</span>{/if}
@@ -212,6 +223,7 @@
           {/each}
         </div>
       </div>
+      </details>
       <div class="hourly-controls">
         <p>Rul vandret for at se alle tidspunkter.</p>
         <button type="button" onclick={showCurrentHour} disabled={!overview.forecast.length}>Gå til nu</button>
@@ -306,6 +318,8 @@
   h2 { margin: 0; }
   .heading span, .note { color: #b7c8dc; }
   .body { padding: 1rem; }
+  .explanation, .combined-chart { margin: .75rem 0; }
+  .combined-chart { border: 1px solid #36506b; border-radius: 8px; padding: .7rem; }
   .note { font-size: .85rem; }
   .notice { color: #ffd78c; }
   .legend { display: flex; flex-wrap: wrap; gap: 1rem; margin: 1rem 0; }

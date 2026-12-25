@@ -52,6 +52,19 @@ test('Yr celestial display shows each source retrieval time in the selected city
   assert.match(body, /Måne op/);
 });
 
+test('Yr shows the first solar day and keeps later days in a closed disclosure', async () => {
+  const body = await renderComponent('../src/lib/YrOverview.svelte', false, {
+    city: cities.hurghada, site: { celestial: { data: { days: [
+      { date: '2099-12-20' }, { date: '2099-12-21' }
+    ] } } }
+  });
+  const disclosure = body.lastIndexOf('<details', body.indexOf('Vis sol og måne de næste dage'));
+  assert.ok(disclosure > body.indexOf('20. december'));
+  assert.ok(disclosure < body.indexOf('21. december'));
+  assert.doesNotMatch(body.slice(disclosure, body.indexOf('>', disclosure)), /\sopen(?:=|\s|>)/);
+  assert.match(body, /<summary[^>]*>Vis sol og måne de næste dage<\/summary>/);
+});
+
 test('forsiden viser lokalt arkiverede DMI-kort uden direkte billedkald', async () => {
   for (const dev of [true, false]) {
     const body = await renderComponent('../src/routes/+page.svelte', dev, { data: { city, climate, station } });
@@ -59,6 +72,8 @@ test('forsiden viser lokalt arkiverede DMI-kort uden direkte billedkald', async 
       assert.equal(body.includes(resource), false, resource);
     }
     assert.ok(body.includes('/api/dmi-map-images/climate/601-20261219'));
+    for (const id of ['hourly-title', 'comparison-title', 'weather-maps']) assert.ok(body.includes(`href="#${id}"`));
+    assert.equal((body.match(/id="weather-maps"/g) ?? []).length, 1);
     assert.ok(body.includes('meteogram.svg'));
     assert.equal(body.includes('Vejrdata læses først fra databasen. Mangler data, forsøger serveren et livekald og gemmer et gyldigt svar til næste gang. Automatisk indsamling sker separat.'), dev);
     assert.doesNotMatch(body, /meteogram er ikke tilgængeligt i udviklingstilstand/);
@@ -101,6 +116,11 @@ test('stationsvalg viser alle stationer og den tilknyttede by uden at forveksle 
   const nav = await renderComponent('../src/lib/Navigation.svelte', false, {
     city, station: stations['05135'], selectedStation: true
   });
+  assert.match(nav, /<details class="stations[^"]*" open="">/);
+  const cityNav = await renderComponent('../src/lib/Navigation.svelte', false, {
+    city, station: stations['06072'], selectedStation: false
+  });
+  assert.match(cityNav, /<details class="stations[^"]*">/);
   for (const item of Object.values(stations)) {
     assert.ok(nav.includes(`/?station=${item.id}`));
     assert.ok(nav.includes(item.name));
@@ -311,6 +331,7 @@ test('Hurghada-siden undgår danske DMI-data og stationsnavigation', async () =>
 
   const body = await renderComponent('../src/routes/+page.svelte', true, { data });
   assert.match(body, /DMI’s observationsnet dækker ikke Hurghada, Egypten/);
+  assert.equal((body.match(/id="weather-maps"/g) ?? []).length, 1);
   assert.doesNotMatch(body, /Observationer fra Ødum|DMI-station:|Klimakort fra DMI|Lufttrykskort/);
   assert.equal(data.city.timeZone, 'Africa/Cairo');
 });
@@ -343,6 +364,11 @@ test('timegrafen viser gemte prognoser, afvigelser og manglende historik', async
     forecastErrors: []
   };
   const body = await renderComponent('../src/lib/TodayTomorrow.svelte', false, props);
+  const combinedChart = body.search(/<details class="combined-chart\b[^"]*">/);
+  assert.ok(combinedChart >= 0);
+  assert.ok(body.indexOf('</details>', combinedChart) < body.indexOf('id="hourly-cards"'));
+  assert.match(body, /<summary[^>]*>Vis samlet graf for temperatur, nedbør og vind<\/summary>/);
+  assert.match(body, /href="#comparison-title"/);
   assert.match(body, /Temperatur, gemt prognose/);
   assert.match(body, /historical-temperature-line/);
   assert.match(body, /MET Norway, gemt/);
@@ -355,4 +381,9 @@ test('timegrafen viser gemte prognoser, afvigelser og manglende historik', async
     ...props, historicalForecast: [], historicalError: 'Historik utilgængelig'
   });
   assert.match(unavailable, /Gemte prognoser kunne ikke hentes: Historik utilgængelig/);
+  const partial = await renderComponent('../src/lib/TodayTomorrow.svelte', false, {
+    ...props, forecastErrors: ['Kilde utilgængelig']
+  });
+  assert.match(partial, /Nogle prognoser mangler \(1\)/);
+  assert.match(partial, /Kilde utilgængelig/);
 });
