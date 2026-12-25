@@ -1,5 +1,6 @@
 <script>
   import { tick } from 'svelte';
+  import { isChartTap } from './chart-interaction.js';
   import { forecastSourceStyles } from './forecast-comparison.js';
   import { buildHourlyOverview, mergeHistoricalForecasts } from './hourly-overview.js';
   import { makeTodayTomorrowChart } from './today-tomorrow.js';
@@ -8,6 +9,9 @@
     historicalForecast = [], historicalLoading, historicalError, onchartkeydown } = $props();
   let chartRegion = $state();
   let chartHeight = $state(0);
+  let chartZoom = $state(1);
+  let selectedHour = $state(null);
+  let chartPointerStart = null;
   let positioned = false;
   let overview = $derived(buildHourlyOverview(sources, climate, Date.now(), city.timeZone));
   let pastPoints = $derived(mergeHistoricalForecasts(overview.actual, historicalForecast));
@@ -56,6 +60,35 @@
       : chart.left + (time - first) * (chart.right - chart.left) / (last - first);
     const svg = chartRegion.querySelector('svg');
     chartRegion.scrollLeft = Math.max(0, x * svg.clientWidth / chart.width - chartRegion.clientWidth * 0.2);
+  }
+  function selectHour(event) {
+    const tapped = isChartTap(chartPointerStart, event);
+    chartPointerStart = null;
+    if (!tapped || !chart || !points.length) return;
+    const bounds = event.currentTarget.getBoundingClientRect();
+    const x = (event.clientX - bounds.left) * chart.width / bounds.width;
+    const first = Date.parse(points[0].time);
+    const last = Date.parse(points.at(-1).time);
+    let nearest = null;
+    let distance = 24;
+    for (const point of points) {
+      const time = Date.parse(point.time);
+      const pointX = first === last ? (chart.left + chart.right) / 2
+        : chart.left + (time - first) * (chart.right - chart.left) / (last - first);
+      const candidate = Math.abs(pointX - x) * bounds.width / chart.width;
+      if (candidate <= distance) { nearest = point; distance = candidate; }
+    }
+    if (!nearest) return;
+    const values = [
+      Number.isFinite(nearest.temperature) && `temperatur ${number(nearest.temperature)} °C`,
+      Number.isFinite(nearest.apparentTemperature) && `føles som ${number(nearest.apparentTemperature)} °C`,
+      Number.isFinite(nearest.precipitation) && `nedbør ${number(nearest.precipitation)} mm`,
+      Number.isFinite(nearest.windSpeed) && `vind ${number(nearest.windSpeed)} m/s`,
+      Number.isFinite(nearest.windGust) && `vindstød (MET) ${number(nearest.windGust)} m/s`,
+      Number.isFinite(nearest.cloudCover) && `skydække ${number(nearest.cloudCover)} %`,
+      Number.isFinite(nearest.precipitationProbability) && `nedbørsrisiko (MET) ${number(nearest.precipitationProbability)} %`
+    ].filter(Boolean);
+    selectedHour = `${dateTime(nearest.time)} · ${nearest.actualMissing ? 'Kommuneværdi mangler' : nearest.kind === 'actual' ? 'Kommuneværdi' : 'Prognose'}: ${values.length ? values.join(' · ') : 'Ingen tilgængelige værdier'}`;
   }
   $effect(() => {
     if (!positioned && !forecastLoading && !climateLoading && !historicalLoading && overview.forecast.length) {
@@ -126,7 +159,8 @@
       <div class="chart-frame">
         <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions Enable keyboard scrolling in the chart region. -->
         <div class="chart-scroll" bind:this={chartRegion} bind:clientHeight={chartHeight} role="region" aria-label="Timegraf: rul vandret for flere timer" tabindex="0" onkeydown={onchartkeydown}>
-          <svg viewBox={`0 0 ${chart.width} 400`} style={`--chart-width: ${chart.width}px`} role="img" aria-label={`Tidligere kommuneværdier, gemte prognoser og timeprognose for ${city.name}`}>
+          <!-- svelte-ignore a11y_no_noninteractive_element_interactions Touch selection supplements the accessible data table. -->
+          <svg viewBox={`0 0 ${chart.width} 400`} preserveAspectRatio="none" style={`--chart-width: ${chart.width * chartZoom}px; height: 400px`} role="img" aria-label={`Tidligere kommuneværdier, gemte prognoser og timeprognose for ${city.name}`} onpointerdown={(event) => chartPointerStart = { pointerId: event.pointerId, clientX: event.clientX, clientY: event.clientY }} onpointercancel={() => chartPointerStart = null} onpointerup={selectHour}>
           {#each chart.days as day}
             <text x={day.x} y="18" class="day">{day.label}</text>
           {/each}
@@ -242,8 +276,12 @@
         </div>
       </div>
       </div>
+      {#if selectedHour}<p class="point-detail" role="status">{selectedHour}</p>{/if}
       <div class="hourly-controls">
-        <p>Rul vandret for flere timer · hold musen over et punkt for detaljer.</p>
+        <p>Rul vandret for flere timer · tryk på en time for detaljer.</p>
+        <button type="button" aria-label="Zoom ud i timegrafen" disabled={chartZoom === 1} onclick={() => chartZoom = Math.max(1, chartZoom - .5)}>−</button>
+        <span>Grafzoom {chartZoom}×</span>
+        <button type="button" aria-label="Zoom ind i timegrafen" disabled={chartZoom === 3} onclick={() => chartZoom = Math.min(3, chartZoom + .5)}>+</button>
         <button type="button" onclick={showCurrentHour} disabled={!overview.forecast.length}>Gå til nu</button>
       </div>
       <details>
@@ -344,6 +382,7 @@
   svg .now-label { fill: #ffe066; font-weight: 700; }
   .hourly-controls { display: flex; justify-content: space-between; align-items: center; gap: .5rem; flex-wrap: wrap; }
   .hourly-controls p { color: #b7c8dc; font-size: .85rem; margin: .4rem 0; }
+  .point-detail { padding: .5rem; border-radius: 6px; background: #1b3552; }
   button { color: #dceeff; background: #1b3552; border: 1px solid #36506b; border-radius: 6px; padding: .4rem .7rem; cursor: pointer; }
   summary { cursor: pointer; color: #a9d8ff; }
   table { border-collapse: collapse; width: 100%; margin-top: .5rem; text-align: left; }

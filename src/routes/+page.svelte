@@ -1,21 +1,20 @@
 <script>
   import { onMount, setContext } from 'svelte';
   import { dev } from '$app/environment';
-  import BbcMaps from '../lib/BbcMaps.svelte';
   import CollectionStatus from '../lib/CollectionStatus.svelte';
   import { hasDmiSiteCoverage } from '../lib/cities.js';
   import DmiOverview from '../lib/DmiOverview.svelte';
   import DmiClimate from '../lib/DmiClimate.svelte';
-  import DmiMapImage from '../lib/DmiMapImage.svelte';
-  import DmiWmsOverview from '../lib/DmiWmsOverview.svelte';
+  import DailyVisualOverview from '../lib/DailyVisualOverview.svelte';
   import DailyRangeChart from '../lib/DailyRangeChart.svelte';
   import ForecastCharts from '../lib/ForecastCharts.svelte';
   import Navigation from '../lib/Navigation.svelte';
-  import RadarOverview from '../lib/RadarOverview.svelte';
+  import OfficialWarnings from '../lib/OfficialWarnings.svelte';
+  import PrecipitationNowcast from '../lib/PrecipitationNowcast.svelte';
   import RainAlert from '../lib/RainAlert.svelte';
-  import SatelliteOverview from '../lib/SatelliteOverview.svelte';
   import TodayTomorrow from '../lib/TodayTomorrow.svelte';
   import YrOverview from '../lib/YrOverview.svelte';
+  import WeatherMaps from '../lib/WeatherMaps.svelte';
   import { createForecastSources } from '../lib/forecast-comparison.js';
   import { EXTENDED_GRAPH_HISTORY_HOURS, LONG_GRAPH_HISTORY_HOURS } from '../lib/graph-history-range.js';
   import { weatherErrorsContext } from '../lib/weather-errors.svelte.js';
@@ -581,12 +580,14 @@
 >
   {#snippet children(comparisonChart, comparisonInfo, comparisonErrors)}
 <main>
-  <CollectionStatus />
+  <OfficialWarnings {city} dmiWarnings={dmiSite?.warnings} yrWarnings={yrSite?.warnings}
+    {dmiError} {yrError} {dmiLoading} {yrLoading} />
+  <DailyVisualOverview {city} sources={forecastSources} loading={forecastLoading} />
+  {#key city.id}<PrecipitationNowcast {city} />{/key}
   {#if city.id === 'aarhus'}
     <RainAlert />
-  {:else if hasDmiCoverage}
-    <p>Regnadvarslen er kun tilgængelig for <a href="/">Aarhus</a>.</p>
   {/if}
+  <CollectionStatus />
   <div class="grid">
     {#if hasDmiCoverage && station}
       <article class="card full">
@@ -668,36 +669,7 @@
       </div>
     </article>
 
-    {#if city.coverage?.radar !== false}<div class="comparison" id="weather-maps"><RadarOverview {city} /></div>{/if}
-
-    <div class="comparison" id={city.coverage?.radar === false ? 'weather-maps' : undefined}><BbcMaps locations={city.bbcId ? [city.bbcId] : []} /></div>
-
-    {#if hasDmiCoverage}
-    <article class="card wide">
-      <div class="card-header"><h2>Satellit</h2><small>DMI</small></div>
-      <SatelliteOverview {city} />
-    </article>
-
-    <article class="card wide">
-      <div class="card-header"><h2>DMI’s radar- og vejrkort</h2><small>WMS · 24 timers arkiv</small></div>
-      <DmiWmsOverview {city} />
-    </article>
-
-    <article class="card">
-      <div class="card-header"><h2>Lufttrykskort</h2><small>DMI</small></div>
-      <DmiMapImage type="pressure" alt="DMI lufttrykskort" />
-    </article>
-
-    <article class="card">
-      <div class="card-header"><h2>Polarsat</h2><small>DMI</small></div>
-      <DmiMapImage type="satellite" alt="DMI polarsat-billede" />
-    </article>
-
-    <article class="card">
-      <div class="card-header"><h2>DMI-radar</h2><small>GIF · 24 timers arkiv</small></div>
-      <DmiMapImage type="radar" alt="DMI-radarbillede" />
-    </article>
-    {/if}
+    <div class="comparison" id="weather-maps">{#key city.id}<WeatherMaps {city} />{/key}</div>
 
     <article class="card full">
       <div class="card-header"><h2>Meteogram</h2><small>Yr / Norsk Meteorologisk Institutt</small></div>

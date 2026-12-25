@@ -1,7 +1,8 @@
 <script>
   import { onMount } from 'svelte';
-  import { combineForecasts, compareHistoricalForecasts, forecastMetrics, forecastSourceStyles, makeAccuracyHighlights, makeForecastGraph } from './forecast-comparison.js';
+  import { combineForecasts, compareHistoricalForecasts, ensembleTemperatureSegments, forecastMetrics, forecastSourceStyles, makeAccuracyHighlights, makeForecastGraph } from './forecast-comparison.js';
   import { buildForecastPeriods, ensembleNoonTemperatureRanges, splitForecastDays } from './forecast-periods.js';
+  import { isChartTap, nearestVisibleChartPoint } from './chart-interaction.js';
 
   let { city, sources: availableSources, graphHistory, graphHistoryError, graphHistoryLoading, actualHistory, actualHistoryError, actualHistoryLoading, longForecast, dailyForecasts = [], ensembleError, ensembleLoading, yrError, metError, metModelError, iconError, dmiError, dmiModelError, knmiError, ukmoError, ecmwfError, meteoFranceError, chmiError, europeanError, gfsError, gemError, jmaError, cmaError, globalError, bbcError, yrLoading, iconLoading, dmiLoading, dmiModelLoading, metModelLoading, europeanLoading, globalLoading, bbcLoading, historyErrors = [], additionalForecastErrors = [], onPeriodChange, children } = $props();
 
@@ -9,6 +10,10 @@
   let selectedPeriod = $state('centered');
   let highlightedSources = $state([]);
   let hoveredSource = $state(null);
+  let hiddenSources = $state([]);
+  let chartZoom = $state(1);
+  let selectedPoint = $state(null);
+  let chartPointerStart = null;
   const duplicateSources = { met: ['yr'], 'met-model': ['yr', 'met'], 'dmi-model': ['dmi'] };
   onMount(() => {
     const timer = setInterval(() => { now = Date.now(); }, 60_000);
@@ -108,8 +113,8 @@
     forecastMetrics.some(({ key }) => Number.isFinite(row.values[source.id]?.[key]))
   ) || (source.id === 'bbc' && bbcRows.some((row) =>
     bbcMetrics.some(({ key }) => Number.isFinite(row.values.bbc?.[key]))))));
-  let activeHighlights = $derived(highlightedSources.filter((id) => sources.some((source) => source.id === id)));
-  let visibleHighlights = $derived(hoveredSource && sources.some((source) => source.id === hoveredSource)
+  let activeHighlights = $derived(highlightedSources.filter((id) => !hiddenSources.includes(id) && sources.some((source) => source.id === id)));
+  let visibleHighlights = $derived(hoveredSource && !hiddenSources.includes(hoveredSource) && sources.some((source) => source.id === hoveredSource)
     ? [hoveredSource] : activeHighlights);
   let comparisonRows = $derived(hasHistory
     ? combineForecasts(selectedSources.map((source) => ({ ...source, duplicateOf: [] })), now, domain.end, domain.start)
@@ -121,10 +126,41 @@
       ? highlightedSources.filter((sourceId) => sourceId !== id)
       : [...highlightedSources, id];
   }
+  function toggleSourceVisibility(id) {
+    hiddenSources = hiddenSources.includes(id)
+      ? hiddenSources.filter((sourceId) => sourceId !== id)
+      : [...hiddenSources, id];
+    if (hiddenSources.includes(id)) highlightedSources = highlightedSources.filter((sourceId) => sourceId !== id);
+    selectedPoint = null;
+  }
+  function chartWidth(chart) {
+    const baseWidth = !buckets ? Math.max(760, chart.graph.timeTicks.length * 32 + 80)
+      : selectedPeriod !== 'threeDays' ? Math.max(980, chart.graph.timeTicks.length * 90 + 80) : 760;
+    return baseWidth * chartZoom;
+  }
+  function selectChartPoint(event, chart) {
+    const tapped = isChartTap(chartPointerStart, event);
+    chartPointerStart = null;
+    if (!tapped) return;
+    const bounds = event.currentTarget.getBoundingClientRect();
+    const position = {
+      x: (event.clientX - bounds.left) * 980 / bounds.width,
+      y: (event.clientY - bounds.top) * 195 / bounds.height
+    };
+    const match = nearestVisibleChartPoint(chart.graph.lines, position, bounds, hiddenSources);
+    if (!match) return;
+    const { line, point } = match;
+    selectedPoint = {
+      key: chart.key,
+      text: `${line.label}: ${chart.bbcOnly ? dateTime(point.time) : pointTime(point.time)} – ${number(point.value)} ${chart.unit}${point.detail ? ` · ${point.detail}` : ''}${point.retrievedAt ? ` · hentet ${dateTime(point.retrievedAt)}` : ''}${point.savedAt ? ` · gemt ${dateTime(point.savedAt)}` : ''}`
+    };
+  }
   let charts = $derived([...forecastMetrics, ...bbcMetrics].map((metric) => {
     const chartSources = metric.bbcOnly ? bbcSources : sources;
     const chartRows = metric.bbcOnly ? bbcRows : rows;
-    const graph = makeForecastGraph(chartRows, chartSources, metric.key, domain);
+    const spreadSegments = metric.key === 'temperature' && chartSources.some((source) => source.id === 'gefs-ensemble')
+      ? ensembleTemperatureSegments(futureSources, domain, now) : [];
+    const graph = makeForecastGraph(chartRows, chartSources, metric.key, domain, { spreadSegments });
     if (graph && buckets && selectedPeriod !== 'threeDays') {
       graph.timeTicks = buckets.map((bucket) => ({
         time: bucket.start, x: 60 + (Date.parse(bucket.start) - domain.start) * 900 / (domain.end - domain.start)
@@ -221,7 +257,7 @@
   <div class="body">
     <div class="period-control">
       <label for="forecast-period">Vis periode</label>
-      <select id="forecast-period" bind:value={selectedPeriod} onchange={(event) => onPeriodChange?.(event.currentTarget.value)}>
+      <select id="forecast-period" bind:value={selectedPeriod} onchange={(event) => { selectedPoint = null; onPeriodChange?.(event.currentTarget.value); }}>
         {#each periodOrder as value}
           <option {value}>{optionLabel(value)}</option>
         {/each}
@@ -258,6 +294,21 @@
       {#if highlightedSources.length}
         <button type="button" class="reset-sources" onclick={() => highlightedSources = []}>Vis alle modeller ens</button>
       {/if}
+      <div class="chart-controls">
+        <button type="button" aria-label="Zoom ud i graferne" disabled={chartZoom === 1} onclick={() => chartZoom = Math.max(1, chartZoom - .5)}>−</button>
+        <span>Grafzoom {chartZoom}×</span>
+        <button type="button" aria-label="Zoom ind i graferne" disabled={chartZoom === 3} onclick={() => chartZoom = Math.min(3, chartZoom + .5)}>+</button>
+      </div>
+      <details class="visibility-controls">
+        <summary>Vis eller skjul modeller</summary>
+        <p class="note">Gennemsnittet og tabellerne ændres ikke, når kurver skjules.</p>
+        <div class="visibility-list">
+          {#each sources as source (source.id)}
+            <label><input type="checkbox" checked={!hiddenSources.includes(source.id)} onchange={() => toggleSourceVisibility(source.id)} /> {source.label}</label>
+          {/each}
+        </div>
+      </details>
+      <p class="note">Tryk på et punkt for at se detaljerne. Graferne kan rulles vandret.</p>
       {#each charts as chart (chart.key)}
         <figure>
           <figcaption>{chart.label} <span>({chart.unit})</span></figcaption>
@@ -265,6 +316,13 @@
             <p class="note">BBC's egne prognosepunkter, uden gennemsnit på tværs af kilder{chart.key === 'precipitationProbability' ? '. Risiko er ikke en nedbørsmængde' : ''}.</p>
           {/if}
           {#if chart.graph}
+            {#if chart.key === 'temperature'}
+              {#if chart.graph.spreadPaths.length}
+                <p class="note">Gul skygge: NOAA GEFS-ensemblets timevise gennemsnit ± Open-Meteos temperaturspredning. Open-Meteo beskriver spredningen for de fleste modeller som medlemmernes standardafvigelse. Det er ikke et sandsynlighedsinterval, minimum/maksimum eller faktiske målinger. Skyggen vises kun for sammenhængende fremtidige timepunkter.{buckets ? ' Kurverne viser derimod periodegennemsnit.' : ''}</p>
+              {:else}
+                <p class="note">Ingen sammenhængende fremtidige NOAA GEFS-temperaturspredninger til skyggen i denne periode.</p>
+              {/if}
+            {/if}
             {#if chart.comparison}
               <div class="accuracy-summary">
                 <span class="accuracy-star" aria-hidden="true">★</span>
@@ -276,7 +334,8 @@
             {/if}
             <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions Enable keyboard scrolling in the chart region. -->
             <div class="chart-scroll" tabindex="0" role="region" onkeydown={scrollChart} aria-label={`${chart.label}: rul vandret for at se alle tidspunkter`}>
-              <svg viewBox="0 0 980 195" role="img" aria-label={`${chart.label}, ${periodLabels[selectedPeriod]}`} style={!buckets ? `min-width: ${Math.max(760, chart.graph.timeTicks.length * 32 + 80)}px` : selectedPeriod !== 'threeDays' ? `min-width: ${Math.max(980, chart.graph.timeTicks.length * 90 + 80)}px` : undefined}>
+              <!-- svelte-ignore a11y_no_noninteractive_element_interactions Touch selection supplements the accessible data table. -->
+              <svg viewBox="0 0 980 195" preserveAspectRatio="none" role="img" aria-label={`${chart.label}, ${periodLabels[selectedPeriod]}`} style={`min-width: ${chartWidth(chart)}px; height: 195px`} onpointerdown={(event) => chartPointerStart = { pointerId: event.pointerId, clientX: event.clientX, clientY: event.clientY }} onpointercancel={() => chartPointerStart = null} onpointerup={(event) => selectChartPoint(event, chart)}>
                 {#each chart.graph.ticks as tick}
                   <line x1="60" y1={tick.y} x2="960" y2={tick.y} class="gridline" />
                   <text x="50" y={tick.y + 4} text-anchor="end">{number(tick.value)}</text>
@@ -287,6 +346,9 @@
                   {#if !buckets && (index === 0 || tickHour(tick.time) === '00')}
                     <text x={tick.x} y="192" text-anchor="middle">{tickDay(tick.time)}</text>
                   {/if}
+                {/each}
+                {#each hiddenSources.includes('gefs-ensemble') ? [] : chart.graph.spreadPaths as path}
+                  <path d={path} class={{ 'ensemble-spread': true, 'muted-spread': visibleHighlights.length > 0 && !visibleHighlights.includes('gefs-ensemble') }} />
                 {/each}
                 {#if hasHistory && now >= domain.start && now < domain.end}
                   <line x1={nowX} y1="15" x2={nowX} y2="155" class="now-line" />
@@ -307,10 +369,10 @@
                     {/each}
                   </g>
                 {/snippet}
-                {#each chart.graph.lines.filter((line) => !isActual(line.id)) as line (line.id)}
+                {#each chart.graph.lines.filter((line) => !isActual(line.id) && !hiddenSources.includes(line.id)) as line (line.id)}
                   {@render graphLine(line)}
                 {/each}
-                {#each chart.highlights as highlight (highlight.id)}
+                {#each chart.highlights.filter((highlight) => !hiddenSources.includes(highlight.id)) as highlight (highlight.id)}
                   <g class="accuracy-highlight" class:muted-line={visibleHighlights.length > 0 && !visibleHighlights.includes(highlight.id)}>
                     <path d={highlight.path} class="accuracy-outline" />
                     <path d={highlight.path} class="accuracy-line" stroke={highlight.color} />
@@ -319,11 +381,12 @@
                     {/each}
                   </g>
                 {/each}
-                {#each chart.graph.lines.filter((line) => isActual(line.id)) as line (line.id)}
+                {#each chart.graph.lines.filter((line) => isActual(line.id) && !hiddenSources.includes(line.id)) as line (line.id)}
                   {@render graphLine(line)}
                 {/each}
               </svg>
             </div>
+            {#if selectedPoint?.key === chart.key}<p class="point-detail" role="status">{selectedPoint.text}</p>{/if}
             <details>
               <summary>Vis {chart.label.toLowerCase()} som tabel</summary>
               <div class="table-scroll">
@@ -445,7 +508,7 @@
       <p class="note">Hele dagen i {city.timeZone}; hvert punkt er et faktisk prognosetidspunkt. Kilder med længere intervaller har huller, som ikke udfyldes. Nedbør gælder den efterfølgende time, hvor den findes.</p>
     {/if}
     {#if ['21', 'week2', 'week3'].includes(selectedPeriod) || calendarWeekIndex >= 0}
-      <p class="note">NOAA GEFS er et gennemsnit af flere mulige modeludfald, ikke en sikker vejrudsigt. Især de sidste uger er meget usikre; Open-Meteo interpolerer modeldata til timer. Kurven viser ikke usikkerhedsspændet.</p>
+      <p class="note">NOAA GEFS er et gennemsnit af flere mulige modeludfald, ikke en sikker vejrudsigt. Især de sidste uger er meget usikre; Open-Meteo interpolerer modeldata til timer. Temperaturgrafens skygge viser spredning, hvor sammenhængende timeværdier findes.</p>
       {#if ensembleRanges.some((range) => range.mean !== null)}
         <details>
           <summary>NOAA GEFS: temperaturspredning kl. 12 lokal tid</summary>
@@ -602,6 +665,11 @@
   .fetch-status { padding: .1rem .75rem; border-left: 3px solid #ffd78c; }
   .fetch-status p { margin: .4rem 0; }
   .legend-hint { color: #b7c8dc; font-size: .85rem; margin: 1rem 0 .4rem; }
+  .chart-controls { display: flex; align-items: center; gap: .6rem; margin: .75rem 0; }
+  .chart-controls button { min-width: 2.5rem; }
+  .visibility-list { display: flex; flex-wrap: wrap; gap: .5rem 1rem; }
+  .visibility-list label { display: inline-flex; gap: .3rem; align-items: center; }
+  .point-detail { padding: .5rem; border-radius: 6px; background: #1b3552; }
   .legend { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin: .4rem 0; }
   .legend span, .legend button { display: inline-flex; align-items: center; gap: .4rem; }
   .legend button, .reset-sources { color: #dceeff; background: #15273d; border: 1px solid #36506b; border-radius: 6px; padding: .35rem .55rem; cursor: pointer; font: inherit; font-size: .85rem; }
@@ -621,6 +689,8 @@
   svg text { fill: #c1d0e0; font: 12px Segoe UI, sans-serif; }
   .gridline { stroke: #36506b; stroke-width: 1; }
   .gridline.vertical { opacity: .5; }
+  .ensemble-spread { fill: #f5cb5c; fill-opacity: .18; pointer-events: none; }
+  .muted-spread { fill-opacity: .03; }
   .now-line { stroke: #f9d776; stroke-dasharray: 4 4; stroke-width: 1.5; }
   .accuracy-highlight { pointer-events: none; }
   .accuracy-outline, .accuracy-line { fill: none; stroke-linecap: round; }

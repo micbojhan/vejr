@@ -21,9 +21,10 @@
   import { onMount } from 'svelte';
   import { DMI_ANIMATION_INTERVAL_MS, preloadSatelliteFrames } from './satellite-player.js';
   import { reportWeatherErrors } from './weather-errors.svelte.js';
+  import { nearestMapFrameIndex } from './map-timeline.js';
   import 'leaflet/dist/leaflet.css';
 
-  let { city } = $props();
+  let { city, requestedTime = null, onTimelineChange } = $props();
   let mapElement = $state();
   let map;
   let radarLayer;
@@ -31,7 +32,7 @@
   let timeline = $state(null);
   let index = $state(0);
   let playing = $state(false);
-  let autoplay = true;
+  let autoplay = !Number.isFinite(requestedTime);
   let error = $state(null);
   let radarTileError = $state(false);
   let coverageError = $state(false);
@@ -63,6 +64,19 @@
     dmiFailed && `DMI-radar: ${dmiFailed} billeder kunne ikke indlæses.`,
     metError && 'MET Norway: Radaranimationen kunne ikke hentes.'
   ]);
+  $effect(() => {
+    onTimelineChange?.({
+      times: (timeline?.frames ?? []).map((frame) => frame.time * 1000),
+      index, playing, loading: !timeline || radarTileError,
+      source: 'RainViewer · radarobservation', select: selectTimelineIndex, toggle: toggleAnimation
+    });
+  });
+
+  function selectTimelineIndex(nextIndex) {
+    autoplay = false;
+    stop();
+    showFrame(nextIndex);
+  }
 
   const displayTime = (seconds) => new Date(seconds * 1000).toLocaleString('da-DK', {
     timeZone: 'Europe/Copenhagen', weekday: 'short', hour: '2-digit', minute: '2-digit'
@@ -197,7 +211,8 @@
       timeline = result;
       error = null;
       const previousIndex = result.frames.findIndex((frame) => frame.path === previousPath);
-      showFrame(previousIndex >= 0 ? previousIndex : result.frames.length - 1);
+      const nearest = nearestMapFrameIndex(result.frames.map((frame) => frame.time * 1000), requestedTime);
+      showFrame(previousIndex >= 0 ? previousIndex : Math.max(0, nearest));
       startAnimation();
     } catch (cause) {
       if (!destroyed) {
@@ -288,12 +303,12 @@
   <p>Se nedbøren bevæge sig mod Danmark på et samlet europæisk radarkort. Kortet viser <strong>tidligere observationer</strong>, ikke en prognose.</p>
   <p class="note">RainViewer samler radarer fra flere lande og angiver blandt andre DMI, Meteorologisk institutt og tyske DWD som kilder. Dækningen kan variere; mørke områder angiver manglende radardækning. Kortets tidspunkt er billedets genereringstid, ikke nødvendigvis måletiden for alle radarer.</p>
   <div class="radar-map" bind:this={mapElement} role="region" aria-label={`Europæisk radarkort med ${city.name} markeret`}></div>
-  <div class="controls">
+  {#if !onTimelineChange}<div class="controls">
     <button onclick={toggleAnimation} disabled={!timeline}>{playing ? 'Pause' : 'Afspil'}</button>
     <label for="radar-time">Tidspunkt</label>
-    <input id="radar-time" type="range" min="0" max={Math.max(0, (timeline?.frames.length ?? 1) - 1)} step="1" value={index} disabled={!timeline} oninput={(event) => { autoplay = false; stop(); showFrame(Number(event.currentTarget.value)); }} />
+    <input id="radar-time" type="range" min="0" max={Math.max(0, (timeline?.frames.length ?? 1) - 1)} step="1" value={index} disabled={!timeline} oninput={(event) => selectTimelineIndex(Number(event.currentTarget.value))} />
     <output for="radar-time">{timeline ? displayTime(timeline.frames[index].time) : 'Afventer data'}</output>
-  </div>
+  </div>{/if}
   <div class="legend" aria-label="Radarreflektivitet fra svag til kraftig"><span>Svagere</span><i></i><span>Kraftigere</span></div>
   <p class="note">Højst hvert andet tilgængelige tidspunkt vises. Farverne viser radarreflektivitet, ikke præcis nedbør ved jorden. Træk i kortet eller brug +/− for at zoome. Radarkortet er til personlig/ikke-kommerciel brug.</p>
   {#if error}<p class="notice" role="status">{error}</p>{/if}
@@ -301,6 +316,8 @@
   {#if coverageError}<p class="notice" role="status">Dækningslaget kunne ikke hentes; det er ukendt, hvor radarerne dækker.</p>{/if}
   {#if baseMapError}<p class="notice" role="status">Baggrundskortet kunne ikke hentes.</p>{/if}
   <p class="note">Radarkort: <a href="https://www.rainviewer.com/">RainViewer</a> · Baggrundskort: <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>. <a href="https://www.rainviewer.com/sources.html">Se RainViewers datakilder</a>.</p>
+  <details>
+  <summary>Andre radarkilder: DMI og MET Norway</summary>
   <h3>Sammenlign DMI og MET Norway / Yr</h3>
   <div class="comparison">
     <article>
@@ -337,6 +354,7 @@
     </article>
   </div>
   <p class="note">DMI og MET Norways kort er separate visninger og er ikke lagt oven i hinanden. MET Norways animation viser observationer, ikke en prognose. <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>.</p>
+  </details>
   <p class="note"><a href="https://vejr.tv2.dk/radar-fra-dmi-nedboer-i-danmark-lige-nu">Radar hos TV 2 Vejr</a> · <a href="https://www.accuweather.com/da/dk/aarhus/124594/weather-radar/124594">Radar for Aarhus hos AccuWeather</a></p>
   <p class="note">Andre vejrkort åbnes separat og indgår ikke i dette radarlag: <a href="https://www.buienradar.nl/">Buienradar</a> · <a href="https://www.wetteronline.de/">WetterOnline</a> · <a href="https://www.meteo.be/">Belgiske RMI/KMI</a> · <a href="https://www.smhi.se/">SMHI</a>.</p>
 </section>

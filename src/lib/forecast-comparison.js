@@ -211,7 +211,40 @@ export function makeAccuracyHighlights(graph, comparison, rows, metric) {
   });
 }
 
-export function makeForecastGraph(rows, sources, metric, domain) {
+export function ensembleTemperatureSegments(sources, domain, now) {
+  const points = sources.find((source) => source.id === 'gefs-ensemble')?.points ?? [];
+  const byTime = new Map();
+  for (const point of points) {
+    if (typeof point?.time !== 'string' || !/(?:Z|[+-]\d\d:\d\d)$/i.test(point.time)) continue;
+    const time = Date.parse(point.time);
+    if (!Number.isFinite(time) || time % 3_600_000 !== 0 ||
+        time < now || time < domain.start || time >= domain.end) continue;
+    const matches = byTime.get(time) ?? [];
+    matches.push(point);
+    byTime.set(time, matches);
+  }
+  const segments = [];
+  let segment = [];
+  let previous;
+  for (const [time, matches] of [...byTime].sort(([a], [b]) => a - b)) {
+    const point = matches[0];
+    const low = point.temperature - point.temperatureSpread;
+    const high = point.temperature + point.temperatureSpread;
+    const valid = matches.length === 1 && Number.isFinite(point.temperature) &&
+      Number.isFinite(point.temperatureSpread) && point.temperatureSpread >= 0 &&
+      Number.isFinite(low) && Number.isFinite(high);
+    if (!valid || (previous !== undefined && time - previous !== 3_600_000)) {
+      if (segment.length >= 2) segments.push(segment);
+      segment = [];
+    }
+    if (valid) segment.push({ time, low, high });
+    previous = time;
+  }
+  if (segment.length >= 2) segments.push(segment);
+  return segments;
+}
+
+export function makeForecastGraph(rows, sources, metric, domain, { spreadSegments = [] } = {}) {
   const series = [
     ...sources.map((source) => ({ id: source.id, label: source.label, color: source.color })),
     { id: 'average', label: 'Gennemsnit', color: '#ffffff' }
@@ -220,6 +253,9 @@ export function makeForecastGraph(rows, sources, metric, domain) {
     source.id === 'average' ? row.average[metric] : row.values[source.id]?.[metric]
   )).filter((value) => Number.isFinite(value));
   if (values.length === 0) return null;
+  if (metric === 'temperature') {
+    values.push(...spreadSegments.flatMap((segment) => segment.flatMap((point) => [point.low, point.high])));
+  }
 
   let minimum = ['cloudCover', 'humidity', 'precipitation', 'windSpeed', 'windGust', 'precipitationProbability'].includes(metric) ? 0 : Math.min(...values);
   let maximum = ['cloudCover', 'humidity', 'precipitationProbability'].includes(metric) ? 100 : Math.max(...values);
@@ -271,5 +307,11 @@ export function makeForecastGraph(rows, sources, metric, domain) {
     return { ...source, path: path.trim(), points };
   });
 
-  return { ticks, timeTicks, lines };
+  const spreadPaths = metric === 'temperature' ? spreadSegments.map((segment) => {
+    const coordinate = (point, value) =>
+      `${(lastTime === firstTime ? 60 : 60 + (point.time - firstTime) * 900 / (lastTime - firstTime)).toFixed(2)},${(15 + (maximum - value) * 140 / (maximum - minimum)).toFixed(2)}`;
+    return `M${segment.map((point) => coordinate(point, point.high)).join(' L')} L${[...segment].reverse()
+      .map((point) => coordinate(point, point.low)).join(' L')} Z`;
+  }) : [];
+  return { ticks, timeTicks, lines, spreadPaths };
 }

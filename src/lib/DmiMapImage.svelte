@@ -2,14 +2,15 @@
   import { onMount } from 'svelte';
   import { DMI_ANIMATION_INTERVAL_MS, preloadSatelliteFrames } from './satellite-player.js';
   import { reportWeatherErrors } from './weather-errors.svelte.js';
+  import { nearestMapFrameIndex } from './map-timeline.js';
 
-  let { type, alt } = $props();
+  let { type, alt, requestedTime = null, onTimelineChange } = $props();
   let frames = $state([]);
   let index = $state(0);
   let loading = $state(true);
   let error = $state(null);
   let playing = $state(false);
-  let autoplay = true;
+  let autoplay = !Number.isFinite(requestedTime);
   let images = [];
   let controller;
   let failed = $state(0);
@@ -23,6 +24,19 @@
     frameError && `${alt}: Billedet kunne ikke vises.`,
     failed && `${alt}: ${failed} billeder kunne ikke indlæses.`
   ]);
+  $effect(() => {
+    onTimelineChange?.({
+      times: frames.map((item) => item.time), index, playing, loading: loading || frameError,
+      source: alt, select: selectTimelineIndex, toggle
+    });
+  });
+
+  function selectTimelineIndex(nextIndex) {
+    autoplay = false;
+    stop();
+    index = nextIndex;
+    frameError = false;
+  }
 
   function displayTime(value) {
     return new Date(value).toLocaleString('da-DK', {
@@ -64,6 +78,7 @@
     const request = new AbortController();
     controller = request;
     const previousUrl = frame?.url;
+    const desiredTime = frame?.time ?? requestedTime;
     try {
       const response = await fetch(`/api/dmi-map-images/${type}/frames`, { signal: request.signal });
       const result = await response.json();
@@ -89,7 +104,7 @@
       frames = loaded.loaded.map((item) => item.frame);
       failed = loaded.failed;
       const previousIndex = frames.findIndex((item) => item.url === previousUrl);
-      index = previousIndex >= 0 ? previousIndex : Math.max(0, frames.length - 1);
+      index = previousIndex >= 0 ? previousIndex : Math.max(0, nearestMapFrameIndex(frames.map((item) => item.time), desiredTime));
       error = null;
       frameError = false;
       if (frames.length < 2) stop();
@@ -130,12 +145,12 @@
 
 {#if frame}
   <img class="weather-image" src={frame.url} alt={`${alt} · ${displayTime(frame.time)}`} onerror={() => { stop(); frameError = true; }} />
-  <div class="controls">
+  {#if !onTimelineChange}<div class="controls">
     <button onclick={toggle} disabled={loading || frameError || frames.length < 2}>{playing ? 'Pause' : 'Afspil'}</button>
     <label for={`${type}-image-time`}>Tidspunkt</label>
-    <input id={`${type}-image-time`} type="range" min="0" max={frames.length - 1} step="1" value={index} disabled={loading || frames.length < 2} oninput={(event) => { autoplay = false; stop(); index = Number(event.currentTarget.value); frameError = false; }} />
+    <input id={`${type}-image-time`} type="range" min="0" max={frames.length - 1} step="1" value={index} disabled={loading || frames.length < 2} oninput={(event) => selectTimelineIndex(Number(event.currentTarget.value))} />
     <output for={`${type}-image-time`}>{displayTime(frame.time)}</output>
-  </div>
+  </div>{/if}
   {#if frameError}<p class="notice" role="status">Billedet kunne ikke vises.</p>{/if}
 {:else if loading}
   <p class="note" role="status">Henter arkiverede DMI-billeder …</p>

@@ -6,7 +6,7 @@ import { render } from 'svelte/server';
 
 const source = await readFile(new URL('../src/lib/RadarOverview.svelte', import.meta.url), 'utf8');
 const instrumented = source
-  .replace('let { city } = $props();', 'let { city, testFrames = [], testIndex = 0 } = $props();')
+  .replace('let { city, requestedTime = null, onTimelineChange } = $props();', 'let { city, requestedTime = null, onTimelineChange, testFrames = [], testIndex = 0 } = $props();')
   .replace('let dmiFrames = $state([]);', 'let dmiFrames = $state(testFrames);')
   .replace('let dmiFrameIndex = $state(0);', 'let dmiFrameIndex = $state(testIndex);');
 let code = compile(instrumented, { generate: 'server', filename: 'RadarOverview.svelte' }).js.code;

@@ -8,7 +8,7 @@ const source = await readFile(new URL('../src/lib/DmiWmsOverview.svelte', import
 const outlines = await readFile(new URL('../src/lib/dmi-map-outlines.json', import.meta.url), 'utf8');
 const instrumented = source
   .replace("import outlines from './dmi-map-outlines.json';", `const outlines = ${outlines};`)
-  .replace('let { city } = $props();', 'let { city, testFrames = [], testBackground = "none", testOsmError = false } = $props();')
+  .replace('let { city, requestedTime = null, onTimelineChange } = $props();', 'let { city, requestedTime = null, onTimelineChange, testFrames = [], testBackground = "none", testOsmError = false } = $props();')
   .replace('let frames = $state([]);', 'let frames = $state(testFrames);')
   .replace("let background = $state('none');", 'let background = $state(testBackground);')
   .replace('let osmError = $state(false);', 'let osmError = $state(testOsmError);');

@@ -305,6 +305,31 @@ test('grafen viser nærmeste historiske prognose og sammenligningsgrundlaget', a
   assert.ok(average >= 0 && average < highlight && highlight < firstActual && firstActual < lastActual);
 });
 
+test('GEFS spread is shaded only on the temperature graph and explained in hourly and aggregated views', async (t) => {
+  t.mock.method(Date, 'now', () => Date.parse('2026-12-25T10:30:00Z'));
+  const points = [11, 12, 14, 15].map((hour) => ({
+    time: `2026-12-25T${hour}:00:00Z`, temperature: 10, temperatureSpread: 2, windSpeed: 3
+  }));
+  const props = { city: cities.aarhus, sources: [
+    { id: 'gefs-ensemble', label: 'GEFS', color: '#f5cb5c', points }
+  ] };
+  for (const period of ['centered', '7']) {
+    const body = await renderComponent('../src/lib/ForecastCharts.svelte', false, props, period);
+    const temperature = body.match(/<svg[^>]*aria-label="Temperatur,[\s\S]*?<\/svg>/)?.[0];
+    const wind = body.match(/<svg[^>]*aria-label="Vindhastighed,[\s\S]*?<\/svg>/)?.[0];
+    assert.ok(temperature);
+    assert.equal((temperature.match(/class="ensemble-spread\b/g) ?? []).length, 2);
+    assert.doesNotMatch(wind, /ensemble-spread/);
+    assert.match(body, /ikke et sandsynlighedsinterval/);
+    if (period === '7') assert.match(body, /Kurverne viser derimod periodegennemsnit/);
+  }
+  const missing = await renderComponent('../src/lib/ForecastCharts.svelte', false, {
+    ...props, sources: [{ ...props.sources[0], points: points.map(({ temperatureSpread, ...point }) => point) }]
+  }, 'centered');
+  assert.doesNotMatch(missing, /class="ensemble-spread\b/);
+  assert.match(missing, /Ingen sammenhængende fremtidige NOAA GEFS-temperaturspredninger/);
+});
+
 test('uge- og flerdøgnsgrafer viser flere perioder pr. dag uden at opfinde data', async (t) => {
   t.mock.method(Date, 'now', () => Date.parse('2026-12-25T00:00:00Z'));
   const props = { city: cities.hurghada, sources: [{

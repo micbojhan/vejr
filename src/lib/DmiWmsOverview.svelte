@@ -5,8 +5,9 @@
   import { dmiWmsLayers } from './dmi-wms-layers.js';
   import { DMI_ANIMATION_INTERVAL_MS, preloadSatelliteFrames, satellitePosition } from './satellite-player.js';
   import { reportWeatherErrors } from './weather-errors.svelte.js';
+  import { nearestMapFrameIndex } from './map-timeline.js';
 
-  let { city } = $props();
+  let { city, requestedTime = null, onTimelineChange } = $props();
   const markers = Object.values(cities).filter((item) => item.coverage?.dmi !== false)
     .map((item) => ({ ...item, position: satellitePosition(item) }));
   const zoomLevels = [1, 1.5, 2, 3];
@@ -18,7 +19,7 @@
   let background = $state('none');
   let osmError = $state(false);
   let playing = $state(false);
-  let autoplay = true;
+  let autoplay = !Number.isFinite(requestedTime);
   let loading = $state(true);
   let progress = $state('');
   let error = $state(null);
@@ -35,6 +36,20 @@
     failed && `DMI-kort: ${failed} billeder kunne ikke indlæses.`,
     background === 'osm' && osmError && "DMI-kort: Baggrundskortet er ikke tilgængeligt i arkivet."
   ]);
+  $effect(() => {
+    onTimelineChange?.({
+      times: frames.map((item) => item.time), index, playing, loading: loading || imageError,
+      source: `DMI · ${dmiWmsLayers.find((item) => item.id === layer)?.label ?? layer}`,
+      referenceTime: frame?.referenceTime, select: selectTimelineIndex, toggle
+    });
+  });
+
+  function selectTimelineIndex(nextIndex) {
+    autoplay = false;
+    stop();
+    index = nextIndex;
+    imageError = false;
+  }
 
   function displayTime(value) {
     return new Date(value).toLocaleString('da-DK', {
@@ -81,6 +96,7 @@
     const request = new AbortController();
     controller = request;
     const requestedLayer = layer;
+    const desiredTime = frame?.time ?? requestedTime;
     const previousUrl = frame?.url.startsWith(`/api/dmi-wms-frames/${requestedLayer}/`) ? frame.url : undefined;
     stop();
     loading = true;
@@ -113,7 +129,7 @@
       frames = preloaded.loaded.map((item) => item.frame).sort((a, b) => a.time - b.time || a.referenceTime - b.referenceTime);
       failed = preloaded.failed;
       const previousIndex = frames.findIndex((item) => item.url === previousUrl);
-      index = previousIndex >= 0 ? previousIndex : Math.max(0, frames.length - 1);
+      index = previousIndex >= 0 ? previousIndex : Math.max(0, nearestMapFrameIndex(frames.map((item) => item.time), desiredTime));
     } catch (cause) {
       if (!request.signal.aborted && !destroyed) {
         error = cause instanceof Error ? cause.message : 'Ukendt fejl ved DMI-kortet';
@@ -186,15 +202,15 @@
         {/each}
       </div>
     </div>
-    <div class="controls">
+    {#if !onTimelineChange}<div class="controls">
       <button onclick={toggle} disabled={loading || frames.length < 2 || imageError}>{playing ? 'Pause' : 'Afspil'}</button>
       <label for="dmi-wms-time">Tidspunkt</label>
-      <input id="dmi-wms-time" type="range" min="0" max={frames.length - 1} step="1" value={index} disabled={loading || frames.length < 2} oninput={(event) => { autoplay = false; stop(); index = Number(event.currentTarget.value); imageError = false; }} />
+      <input id="dmi-wms-time" type="range" min="0" max={frames.length - 1} step="1" value={index} disabled={loading || frames.length < 2} oninput={(event) => selectTimelineIndex(Number(event.currentTarget.value))} />
       <output for="dmi-wms-time" aria-live="polite">
         {displayTime(frame.time)}
         {#if frame.referenceTime}<small> · modelkørsel {displayTime(frame.referenceTime)}</small>{/if}
       </output>
-    </div>
+    </div>{/if}
     {#if loading}<p class="note" role="status">Forindlæser kortbilleder {progress} …</p>{/if}
     {#if imageError}<p class="notice" role="status">Kortbilledet kunne ikke vises.</p>{/if}
   {:else if loading}

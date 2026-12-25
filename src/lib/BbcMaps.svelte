@@ -1,9 +1,10 @@
 <script>
   import { onMount } from 'svelte';
   import { reportWeatherErrors } from './weather-errors.svelte.js';
+  import { nearestMapFrameIndex } from './map-timeline.js';
   import 'leaflet/dist/leaflet.css';
 
-  let { locations = [] } = $props();
+  let { locations = [], requestedTime = null, onTimelineChange } = $props();
   let mapElement = $state();
   let products = $state([]);
   let selectedProductId = $state('');
@@ -22,7 +23,7 @@
   let observationsArchiveOnly = $state(false);
   let observationsFetchedAt = $state(null);
   let playing = $state(false);
-  let autoplay = true;
+  let autoplay = !Number.isFinite(requestedTime);
 
   let leaflet;
   let map;
@@ -46,6 +47,22 @@
 
   const selectedProduct = $derived(products.find((product) => product.id === selectedProductId));
   const selectedFrame = $derived(selectedProduct?.timeseries[frameIndex]);
+  $effect(() => {
+    onTimelineChange?.({
+      times: (selectedProduct?.timeseries ?? []).map((frame) => Date.parse(frame.timestamp)),
+      index: frameIndex, playing, loading: loading || loadingTiles,
+      source: `BBC · ${selectedProduct ? productLabel(selectedProduct) : 'vejrkort'}`,
+      displayedTime: displayedTimestamp ? Date.parse(displayedTimestamp) : null,
+      select: selectTimelineIndex, toggle: togglePlayback
+    });
+  });
+
+  function selectTimelineIndex(nextIndex) {
+    autoplay = false;
+    stop();
+    frameIndex = nextIndex;
+    updateWeatherLayer();
+  }
   const locationIds = () => {
     if (Array.isArray(locations)) return locations.map(String).map((id) => id.trim()).filter(Boolean);
     return String(locations ?? '').split(',').map((id) => id.trim()).filter(Boolean);
@@ -142,6 +159,8 @@
   function selectProduct(id) {
     const product = products.find((candidate) => candidate.id === id);
     if (!product) return;
+    const currentTime = selectedFrame ? Date.parse(selectedFrame.timestamp)
+      : Number.isFinite(requestedTime) ? requestedTime : Date.now();
     stop();
     if (weatherLayer) { map.removeLayer(weatherLayer); weatherLayer = undefined; }
     displayedTimestamp = null;
@@ -149,12 +168,7 @@
     map.setMaxZoom(product.maxZoom);
     map.setMinZoom(product.minZoom);
     selectedProductId = id;
-    const currentTime = Date.now();
-    frameIndex = product.timeseries.reduce((nearest, frame, index) =>
-      Math.abs(Date.parse(frame.timestamp) - currentTime) <
-        Math.abs(Date.parse(product.timeseries[nearest].timestamp) - currentTime)
-        ? index
-        : nearest, 0);
+    frameIndex = Math.max(0, nearestMapFrameIndex(product.timeseries.map((frame) => Date.parse(frame.timestamp)), currentTime));
     if (product.boundingBox?.southWest && product.boundingBox?.northEast) {
       map.fitBounds([
         [product.boundingBox.southWest.lat, product.boundingBox.southWest.lng],
@@ -328,7 +342,7 @@
         {/each}
       </select>
     </label>
-    <button onclick={togglePlayback} disabled={!selectedProduct || selectedProduct.timeseries.length < 2}>
+    {#if !onTimelineChange}<button onclick={togglePlayback} disabled={!selectedProduct || selectedProduct.timeseries.length < 2}>
       {playing ? 'Pause' : 'Afspil'}
     </button>
     <label class="timeline">
@@ -340,15 +354,10 @@
         step="1"
         value={frameIndex}
         disabled={!selectedProduct || selectedProduct.timeseries.length < 2}
-        oninput={(event) => {
-          autoplay = false;
-          stop();
-          frameIndex = Number(event.currentTarget.value);
-          updateWeatherLayer();
-        }}
+        oninput={(event) => selectTimelineIndex(Number(event.currentTarget.value))}
       />
     </label>
-    {#if displayedTimestamp}<output>{displayTime(displayedTimestamp)}</output>{/if}
+    {#if displayedTimestamp}<output>{displayTime(displayedTimestamp)}</output>{/if}{/if}
     {#if loadingTiles && selectedFrame}<span role="status">Henter {displayTime(selectedFrame.timestamp)}…</span>{/if}
   </div>
 
