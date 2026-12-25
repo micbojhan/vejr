@@ -107,9 +107,11 @@ export function createDmiSatelliteFrameStore({ directory = path.resolve('.env.dm
     const cutoff = currentTime() - retention;
     return database((db) => {
       prune(db, cutoff);
-      return db.prepare(`SELECT source_time FROM dmi_satellite_frames
+      return db.prepare(`SELECT source_time, captured_at FROM dmi_satellite_frames
         WHERE layer = ? AND captured_at >= ? ORDER BY source_time`).all(layer, cutoff)
-        .map(({ source_time: time }) => ({ time, url: `/api/dmi-satellite-frames/${layer}/${time}` }));
+        .map(({ source_time: time, captured_at: capturedAt }) => ({
+          time, capturedAt, url: `/api/dmi-satellite-frames/${layer}/${time}`
+        }));
     });
   }
   async function lookup(layer, time, image) {
