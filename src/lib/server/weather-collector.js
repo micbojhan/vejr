@@ -169,8 +169,8 @@ export function createWeatherCollector({
     if (failures.length) throw new Error(`Lagring mislykkedes: ${failures.join(', ')}`);
   }
 
-  async function collectHurghadaObservations(city) {
-    const result = await clients.fetchHurghadaObservations();
+  async function collectHurghadaObservations(city, policy) {
+    const result = await clients.fetchHurghadaObservations({ policy, now: now() });
     if (!Array.isArray(result?.points) || !result.points.length) throw new Error('NOAA GHCNh indeholder ingen observationer');
     const failures = await save({ city: city.id, observations: [{
       source: 'noaa-ghcnh-hegn', sourceRetrievedAt: result.retrievedAt,
@@ -385,7 +385,7 @@ export function createWeatherCollector({
       for (const city of places) {
         for (const [name, collect, minimumDelay] of jobs) {
           if (!supportsCityJob(city, name)) continue;
-          scheduled.push([`collector-${city.id}-${name}`, () => collect(city), false, false, minimumDelay]);
+          scheduled.push([`collector-${city.id}-${name}`, (policy) => collect(city, policy), false, false, minimumDelay]);
         }
       }
       if (hasDmiPlaces && mapEnabled) {
@@ -417,6 +417,10 @@ export function createWeatherCollector({
       const historicalJobIndex = scheduled.findIndex(([key]) => key === 'collector-hurghada-historical-weather');
       if (historicalJobIndex > 0) {
         scheduled.unshift(scheduled.splice(historicalJobIndex, 1)[0]);
+      }
+      const airportJobIndex = scheduled.findIndex(([key]) => key === 'collector-hurghada-ghcnh-observations');
+      if (airportJobIndex > 1) {
+        scheduled.splice(1, 0, scheduled.splice(airportJobIndex, 1)[0]);
       }
       const imageRun = runDmiImageJobs();
       try {

@@ -56,6 +56,24 @@ test('fetches both station years at year boundary and fails closed on upstream e
     new Response('', { headers: { 'content-length': String(17 * 1024 * 1024) } }) }), /for stor/);
 });
 
+test('preserves provider Retry-After deadlines, including invalid deadlines', async () => {
+  let delay;
+  let expiry;
+  const policy = {
+    setMinimumDelay: (value) => { delay = value; },
+    setExpiresAt: (value) => { expiry = value; }
+  };
+  const request = (retryAfter) => fetchHurghadaObservations({
+    now, policy, fetchImpl: async () => new Response('', { status: 429, headers: { 'Retry-After': retryAfter } })
+  });
+  await assert.rejects(request('172800'), /HTTP 429/);
+  assert.equal(delay, 172_800_000);
+  await assert.rejects(request('Wed, 06 Jan 2027 12:00:00 GMT'), /HTTP 429/);
+  assert.equal(expiry, Date.parse('2027-01-06T12:00:00Z'));
+  await assert.rejects(request('not-a-deadline'), /manuel undersøgelse/);
+  assert.equal(expiry, Number.MAX_SAFE_INTEGER);
+});
+
 test('fetched station observations survive archiving and remain separate from reanalysis', async (t) => {
   const directory = await mkdtemp(path.resolve('.env.ghcnh-history-test-'));
   t.after(() => rm(directory, { recursive: true, force: true }));

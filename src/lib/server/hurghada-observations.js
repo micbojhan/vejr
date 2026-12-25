@@ -78,7 +78,7 @@ async function boundedText(response) {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-export async function fetchHurghadaObservations({ fetchImpl = fetch, now = Date.now() } = {}) {
+export async function fetchHurghadaObservations({ fetchImpl = fetch, now = Date.now(), policy } = {}) {
   if (!Number.isFinite(now)) throw new TypeError('Invalid clock');
   const firstYear = new Date(now - WINDOW).getUTCFullYear();
   const lastYear = new Date(now).getUTCFullYear();
@@ -91,7 +91,20 @@ export async function fetchHurghadaObservations({ fetchImpl = fetch, now = Date.
     });
     if (response.status !== 200) {
       const error = new Error(`NOAA GHCNh svarede HTTP ${response.status}`);
-      if (response.status === 429 || response.status === 503) error.throttled = true;
+      if (response.status === 429 || response.status === 503) {
+        error.throttled = true;
+        const retryAfter = response.headers.get('retry-after');
+        if (retryAfter !== null) {
+          if (/^\d+$/.test(retryAfter) && Number.isSafeInteger(Number(retryAfter))) {
+            policy?.setMinimumDelay(Math.min(Number.MAX_SAFE_INTEGER, Number(retryAfter) * 1000));
+          } else if (Number.isFinite(Date.parse(retryAfter))) {
+            policy?.setExpiresAt(Date.parse(retryAfter));
+          } else {
+            policy?.setExpiresAt(Number.MAX_SAFE_INTEGER);
+            error.message += '; ugyldig Retry-After kræver manuel undersøgelse';
+          }
+        }
+      }
       throw error;
     }
     points.push(...parseHurghadaObservations(await boundedText(response), { now, year }));

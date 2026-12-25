@@ -77,7 +77,7 @@
   let comparisonRows = $derived(hasHistory
     ? combineForecasts(selectedSources.map((source) => ({ ...source, duplicateOf: [] })), now, domain.end, domain.start)
     : []);
-  const isActual = (id) => ['dmi-observation', 'dmi-municipality', 'open-meteo-reanalysis'].includes(id);
+  const isActual = (id) => ['dmi-observation', 'dmi-municipality', 'noaa-ghcnh-hegn', 'open-meteo-reanalysis'].includes(id);
   const linePriority = (id) => id === 'average' ? 3 : isActual(id) ? 2 : (id === 'yr' || id === 'dmi' ? 1 : 0);
   let charts = $derived(forecastMetrics.map((metric) => {
     const graph = makeForecastGraph(rows, sources, metric.key, domain);
@@ -161,7 +161,7 @@
     {/if}
     <p>Graferne viser prognoser for {city.name}. Den stiplede hvide linje er et simpelt gennemsnit, hvor modeller fra samme leverandør først samles i én leverandørværdi. Der kræves mindst to leverandørgrupper.</p>
     {#if hasHistory}
-      <p class="note">Før nu vises tidligere gemte prognoser sammen med særskilt markerede faktiske værdier, når de er tilgængelige. DMI-stationsmålinger er rå punktmålinger; kommuneværdier er arealværdier. For Hurghada bruges Open-Meteos IFS-reanalyse, som kombinerer observationer med en vejrmodel og ikke er en lokal stationsmåling. Referenceværdier indgår ikke i prognosegennemsnittet. Efter nu vises aktuelle prognoser. Manglende data efterlades tomme.</p>
+      <p class="note">Før nu vises tidligere gemte prognoser sammen med særskilt markerede faktiske værdier, når de er tilgængelige. DMI-stationsmålinger er rå punktmålinger; kommuneværdier er arealværdier. For Hurghada vises forsinkede stationsmålinger fra lufthavnen HEGN og Open-Meteos IFS-reanalyse. Reanalysen kombinerer observationer med en vejrmodel og er ikke en lokal stationsmåling. Stationen prioriteres i sammenligningen, når der er tilstrækkeligt mange fælles tidspunkter; ellers bruges reanalysen. Referenceværdier indgår ikke i prognosegennemsnittet. Efter nu vises aktuelle prognoser. Manglende data efterlades tomme.</p>
     {:else if buckets}
       <p class="note">Hvert punkt er et simpelt gennemsnit af de tilgængelige prognosepunkter fra samme kilde i perioden. Kildernes antal og tidsafstand kan variere; det er ikke nødvendigvis et repræsentativt tidsvægtet gennemsnit. Der beregnes ikke gennemsnit på tværs af kilder for disse perioder. Nedbør summeres kun, når alle timer i perioden har en gyldig værdi. I dag vises kun fremtidige punkter.</p>
     {:else}
@@ -417,7 +417,7 @@
     {/if}
     <p class="attribution">Prognoser fra <a href="https://www.yr.no/">Yr</a>, <a href="https://api.met.no/">MET Norway</a>, <a href="https://www.dmi.dk/">DMI</a>, DWD, <a href="https://www.knmi.nl/">KNMI</a>, <a href="https://www.ecmwf.int/">ECMWF</a>, <a href="https://meteofrance.com/">Météo-France</a>, <a href="https://www.chmi.cz/">CHMI</a> og <a href="https://www.metoffice.gov.uk/">Met Office</a>; modellerne fra DWD, KNMI, ECMWF, Météo-France, CHMI og Met Office leveres og bearbejdes af <a href="https://open-meteo.com/">Open-Meteo</a>. Data er bearbejdet og sammenlignet. ECMWF, MET Norway, KNMI og Open-Meteo: <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. Powered by Met Office data: <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>; beregninger baseret på Met Office-data skal deles på samme eller kompatible vilkår.</p>
     <p class="attribution">Globale prognoser fra <a href="https://www.weather.gov/">NOAA</a>, <a href="https://weather.gc.ca/">Canadas vejrtjeneste</a> og <a href="https://www.jma.go.jp/">JMA</a>, leveret og bearbejdet af <a href="https://open-meteo.com/">Open-Meteo</a> (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>).</p>
-    {#if city.id === 'hurghada'}<p class="attribution">Historisk vejrreference: <a href="https://open-meteo.com/en/docs/historical-weather-api">Open-Meteo Historical Weather API</a>, ECMWF IFS 9 km reanalyse (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>). Reanalyse er en observationstilpasset modelanalyse, ikke en lokal målestation.</p>{/if}
+    {#if city.id === 'hurghada'}<p class="attribution">Historiske målinger: <a href="https://registry.opendata.aws/noaa-ghcnh/">NOAA GHCNh</a>, Hurghada lufthavn HEGN (CC0; forsinkede data). Supplerende reference: <a href="https://open-meteo.com/en/docs/historical-weather-api">Open-Meteo Historical Weather API</a>, ECMWF IFS 9 km reanalyse (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>). Reanalyse er en observationstilpasset modelanalyse, ikke en lokal målestation.</p>{/if}
     {#if city.bbcId}<p class="attribution">Prognose fra <a href={`https://www.bbc.com/weather/${city.bbcId}`}>BBC Weather</a>.</p>{/if}
   </div>
 </section>

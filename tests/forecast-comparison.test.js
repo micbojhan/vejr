@@ -82,6 +82,24 @@ test('uses Hurghada reanalysis when no DMI station or municipality reference is 
   assert.deepEqual(comparison.winners.map(({ source }) => source.id), ['yr', 'met']);
 });
 
+test('prefers airport observations on matching hours and falls back to reanalysis for sparse stations', () => {
+  const { sources, rawRows, now, start } = accuracyFixture();
+  sources.splice(sources.findIndex((source) => source.id === 'dmi-observation'), 1);
+  sources.splice(sources.findIndex((source) => source.id === 'dmi-municipality'), 1);
+  const points = Array.from({ length: 4 }, (_, index) => ({
+    time: new Date(start + index * 3_600_000).toISOString(), temperature: 1
+  }));
+  sources.push({ id: 'noaa-ghcnh-hegn', includeInAverage: false, points: [...points,
+    { time: new Date(start + 35 * 60_000).toISOString(), temperature: 7 }] });
+  sources.push({ id: 'open-meteo-reanalysis', includeInAverage: false, points });
+  const rows = rawRows();
+  assert.ok(rows.some((row) => row.time === new Date(start + 35 * 60_000).toISOString() &&
+    row.values['noaa-ghcnh-hegn'].temperature === 7));
+  assert.equal(compareHistoricalForecasts(rows, sources, 'temperature', now).reference.id, 'noaa-ghcnh-hegn');
+  sources.find((source) => source.id === 'noaa-ghcnh-hegn').points.splice(2, 2);
+  assert.equal(compareHistoricalForecasts(rawRows(), sources, 'temperature', now).reference.id, 'open-meteo-reanalysis');
+});
+
 test('kræver mindst to prognoser og tre fælles timer og afviser for sene snapshots', () => {
   const { sources, rawRows, now } = accuracyFixture();
   sources.find((source) => source.id === 'icon').points.forEach((point) => { point.savedAt = point.time; });

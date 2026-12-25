@@ -286,6 +286,7 @@ test('collects Hurghada DMI site data and global sources without regional DMI fe
       'ecmwf-open-data', 'dwd-global', 'dwd-aicon', 'meteofrance', 'meteofrance-world',
       'gfs', 'gefs-ensemble', 'gem', 'jma', 'cma', 'historical-weather', 'ghcnh-observations', 'bbc', 'bbc-maps'].sort());
   assert.deepEqual(fixture.calls[0], ['historical-weather', 'hurghada']);
+  assert.deepEqual(fixture.calls[1], ['ghcnh-observations', 'hurghada']);
   assert.deepEqual(additional, [['hurghada', { dmi: false, yr: true }]]);
   assert.deepEqual(globals, [{ dmi: false, yr: true }]);
   assert.equal(archivedMaps, 0);
@@ -350,7 +351,11 @@ test('GHCNh cooldown survives restart and a failed refresh does not replace arch
   assert.equal(fixture.calls.filter(([name]) => name === 'ghcnh-observations').length, 1);
   const saved = fixture.saved.filter((entry) => entry.observations?.[0]?.source === 'noaa-ghcnh-hegn').length;
   let attempts = 0;
-  fixture.clients.fetchHurghadaObservations = async () => { attempts++; throw new Error('test outage'); };
+  fixture.clients.fetchHurghadaObservations = async ({ policy }) => {
+    attempts++;
+    policy.setMinimumDelay(48 * 60 * 60_000);
+    throw new Error('test outage');
+  };
   time += 60 * 60_000;
   fixture.options.cache = createDmiSiteCache({ directory, now: () => time });
   await createWeatherCollector(fixture.options).runOnce();
@@ -360,6 +365,9 @@ test('GHCNh cooldown survives restart and a failed refresh does not replace arch
   assert.equal(attempts, 1);
   assert.equal(fixture.saved.filter((entry) => entry.observations?.[0]?.source === 'noaa-ghcnh-hegn').length, saved);
   assert.ok(fixture.errors.some(([message]) => message.includes('test outage')));
+  time += 24 * 60 * 60_000;
+  await createWeatherCollector(fixture.options).runOnce();
+  assert.equal(attempts, 1);
 });
 
 test('collects each station once independently of cities and persists separate station keys', async () => {

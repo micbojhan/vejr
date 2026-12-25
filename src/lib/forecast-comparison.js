@@ -86,7 +86,9 @@ export function combineForecasts(sources, now = Date.now(), end = Math.floor(now
     includeInAverage: source.includeInAverage !== false,
     points: new Map(source.points.flatMap((point) => {
       const time = Date.parse(point.time);
-      return Number.isFinite(time) && time % (source.includeInAverage === false ? 600_000 : 3_600_000) === 0 && time >= start && time < end
+      return Number.isFinite(time) &&
+        (source.id === 'noaa-ghcnh-hegn' || time % (source.includeInAverage === false ? 600_000 : 3_600_000) === 0) &&
+        time >= start && time < end
         ? [[time, point]]
         : [];
     }))
@@ -159,7 +161,7 @@ export function compareHistoricalForecasts(rows, sources, metric, now) {
     (source.includeInAverage !== false || source.includeInHistoricalComparison === true) &&
     !(metric === 'precipitation' && ['yr', 'dmi'].includes(source.id)));
 
-  for (const referenceId of ['dmi-observation', 'dmi-municipality', 'open-meteo-reanalysis']) {
+  for (const referenceId of ['dmi-observation', 'dmi-municipality', 'noaa-ghcnh-hegn', 'open-meteo-reanalysis']) {
     const reference = sources.find((source) => source.id === referenceId);
     if (!reference) continue;
     const comparable = rows.filter((row) => Date.parse(row.time) + 3_600_000 <= now &&
