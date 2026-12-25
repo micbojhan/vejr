@@ -54,7 +54,7 @@ test('byvalg har en standard og afviser ukendte eller gentagne værdier', async 
   }
 });
 
-test('Hurghada afviser regionale kilder og henter kun den globale europæiske model', async (t) => {
+test('Hurghada afviser regionale kilder og henter globale modeller fra arkivet', async (t) => {
   const previousEnv = process.env.NODE_ENV;
   process.env.NODE_ENV = 'development';
   t.after(() => {
@@ -90,10 +90,40 @@ test('Hurghada afviser regionale kilder og henter kun den globale europæiske mo
   const data = await response.json();
   assert.match(data.knmi.unavailable, /dækker ikke/);
   assert.equal(data.ukmo.data.points[0].temperature, 25);
-  assert.equal(latest.mock.callCount(), 1);
-  assert.deepEqual(latest.mock.calls[0].arguments[0], {
-    source: 'open-meteo', resource: 'forecast-ukmo_global_deterministic_10km', city: 'hurghada'
+  assert.equal(data.ecmwf.data.points[0].temperature, 25);
+  assert.equal(data.ecmwf.data.retrievedAt, '2026-12-19T12:00:00Z');
+  assert.equal(latest.mock.callCount(), 2);
+  assert.deepEqual(latest.mock.calls.map((call) => call.arguments[0]).sort((a, b) => a.resource.localeCompare(b.resource)), [
+    { source: 'open-meteo', resource: 'forecast-ecmwf_ifs', city: 'hurghada' },
+    { source: 'open-meteo', resource: 'forecast-ukmo_global_deterministic_10km', city: 'hurghada' }
+  ]);
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
+test('en manglende ECMWF-prognose forhindrer ikke de andre modeller i at svare', async (t) => {
+  const previousEnv = process.env.NODE_ENV;
+  process.env.NODE_ENV = 'development';
+  t.after(() => {
+    if (previousEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previousEnv;
   });
+  const fetch = t.mock.method(globalThis, 'fetch', async () => { throw new Error('Uventet netværkskald'); });
+  t.mock.method(console, 'error', () => {});
+  t.mock.method(rawWeatherHistory, 'latest', async ({ resource }) => resource === 'forecast-ecmwf_ifs' ? null : ({
+    payloadJson: JSON.stringify({
+      hourly: { time: [1797688800], temperature_2m: [3], apparent_temperature: [1], precipitation: [0],
+        wind_speed_10m: [4], cloud_cover: [80], relative_humidity_2m: [90], pressure_msl: [1000] },
+      hourly_units: { time: 'unixtime', temperature_2m: '°C', apparent_temperature: '°C', precipitation: 'mm',
+        wind_speed_10m: 'm/s', cloud_cover: '%', relative_humidity_2m: '%', pressure_msl: 'hPa' }
+    }),
+    fetchedAt: '2026-12-19T12:00:00Z'
+  }));
+  const response = await europeanForecasts(event('?city=silkeborg'));
+  const data = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(data.knmi.data.points[0].temperature, 3);
+  assert.equal(data.ukmo.data.points[0].temperature, 3);
+  assert.match(data.ecmwf.error, /ikke tilgængelig/);
   assert.equal(fetch.mock.callCount(), 0);
 });
 

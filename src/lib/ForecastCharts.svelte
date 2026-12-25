@@ -3,7 +3,7 @@
   import { combineForecasts, compareHistoricalForecasts, forecastMetrics, makeAccuracyHighlights, makeForecastGraph } from './forecast-comparison.js';
   import { buildForecastPeriods } from './forecast-periods.js';
 
-  let { city, sources: availableSources, graphHistory, graphHistoryError, graphHistoryLoading, actualHistory, actualHistoryError, actualHistoryLoading, longForecast, dailyForecasts = [], yrError, metError, metModelError, iconError, dmiError, dmiModelError, knmiError, ukmoError, europeanError, bbcError, yrLoading, iconLoading, dmiLoading, dmiModelLoading, metModelLoading, europeanLoading, bbcLoading, historyErrors = [], onPeriodChange } = $props();
+  let { city, sources: availableSources, graphHistory, graphHistoryError, graphHistoryLoading, actualHistory, actualHistoryError, actualHistoryLoading, longForecast, dailyForecasts = [], yrError, metError, metModelError, iconError, dmiError, dmiModelError, knmiError, ukmoError, ecmwfError, europeanError, bbcError, yrLoading, iconLoading, dmiLoading, dmiModelLoading, metModelLoading, europeanLoading, bbcLoading, historyErrors = [], onPeriodChange } = $props();
 
   let now = $state(Date.now());
   let selectedPeriod = $state('centered');
@@ -198,6 +198,7 @@
         <li><strong>DMI HARMONIE / Open-Meteo:</strong> En supplerende modelprognose, som også bruges, hvis byprognosen ikke kan hentes.</li>
         <li><strong>KNMI HARMONIE / Open-Meteo:</strong> Det nederlandske meteorologiske instituts europæiske HARMONIE-AROME-model. Den er beslægtet med andre HARMONIE-prognoser, men er ikke nødvendigvis den samme modelkørsel.</li>
         <li><strong>Met Office / Open-Meteo:</strong> Den britiske vejrtjenestes globale 10 km-model. Open-Meteo oplyser, at de åbne data er cirka fire timer forsinkede.</li>
+        <li><strong>ECMWF IFS / Open-Meteo:</strong> En global modelprognose fra <a href="https://www.ecmwf.int/">ECMWF</a>, bearbejdet af <a href="https://open-meteo.com/en/docs/ecmwf-api">Open-Meteo</a>, som interpolerer nogle tidspunkter og beregner visse felter. Data er prognoser, ikke målinger.</li>
         <li><strong>BBC Weather:</strong> Byprognosen hentes fra BBC's webtjeneste for Aarhus og Hurghada. Tjenesten er ikke et dokumenteret offentligt API og kan ændre sig.</li>
       </ul>
       <p><a href="https://vejr.tv2.dk/">TV 2</a> angiver også MET Norway som en kilde, men vi har ikke verificeret en selvstændig TV 2-prognose til sammenligning. Modellerne kan bruge fælles grunddata og er ikke nødvendigvis uafhængige.</p>
@@ -211,6 +212,7 @@
     {#if europeanError}<p class="notice" role="status">Europæiske modeldata kunne ikke hentes: {europeanError}</p>{/if}
     {#if knmiError}<p class="notice" role="status">{knmiError}</p>{/if}
     {#if ukmoError}<p class="notice" role="status">{ukmoError}</p>{/if}
+    {#if ecmwfError}<p class="notice" role="status">{ecmwfError}</p>{/if}
     {#if bbcError}<p class="notice" role="status">BBC Weather kunne ikke hentes: {bbcError}</p>{/if}
     {#if !city.bbcId}<p class="note">BBC Weather er endnu ikke verificeret for {city.name}.</p>{/if}
     {#if yrLoading}<p role="status">Henter Yr-prognose...</p>{/if}
@@ -218,7 +220,7 @@
     {#if dmiLoading}<p role="status">Henter DMI's byprognose...</p>{/if}
     {#if dmiModelLoading}<p role="status">Henter DMI HARMONIE fra Open-Meteo...</p>{/if}
     {#if metModelLoading}<p role="status">Henter MET Nordic fra Open-Meteo...</p>{/if}
-    {#if europeanLoading}<p role="status">Henter KNMI og Met Office fra Open-Meteo...</p>{/if}
+    {#if europeanLoading}<p role="status">Henter KNMI, Met Office og ECMWF fra Open-Meteo...</p>{/if}
     {#if bbcLoading}<p role="status">Henter BBC Weather...</p>{/if}
 
     {#if rows.length === 0}
@@ -371,7 +373,7 @@
         <p class="note">MET Norways langtidsprognose er ikke tilgængelig.</p>
       {/if}
     {/if}
-    <p class="attribution">Prognoser fra <a href="https://www.yr.no/">Yr</a>, <a href="https://api.met.no/">MET Norway</a>, <a href="https://www.dmi.dk/">DMI</a>, DWD, <a href="https://www.knmi.nl/">KNMI</a> og <a href="https://www.metoffice.gov.uk/">Met Office</a>; modellerne fra DWD, KNMI og Met Office leveres og bearbejdes af <a href="https://open-meteo.com/">Open-Meteo</a>. Data er bearbejdet og sammenlignet. MET Norway, KNMI og Open-Meteo: <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. Powered by Met Office data: <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>; beregninger baseret på Met Office-data skal deles på samme eller kompatible vilkår.</p>
+    <p class="attribution">Prognoser fra <a href="https://www.yr.no/">Yr</a>, <a href="https://api.met.no/">MET Norway</a>, <a href="https://www.dmi.dk/">DMI</a>, DWD, <a href="https://www.knmi.nl/">KNMI</a>, <a href="https://www.ecmwf.int/">ECMWF</a> og <a href="https://www.metoffice.gov.uk/">Met Office</a>; modellerne fra DWD, KNMI, ECMWF og Met Office leveres og bearbejdes af <a href="https://open-meteo.com/">Open-Meteo</a>. Data er bearbejdet og sammenlignet. ECMWF, MET Norway, KNMI og Open-Meteo: <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. Powered by Met Office data: <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>; beregninger baseret på Met Office-data skal deles på samme eller kompatible vilkår.</p>
     {#if city.bbcId}<p class="attribution">Prognose fra <a href={`https://www.bbc.com/weather/${city.bbcId}`}>BBC Weather</a>.</p>{/if}
   </div>
 </section>

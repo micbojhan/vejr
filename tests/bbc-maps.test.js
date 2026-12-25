@@ -77,6 +77,7 @@ test('archives JSON snapshots for 30 days and expires images after 24 hours', as
   await store.saveResource('index', { value: 1 });
   await store.saveResource('index', { value: 2 });
   await store.saveTile('map:uk-radar/frame', png(), 'image/png');
+  await store.recordRequestUrl('https://example.test/observations?locations=123&api_key=secret');
 
   assert.deepEqual((await store.getResource('index')).payload, { value: 2 });
   assert.deepEqual((await store.getTile('map:uk-radar/frame')).image, png());
@@ -88,10 +89,14 @@ test('archives JSON snapshots for 30 days and expires images after 24 hours', as
   const db = new DatabaseSync(path.join(dir, 'bbc-maps.sqlite'));
   try {
     assert.equal(db.prepare('SELECT count(*) AS n FROM bbc_map_json_history').get().n, 2);
+    const url = db.prepare('SELECT request_url FROM bbc_map_request_urls').get().request_url;
+    assert.match(url, /locations=123/);
+    assert.ok(!url.includes('secret'));
     time += 29 * 24 * 60 * 60 * 1000;
     await store.cleanup();
     assert.equal(await store.getResource('index'), null);
     assert.equal(db.prepare('SELECT count(*) AS n FROM bbc_map_json_history').get().n, 0);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM bbc_map_request_urls').get().n, 0);
   } finally { db.close(); }
 });
 
@@ -145,6 +150,13 @@ test('collects a bounded multi-tile, multi-frame batch without page requests', a
   assert.equal(observationRequest.url.search, '?locations=123%2C456');
   assert.deepEqual([...observationRequest.url.searchParams.keys()], ['locations']);
   assert.equal(observationRequest.options.redirect, 'error');
+  const db = new DatabaseSync(path.join(dir, 'bbc-maps.sqlite'));
+  try {
+    const urls = db.prepare('SELECT request_url FROM bbc_map_request_urls').all().map(({ request_url }) => request_url);
+    assert.ok(urls.includes('https://weather-broker-cdn.api.bbci.co.uk/en/maps/index'));
+    assert.ok(urls.includes(observationRequest.url.href));
+    assert.ok(urls.includes(tiles[0].url.href));
+  } finally { db.close(); }
 });
 
 test('validates BBC location IDs and rejects out-of-range tile coordinates', async (t) => {

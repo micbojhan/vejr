@@ -53,7 +53,7 @@ export const openMeteoDailyVariables = [
   'wet_bulb_temperature_2m_max', 'wet_bulb_temperature_2m_min', 'vapour_pressure_deficit_max'
 ].join(',');
 
-export function createOpenMeteoForecastClient(model, modelName, fetchImpl = fetchArchivedWeather, now = () => Date.now(), persistentCache = fetchImpl === fetchArchivedWeather ? openMeteoCache : undefined) {
+export function createOpenMeteoForecastClient(model, modelName, fetchImpl = fetchArchivedWeather, now = () => Date.now(), persistentCache = fetchImpl === fetchArchivedWeather ? openMeteoCache : undefined, forecastDays = 16) {
   const cache = new Map();
   const pending = new Map();
 
@@ -77,7 +77,7 @@ export function createOpenMeteoForecastClient(model, modelName, fetchImpl = fetc
         wind_speed_unit: 'ms',
         timeformat: 'unixtime',
         timezone: 'UTC',
-        forecast_days: '16'
+        forecast_days: String(forecastDays)
       });
 
       const cached = archiveOnly ? undefined : persistentCache?.get(url.href, now(), cacheDuration);

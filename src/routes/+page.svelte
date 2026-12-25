@@ -71,7 +71,8 @@
       yr: yrSite?.forecast?.retrievedAt, dmi: dmiSite?.forecast?.retrievedAt,
       'met-model': metModel?.retrievedAt, icon: iconForecast?.retrievedAt,
       'dmi-model': dmiModel?.retrievedAt, knmi: europeanForecasts?.knmi?.data?.retrievedAt,
-      ukmo: europeanForecasts?.ukmo?.data?.retrievedAt, bbc: bbcForecast?.retrievedAt
+      ukmo: europeanForecasts?.ukmo?.data?.retrievedAt, ecmwf: europeanForecasts?.ecmwf?.data?.retrievedAt,
+      bbc: bbcForecast?.retrievedAt
     };
     return createForecastSources({
       yrForecast: yrSite?.forecast?.data?.points,
@@ -82,6 +83,7 @@
       dmiModelForecast: dmiModel?.points,
       knmiForecast: europeanForecasts?.knmi?.data?.points,
       ukmoForecast: europeanForecasts?.ukmo?.data?.points,
+      ecmwfForecast: europeanForecasts?.ecmwf?.data?.points,
       bbcForecast: bbcForecast?.points
     }).map((source) => ({
       ...source, points: source.points.map((point) => ({ ...point, retrievedAt: fetched[source.id] }))
@@ -92,7 +94,8 @@
     { id: 'met-model', label: 'MET Nordic', data: metModel },
     { id: 'dmi-model', label: 'DMI HARMONIE', data: dmiModel },
     { id: 'knmi', label: 'KNMI HARMONIE', data: europeanForecasts?.knmi?.data },
-    { id: 'ukmo', label: 'Met Office', data: europeanForecasts?.ukmo?.data }
+    { id: 'ukmo', label: 'Met Office', data: europeanForecasts?.ukmo?.data },
+    { id: 'ecmwf', label: 'ECMWF IFS', data: europeanForecasts?.ecmwf?.data }
   ].filter((source) => source.data?.daily?.length || source.data?.dailyError));
   let forecastLoading = $derived((!weather && !error) || yrLoading || dmiLoading || iconLoading ||
     dmiModelLoading || metModelLoading || europeanLoading || bbcLoading);
@@ -106,6 +109,7 @@
     europeanError && `Europæiske modeller: ${europeanError}`,
     europeanForecasts?.knmi?.error && `KNMI: ${europeanForecasts.knmi.error}`,
     europeanForecasts?.ukmo?.error && `Met Office: ${europeanForecasts.ukmo.error}`,
+    europeanForecasts?.ecmwf?.error && `ECMWF IFS: ${europeanForecasts.ecmwf.error}`,
     (bbcError || bbcForecast?.staleError) && `BBC Weather: ${bbcError || bbcForecast.staleError}`
   ].filter(Boolean));
   let failedMaps = $state([]);
@@ -357,8 +361,7 @@
     }
     if (hasMetNordicCoverage) loadMetModel();
     else metModelLoading = false;
-    if (city.coverage?.knmi !== false || city.coverage?.ukmo !== false) loadEuropeanForecasts();
-    else europeanLoading = false;
+    loadEuropeanForecasts();
     if (city.bbcId) loadBbcForecast();
     else bbcLoading = false;
     loadHistoricalForecast();
@@ -489,6 +492,7 @@
         {metModelLoading}
         knmiError={europeanForecasts?.knmi?.error}
         ukmoError={europeanForecasts?.ukmo?.error}
+        ecmwfError={europeanForecasts?.ecmwf?.error}
         {europeanError}
         {europeanLoading}
         bbcError={bbcError || bbcForecast?.staleError}

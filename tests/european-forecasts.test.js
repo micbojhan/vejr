@@ -20,7 +20,7 @@ async function directory(t) {
   return dir;
 }
 
-test('henter begge modeller og deler vedvarende cache pr. model og by', async (t) => {
+test('henter modeller og deler vedvarende cache pr. model og by', async (t) => {
   const dir = await directory(t);
   let now = Date.parse('2026-12-19T14:00:00Z');
   const urls = [];
@@ -32,28 +32,32 @@ test('henter begge modeller og deler vedvarende cache pr. model og by', async (t
     fetchImpl, now: () => now, cache: createDmiSiteCache({ directory: dir, now: () => now })
   });
   const first = client();
-  const [knmi, sameKnmi, ukmo] = await Promise.all([
+  const [knmi, sameKnmi, ukmo, ecmwf] = await Promise.all([
     first.fetchKnmiForecast(cities.aarhus),
     first.fetchKnmiForecast(cities.aarhus),
-    first.fetchUkmoForecast(cities.aarhus)
+    first.fetchUkmoForecast(cities.aarhus),
+    first.fetchEcmwfForecast(cities.aarhus)
   ]);
   assert.deepEqual(knmi, sameKnmi);
   assert.equal(knmi.points[0].precipitation, 0.8);
   assert.equal(ukmo.points[1].precipitation, null);
+  assert.equal(ecmwf.points[0].temperature, 3);
   assert.deepEqual(urls.map((url) => url.searchParams.get('models')).sort(),
-    ['knmi_harmonie_arome_europe', 'ukmo_global_deterministic_10km']);
-  assert.ok(urls.every((url) => url.searchParams.get('forecast_days') === '16'));
+    ['ecmwf_ifs', 'knmi_harmonie_arome_europe', 'ukmo_global_deterministic_10km']);
+  assert.ok(urls.every((url) => url.searchParams.get('forecast_days') ===
+    (url.searchParams.get('models') === 'ecmwf_ifs' ? '15' : '16')));
   assert.ok(urls.every((url) => url.searchParams.get('daily').split(',').includes('temperature_2m_max')));
   assert.ok(urls.every((url) => url.searchParams.get('daily').split(',').includes('precipitation_sum')));
   assert.ok(urls.every((url) => url.searchParams.get('latitude') === String(cities.aarhus.lat)));
   now += 1_799_999;
   await client().fetchKnmiForecast(cities.aarhus);
-  assert.equal(urls.length, 2);
-  await client().fetchKnmiForecast(cities.silkeborg);
+  await client().fetchEcmwfForecast(cities.aarhus);
   assert.equal(urls.length, 3);
+  await client().fetchKnmiForecast(cities.silkeborg);
+  assert.equal(urls.length, 4);
   now++;
   await client().fetchKnmiForecast(cities.aarhus);
-  assert.equal(urls.length, 4);
+  assert.equal(urls.length, 5);
 });
 
 test('fejl caches i 30 minutter uden at påvirke den anden model', async (t) => {
@@ -71,10 +75,11 @@ test('fejl caches i 30 minutter uden at påvirke den anden model', async (t) => 
   await assert.rejects(client().fetchKnmiForecast(cities.aarhus), /503/);
   await assert.rejects(client().fetchKnmiForecast(cities.aarhus), /503/);
   assert.equal((await client().fetchUkmoForecast(cities.aarhus)).points.length, 2);
-  assert.equal(urls.length, 2);
+  assert.equal((await client().fetchEcmwfForecast(cities.aarhus)).points.length, 2);
+  assert.equal(urls.length, 3);
   now += 1_800_000;
   await assert.rejects(client().fetchKnmiForecast(cities.aarhus), /503/);
-  assert.equal(urls.length, 3);
+  assert.equal(urls.length, 4);
 });
 
 test('afviser ukendte og gentagne byer uden upstream-kald', async () => {

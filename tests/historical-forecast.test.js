@@ -8,6 +8,22 @@ import { getHistoricalForecast } from '../src/lib/server/historical-forecast.js'
 
 const HOUR = 3_600_000;
 
+test('includes archived ECMWF forecasts before the target hour', async () => {
+  const target = Date.parse('2026-01-02T01:00:00Z');
+  let query;
+  const history = { listForecasts: async (args) => {
+    query = args;
+    return [{ source: 'ecmwf', savedAt: '2026-01-02T00:30:00Z',
+      sourceRetrievedAt: '2026-01-02T00:20:00Z',
+      points: [{ time: '2026-01-02T01:00:00Z', temperature: 7 }] }];
+  } };
+  const result = await getHistoricalForecast('aarhus', { now: target + HOUR, history });
+  assert.ok(query.sources.includes('ecmwf'));
+  assert.equal(result.points[0].temperature, 7);
+  assert.deepEqual(result.points[0].contributors.temperature, { count: 1, source: 'ecmwf' });
+  assert.equal(result.points[0].sourceTimes[0].sourceRetrievedAt, '2026-01-02T00:20:00Z');
+});
+
 test('selects independently before each target, including revisions, without filling older fields', async (t) => {
   const dir = path.resolve(`.env.historical-forecast-test-${process.pid}`);
   await mkdir(dir, { recursive: true });

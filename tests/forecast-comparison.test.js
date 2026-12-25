@@ -94,7 +94,7 @@ test('kilderne matcher sammenligningsdiagrammet og udelader tomme kilder', () =>
   assert.deepEqual(createForecastSources(), []);
   assert.deepEqual(createForecastSources({
     yrForecast: points, metForecast: points, metModelForecast: points, iconForecast: points,
-    dmiForecast: points, dmiModelForecast: points, knmiForecast: points, ukmoForecast: points
+    dmiForecast: points, dmiModelForecast: points, knmiForecast: points, ukmoForecast: points, ecmwfForecast: points
   }), [
     { id: 'yr', label: 'Yr', color: '#f285a7', points },
     { id: 'met', label: 'MET Norway', color: '#68c6ff', points, duplicateOf: ['yr'] },
@@ -103,7 +103,8 @@ test('kilderne matcher sammenligningsdiagrammet og udelader tomme kilder', () =>
     { id: 'dmi', label: 'DMI', color: '#b294ff', points },
     { id: 'dmi-model', label: 'DMI HARMONIE', color: '#e68cff', points, duplicateOf: ['dmi'] },
     { id: 'knmi', label: 'KNMI HARMONIE', color: '#f0d264', points },
-    { id: 'ukmo', label: 'Met Office', color: '#ff806e', points }
+    { id: 'ukmo', label: 'Met Office', color: '#ff806e', points },
+    { id: 'ecmwf', label: 'ECMWF IFS', color: '#c4f268', points }
   ]);
   assert.deepEqual(createForecastSources({ metForecast: [], iconForecast: points }).map(({ id }) => id), ['icon']);
   assert.deepEqual(createForecastSources({ bbcForecast: points }), [

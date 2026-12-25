@@ -17,7 +17,7 @@ import { dmiWmsLayers } from '../dmi-wms-layers.js';
 import { dmiMapAreas, dmiMapClient, newDmiMapIds } from './dmi-map.js';
 import { getDmiSite } from './dmi-site.js';
 import { fetchDmiForecast } from './dmi-forecast.js';
-import { fetchKnmiForecast, fetchUkmoForecast } from './european-forecasts.js';
+import { fetchEcmwfForecast, fetchKnmiForecast, fetchUkmoForecast } from './european-forecasts.js';
 import { forecastHistory } from './forecast-history.js';
 import { recordHistory } from './history-recording.js';
 import { fetchIconForecast } from './icon.js';
@@ -43,7 +43,7 @@ export function createWeatherCollector({
   clients = {
     collectAdditionalCityFeeds, collectAdditionalGlobalFeeds, collectDmiClimateDetails, collectDmiStationMetadata,
     getDmiClimate, getDmiSite, getYrSite, fetchBbcForecast, collectBbcMaps, fetchDmiForecast, fetchKnmiForecast,
-    fetchUkmoForecast, fetchIconForecast, fetchMetModel, fetchDmiObservations,
+    fetchUkmoForecast, fetchEcmwfForecast, fetchIconForecast, fetchMetModel, fetchDmiObservations,
     fetchLongForecast: (city) => fetchLongForecast(undefined, city),
     collectDmiMapImage, collectDmiClimateMaps,
     collectDmiRadarFrame, collectDmiSatelliteFrames, collectDmiWmsFrames,
@@ -186,6 +186,7 @@ export function createWeatherCollector({
     ['dmi-model', async (city) => saveForecast(city, 'dmi-model', await clients.fetchDmiForecast(city))],
     ['knmi', async (city) => saveForecast(city, 'knmi', await clients.fetchKnmiForecast(city))],
     ['ukmo', async (city) => saveForecast(city, 'ukmo', await clients.fetchUkmoForecast(city))],
+    ['ecmwf', async (city) => saveForecast(city, 'ecmwf', await clients.fetchEcmwfForecast(city))],
     ['bbc', async (city) => {
       const forecast = await clients.fetchBbcForecast(city);
       await saveForecast(city, 'bbc', forecast);

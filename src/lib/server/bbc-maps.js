@@ -3,6 +3,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { isWeatherArchiveOnly } from './raw-weather-fetch.js';
+import { normalizeArchivedRequestUrl } from './raw-weather-history.js';
 
 const indexUrl = 'https://weather-broker-cdn.api.bbci.co.uk/en/maps/index';
 const observationsUrl = 'https://weather-broker-cdn.api.bbci.co.uk/en/maps/forecasts-observations';
@@ -222,6 +223,12 @@ export function createBbcMapStore({ directory = path.resolve('.env.bbc-maps'), n
         );
         CREATE INDEX IF NOT EXISTS bbc_map_json_history_archived_at
           ON bbc_map_json_history(archived_at);
+        CREATE TABLE IF NOT EXISTS bbc_map_request_urls (
+          request_url TEXT PRIMARY KEY,
+          requested_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS bbc_map_request_urls_requested_at
+          ON bbc_map_request_urls(requested_at);
       `);
       return callback(db);
     } finally {
@@ -233,6 +240,7 @@ export function createBbcMapStore({ directory = path.resolve('.env.bbc-maps'), n
     const jsonBefore = before - (jsonRetentionMs - retentionMs);
     const deleted = Number(db.prepare('DELETE FROM bbc_map_resources WHERE archived_at < ?').run(jsonBefore).changes) +
       Number(db.prepare('DELETE FROM bbc_map_json_history WHERE archived_at < ?').run(jsonBefore).changes) +
+      Number(db.prepare('DELETE FROM bbc_map_request_urls WHERE requested_at < ?').run(jsonBefore).changes) +
       Number(db.prepare('DELETE FROM bbc_map_tiles WHERE archived_at < ?').run(before).changes);
     const extra = Number(db.prepare(`DELETE FROM bbc_map_tiles WHERE tile_key IN (
       SELECT tile_key FROM bbc_map_tiles ORDER BY archived_at DESC, tile_key LIMIT -1 OFFSET ?
@@ -321,12 +329,22 @@ export function createBbcMapStore({ directory = path.resolve('.env.bbc-maps'), n
     });
   }
 
+  async function recordRequestUrl(url) {
+    const requestUrl = normalizeArchivedRequestUrl(String(url));
+    const requestedAt = currentTimestamp(now);
+    return withDatabase((db) => {
+      db.prepare(`INSERT INTO bbc_map_request_urls (request_url, requested_at) VALUES (?, ?)
+        ON CONFLICT(request_url) DO UPDATE SET requested_at = excluded.requested_at`)
+        .run(requestUrl, requestedAt);
+    });
+  }
+
   async function cleanup() {
     const time = currentTimestamp(now);
     return withDatabase((db) => ({ deleted: prune(db, time - retentionMs) }));
   }
 
-  return { saveResource, getResource, saveTile, getTile, extendCooldown, cleanup };
+  return { saveResource, getResource, saveTile, getTile, extendCooldown, recordRequestUrl, cleanup };
 }
 
 function tileKey(kind, values) {
@@ -379,6 +397,7 @@ export function createBbcMapsService({
   let collecting;
 
   async function fetchJson(url) {
+    await store.recordRequestUrl(url);
     const response = await fetchImpl(url, {
       headers: { Accept: 'application/json' },
       redirect: 'error',
@@ -448,6 +467,7 @@ export function createBbcMapsService({
         }
         let tile;
         try {
+          await store.recordRequestUrl(url);
           const response = await fetchImpl(url, {
             headers: { Accept: 'image/png, image/jpeg' },
             redirect: 'error',

@@ -12,6 +12,7 @@ export function createEuropeanForecasts({
 } = {}) {
   const loadKnmi = createOpenMeteoForecastClient('knmi_harmonie_arome_europe', 'KNMI-modellen', fetchImpl, now);
   const loadUkmo = createOpenMeteoForecastClient('ukmo_global_deterministic_10km', 'Met Office-modellen', fetchImpl, now);
+  const loadEcmwf = createOpenMeteoForecastClient('ecmwf_ifs', 'ECMWF IFS', fetchImpl, now, undefined, 15);
 
   async function cachedForecast(key, city, load) {
     const result = await cache(key, async (policy) => {
@@ -24,8 +25,9 @@ export function createEuropeanForecasts({
 
   return {
     fetchKnmiForecast: (city) => cachedForecast(`knmi-${city.id}`, city, loadKnmi),
-    fetchUkmoForecast: (city) => cachedForecast(`ukmo-${city.id}`, city, loadUkmo)
+    fetchUkmoForecast: (city) => cachedForecast(`ukmo-${city.id}`, city, loadUkmo),
+    fetchEcmwfForecast: (city) => cachedForecast(`ecmwf-${city.id}`, city, loadEcmwf)
   };
 }
 
-export const { fetchKnmiForecast, fetchUkmoForecast } = createEuropeanForecasts({ fetchImpl: fetchArchivedWeather });
+export const { fetchKnmiForecast, fetchUkmoForecast, fetchEcmwfForecast } = createEuropeanForecasts({ fetchImpl: fetchArchivedWeather });

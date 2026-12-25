@@ -32,6 +32,8 @@ test('reads per-source historical forecasts, preserving gaps, fields and strict 
   await store.saveForecast({ city: 'aarhus', source: 'met', points: [
     { time: target, temperature: 0, windSpeed: 3 }
   ] });
+  await store.saveForecast({ city: 'aarhus', source: 'ecmwf', sourceRetrievedAt: '2026-01-01T23:00:00Z',
+    points: [{ time: target, temperature: 5 }] });
   await store.saveForecast({ city: 'aarhus', source: 'dmi', points: [
     { time: target, temperature: 6 }, { time: future, temperature: 7 }
   ] });
@@ -68,11 +70,13 @@ test('reads per-source historical forecasts, preserving gaps, fields and strict 
   assert.equal(values.yr.savedAt, '2026-01-01T23:10:00.000Z');
   assert.equal(values.met.metrics.temperature, 0);
   assert.equal(values.met.metrics.windSpeed, 3);
+  assert.equal(values.ecmwf.metrics.temperature, 5);
+  assert.equal(values.ecmwf.sourceRetrievedAt, '2026-01-01T23:00:00Z');
   assert.equal(values.dmi.metrics.temperature, 6);
   assert.equal(values.icon, null);
   assert.equal(values.knmi, null);
   assert.equal(result.metrics.length, 7);
-  assert.equal(result.sources.length, 9);
+  assert.equal(result.sources.length, 10);
   const current = result.points.at(-1);
   assert.equal(current.time, '2026-01-02T02:00:00.000Z');
   assert.equal(current.values.yr.metrics.temperature, 77);

@@ -7,7 +7,7 @@ const HOUR = 3_600_000;
 const sourceKeys = {
   yr: 'yrForecast', met: 'metForecast', 'met-model': 'metModelForecast',
   icon: 'iconForecast', dmi: 'dmiForecast', 'dmi-model': 'dmiModelForecast',
-  knmi: 'knmiForecast', ukmo: 'ukmoForecast', bbc: 'bbcForecast'
+  knmi: 'knmiForecast', ukmo: 'ukmoForecast', ecmwf: 'ecmwfForecast', bbc: 'bbcForecast'
 };
 const metrics = ['temperature', 'precipitation', 'windSpeed'];
 
