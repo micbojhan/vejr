@@ -152,6 +152,16 @@
   ].filter((source) => source.data?.daily?.length || source.data?.dailyError));
   let forecastLoading = $derived((!weather && !error) || yrLoading || dmiLoading || iconLoading ||
     dmiModelLoading || metModelLoading || europeanLoading || globalLoading || bbcLoading);
+  let additionalForecastErrors = $derived([
+    europeanForecasts?.ecmwfOpenData?.error && `ECMWF IFS Open Data: ${europeanForecasts.ecmwfOpenData.error}`,
+    europeanForecasts?.dwdGlobal?.error && `DWD ICON Global: ${europeanForecasts.dwdGlobal.error}`,
+    europeanForecasts?.dwdAicon?.error && `DWD AICON Global: ${europeanForecasts.dwdAicon.error}`,
+    europeanForecasts?.dwdEurope?.error && `DWD ICON Europe: ${europeanForecasts.dwdEurope.error}`,
+    europeanForecasts?.dwdD2?.error && `DWD ICON-D2: ${europeanForecasts.dwdD2.error}`,
+    europeanForecasts?.dwdD2Ruc?.error && `DWD ICON-D2 RUC: ${europeanForecasts.dwdD2Ruc.error}`,
+    europeanForecasts?.meteofranceEurope?.error && `Météo-France ARPEGE Europe: ${europeanForecasts.meteofranceEurope.error}`,
+    europeanForecasts?.meteofranceWorld?.error && `Météo-France ARPEGE World: ${europeanForecasts.meteofranceWorld.error}`
+  ].filter(Boolean));
   let forecastErrors = $derived([
     (error || weather?.forecastError) && `MET Norway: ${error || weather.forecastError}`,
     (yrError || yrSite?.forecast?.error) && `Yr: ${yrError || yrSite.forecast.error}`,
@@ -163,22 +173,15 @@
     europeanForecasts?.knmi?.error && `KNMI: ${europeanForecasts.knmi.error}`,
     europeanForecasts?.ukmo?.error && `Met Office: ${europeanForecasts.ukmo.error}`,
     europeanForecasts?.ecmwf?.error && `ECMWF IFS: ${europeanForecasts.ecmwf.error}`,
-    europeanForecasts?.ecmwfOpenData?.error && `ECMWF IFS Open Data: ${europeanForecasts.ecmwfOpenData.error}`,
-    europeanForecasts?.dwdGlobal?.error && `DWD ICON Global: ${europeanForecasts.dwdGlobal.error}`,
-    europeanForecasts?.dwdAicon?.error && `DWD AICON Global: ${europeanForecasts.dwdAicon.error}`,
-    europeanForecasts?.dwdEurope?.error && `DWD ICON Europe: ${europeanForecasts.dwdEurope.error}`,
-    europeanForecasts?.dwdD2?.error && `DWD ICON-D2: ${europeanForecasts.dwdD2.error}`,
-    europeanForecasts?.dwdD2Ruc?.error && `DWD ICON-D2 RUC: ${europeanForecasts.dwdD2Ruc.error}`,
     europeanForecasts?.meteofrance?.error && `Météo-France: ${europeanForecasts.meteofrance.error}`,
-    europeanForecasts?.meteofranceEurope?.error && `Météo-France ARPEGE Europe: ${europeanForecasts.meteofranceEurope.error}`,
-    europeanForecasts?.meteofranceWorld?.error && `Météo-France ARPEGE World: ${europeanForecasts.meteofranceWorld.error}`,
     europeanForecasts?.chmi?.error && `CHMI ALADIN: ${europeanForecasts.chmi.error}`,
     globalError && `Globale modeller: ${globalError}`,
     globalForecasts?.gfs?.error && `NOAA GFS: ${globalForecasts.gfs.error}`,
     globalForecasts?.gem?.error && `Canada GEM: ${globalForecasts.gem.error}`,
     globalForecasts?.jma?.error && `JMA GSM: ${globalForecasts.jma.error}`,
     globalForecasts?.cma?.error && `CMA GRAPES Global: ${globalForecasts.cma.error}`,
-    (bbcError || bbcForecast?.staleError) && `BBC Weather: ${bbcError || bbcForecast.staleError}`
+    (bbcError || bbcForecast?.staleError) && `BBC Weather: ${bbcError || bbcForecast.staleError}`,
+    ...additionalForecastErrors
   ].filter(Boolean));
   let failedMaps = $state([]);
   let hasDmiCoverage = $derived(city.coverage?.dmi !== false);
@@ -530,6 +533,50 @@
   </nav>
 </header>
 
+<ForecastCharts
+        onPeriodChange={requestOlderHistory}
+        {historyErrors}
+        {additionalForecastErrors}
+        {graphHistory}
+        {graphHistoryError}
+        {graphHistoryLoading}
+        {actualHistory}
+        {actualHistoryError}
+        {actualHistoryLoading}
+        {longForecast}
+        {ensembleError}
+        {ensembleLoading}
+        {dailyForecasts}
+        {city}
+        sources={forecastSources}
+        metError={error || weather?.forecastError}
+        yrError={yrError || yrSite?.forecast?.error}
+        {yrLoading}
+        {iconError}
+        {iconLoading}
+        dmiError={dmiError || dmiSite?.forecast?.error}
+        {dmiLoading}
+        {dmiModelError}
+        {dmiModelLoading}
+        {metModelError}
+        {metModelLoading}
+        knmiError={europeanForecasts?.knmi?.error}
+        ukmoError={europeanForecasts?.ukmo?.error}
+        ecmwfError={europeanForecasts?.ecmwf?.error}
+        meteoFranceError={europeanForecasts?.meteofrance?.error}
+        chmiError={europeanForecasts?.chmi?.error}
+        {europeanError}
+        {europeanLoading}
+        gfsError={globalForecasts?.gfs?.error}
+        gemError={globalForecasts?.gem?.error}
+        jmaError={globalForecasts?.jma?.error}
+        cmaError={globalForecasts?.cma?.error}
+        {globalError}
+        {globalLoading}
+        bbcError={bbcError || bbcForecast?.staleError}
+        {bbcLoading}
+>
+  {#snippet children(comparisonChart, comparisonInfo, comparisonErrors)}
 <main>
   <CollectionStatus />
   {#if city.id === 'aarhus'}
@@ -584,88 +631,8 @@
     </div>
 
     <div class="comparison">
-      <ForecastCharts
-        onPeriodChange={requestOlderHistory}
-        {historyErrors}
-        {graphHistory}
-        {graphHistoryError}
-        {graphHistoryLoading}
-        {actualHistory}
-        {actualHistoryError}
-        {actualHistoryLoading}
-        {longForecast}
-        {ensembleError}
-        {ensembleLoading}
-        {dailyForecasts}
-        {city}
-        sources={forecastSources}
-        metError={error || weather?.forecastError}
-        yrError={yrError || yrSite?.forecast?.error}
-        {yrLoading}
-        {iconError}
-        {iconLoading}
-        dmiError={dmiError || dmiSite?.forecast?.error}
-        {dmiLoading}
-        {dmiModelError}
-        {dmiModelLoading}
-        {metModelError}
-        {metModelLoading}
-        knmiError={europeanForecasts?.knmi?.error}
-        ukmoError={europeanForecasts?.ukmo?.error}
-        ecmwfError={europeanForecasts?.ecmwf?.error}
-        meteoFranceError={europeanForecasts?.meteofrance?.error}
-        chmiError={europeanForecasts?.chmi?.error}
-        {europeanError}
-        {europeanLoading}
-        gfsError={globalForecasts?.gfs?.error}
-        gemError={globalForecasts?.gem?.error}
-        jmaError={globalForecasts?.jma?.error}
-        cmaError={globalForecasts?.cma?.error}
-        {globalError}
-        {globalLoading}
-        bbcError={bbcError || bbcForecast?.staleError}
-        {bbcLoading}
-      />
+      {@render comparisonChart()}
     </div>
-
-    {#if city.bbcId}
-      <article class="card full">
-        <div class="card-header"><h2>BBC Weather – {city.name}</h2><small>Byprognose</small></div>
-        <div class="card-body">
-          {#if bbcError}
-            <p class="error" role="status">{bbcError}</p>
-          {:else if bbcLoading}
-            <p role="status">Henter BBC Weather...</p>
-          {:else if bbcForecast?.points?.length}
-            {#if bbcForecast.staleError}
-              <p class="error" role="status">Viser gemt BBC-prognose fra {formatPeriod(bbcForecast.retrievedAt)}. Ny hentning fejlede: {bbcForecast.staleError}</p>
-            {/if}
-            {#if bbcForecast.points.some((point) => Date.parse(point.time) >= Math.floor(Date.now() / 3600000) * 3600000)}
-              <p>Tilgængelige prognosetidspunkter i lokal tid. Nedbørsrisiko er ikke en nedbørsmængde.</p>
-              <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions Enable keyboard scrolling in the forecast region. -->
-              <div class="forecast" role="region" aria-label="BBC Weather prognose" tabindex="0" onkeydown={scrollHourlyForecast}>
-                {#each bbcForecast.points.filter((point) => Date.parse(point.time) >= Math.floor(Date.now() / 3600000) * 3600000) as point (point.time)}
-                  <article class="forecast-item">
-                    <time datetime={point.time}>{formatPeriod(point.time)}</time>
-                    <strong>{formatNumber(point.temperature, 0)} °C</strong>
-                    <span>Føles som {formatNumber(point.apparentTemperature, 0)} °C</span>
-                    <span>Vind {formatNumber(point.windSpeed)} m/s</span>
-                    <span>Vindstød {formatNumber(point.windGust)} m/s</span>
-                    <span>Luftfugtighed {formatNumber(point.humidity, 0)} %</span>
-                    <span>Nedbørsrisiko {formatNumber(point.precipitationProbability, 0)} %</span>
-                  </article>
-                {/each}
-              </div>
-            {:else}
-              <p role="status">Den gemte BBC-prognose indeholder ingen aktuelle eller fremtidige tidspunkter.</p>
-            {/if}
-            <p>Kilde: <a href={`https://www.bbc.com/weather/${city.bbcId}`}>BBC Weather</a>.</p>
-          {:else}
-            <p role="status">Ingen BBC-prognose er tilgængelig.</p>
-          {/if}
-        </div>
-      </article>
-    {/if}
 
     <article class="card full">
       <div class="card-header"><h2>21-dages prognose</h2><small>MET Norway</small></div>
@@ -765,13 +732,39 @@
     </div>
   </section>
   {/if}
+  <section class="bottom-box" aria-labelledby="info-title">
+    <h2 id="info-title">Information og kilder</h2>
+    {@render comparisonInfo()}
   <footer>
     <p>DMI-observationer vises kun for danske steder inden for DMI’s dækning. Prognoser: Meteorologisk institutt (MET Norway), bearbejdet til time- og døgnvisning.
       Data er udgivet under <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>;
       se også <a href="https://api.met.no/doc/License">MET Norways datalicens</a> og
       <a href="https://www.dmi.dk/friedata/dokumentation/terms-of-use">DMI's brugsvilkår</a>.</p>
   </footer>
+  </section>
+  <section class="bottom-box errors-box" aria-labelledby="errors-title">
+    <h2 id="errors-title">Fejl og datavarsler</h2>
+    {@render comparisonErrors()}
+    {#if longForecastError}<p role="status">MET Norway langtidsprognose: {longForecastError}</p>{/if}
+    {#if climateError}<p role="status">DMI kommuneværdier: {climateError}</p>{/if}
+    {#if climate?.error}<p role="status">DMI kommuneværdier: {climate.error}</p>{/if}
+    {#each [climate?.mean_temp?.error, climate?.acc_precip?.error, climate?.mean_wind_speed?.error].filter(Boolean) as climateValueError}
+      <p role="status">DMI kommuneværdier: {climateValueError}</p>
+    {/each}
+    {#each dailyForecasts.filter((source) => source.data.dailyError) as source (source.id)}
+      <p role="status">{source.label}: døgnprognosen kunne ikke fortolkes: {source.data.dailyError}</p>
+    {/each}
+    {#if historicalError}<p role="status">Gemte timeprognoser: {historicalError}</p>{/if}
+    {#if weather?.observationError}<p role="status">Stationsmålinger: {weather.observationError}</p>{/if}
+    {#if bbcForecast?.staleError && bbcForecast.retrievedAt}<p role="status">BBC: Seneste gemte prognose hentet {formatPeriod(bbcForecast.retrievedAt)}.</p>{/if}
+    {#if bbcForecast?.points?.length && !bbcForecast.points.some((point) => Date.parse(point.time) >= Math.floor(Date.now() / 3600000) * 3600000)}
+      <p role="status">Den gemte BBC-prognose indeholder ingen aktuelle eller fremtidige tidspunkter.</p>
+    {/if}
+    {#if failedMaps.length}<p role="status">DMI-klimakort kunne ikke hentes: {failedMaps.join(', ')}.</p>{/if}
+  </section>
 </main>
+  {/snippet}
+</ForecastCharts>
 
 <style>
   :global(:root) { color-scheme: dark; --bg: #07111f; --panel: #101d2f; --panel-2: #15273d; --border: #253a55; --text: #edf5ff; --muted: #9fb0c7; }
@@ -811,6 +804,9 @@
   .forecast-item span { display: block; color: var(--muted); font-size: .8rem; }
   .forecast:focus-visible { outline: 2px solid #a9d8ff; outline-offset: 3px; }
   .weather-image { display: block; width: 100%; min-height: 240px; object-fit: contain; background: #edf4f7; }
+  .bottom-box { margin-top: 1.25rem; padding: 1rem; border: 1px solid var(--border); border-radius: 14px; background: var(--panel); }
+  .bottom-box h2 { margin: 0 0 .75rem; }
+  .errors-box { border-left: 3px solid #ffd78c; }
   .error { min-height: 120px; display: grid; place-items: center; color: var(--muted); text-align: center; }
   .climate { margin-top: 2rem; }
   .climate > p, .card-body > p { color: var(--muted); }

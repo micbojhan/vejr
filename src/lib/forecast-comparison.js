@@ -221,8 +221,8 @@ export function makeForecastGraph(rows, sources, metric, domain) {
   )).filter((value) => Number.isFinite(value));
   if (values.length === 0) return null;
 
-  let minimum = ['cloudCover', 'humidity', 'precipitation', 'windSpeed'].includes(metric) ? 0 : Math.min(...values);
-  let maximum = ['cloudCover', 'humidity'].includes(metric) ? 100 : Math.max(...values);
+  let minimum = ['cloudCover', 'humidity', 'precipitation', 'windSpeed', 'windGust', 'precipitationProbability'].includes(metric) ? 0 : Math.min(...values);
+  let maximum = ['cloudCover', 'humidity', 'precipitationProbability'].includes(metric) ? 100 : Math.max(...values);
   if (minimum === maximum) maximum = minimum + 1;
   if (['temperature', 'apparentTemperature', 'pressure'].includes(metric)) {
     const padding = Math.max((maximum - minimum) * 0.1, 0.5);

@@ -3,7 +3,7 @@
   import { combineForecasts, compareHistoricalForecasts, forecastMetrics, forecastSourceStyles, makeAccuracyHighlights, makeForecastGraph } from './forecast-comparison.js';
   import { buildForecastPeriods, ensembleNoonTemperatureRanges, splitForecastDays } from './forecast-periods.js';
 
-  let { city, sources: availableSources, graphHistory, graphHistoryError, graphHistoryLoading, actualHistory, actualHistoryError, actualHistoryLoading, longForecast, dailyForecasts = [], ensembleError, ensembleLoading, yrError, metError, metModelError, iconError, dmiError, dmiModelError, knmiError, ukmoError, ecmwfError, meteoFranceError, chmiError, europeanError, gfsError, gemError, jmaError, cmaError, globalError, bbcError, yrLoading, iconLoading, dmiLoading, dmiModelLoading, metModelLoading, europeanLoading, globalLoading, bbcLoading, historyErrors = [], onPeriodChange } = $props();
+  let { city, sources: availableSources, graphHistory, graphHistoryError, graphHistoryLoading, actualHistory, actualHistoryError, actualHistoryLoading, longForecast, dailyForecasts = [], ensembleError, ensembleLoading, yrError, metError, metModelError, iconError, dmiError, dmiModelError, knmiError, ukmoError, ecmwfError, meteoFranceError, chmiError, europeanError, gfsError, gemError, jmaError, cmaError, globalError, bbcError, yrLoading, iconLoading, dmiLoading, dmiModelLoading, metModelLoading, europeanLoading, globalLoading, bbcLoading, historyErrors = [], additionalForecastErrors = [], onPeriodChange, children } = $props();
 
   let now = $state(Date.now());
   let selectedPeriod = $state('centered');
@@ -59,7 +59,7 @@
     graphHistoryError, hasHistory && actualHistoryError, yrError, metError, metModelError, iconError,
     dmiError, dmiModelError, europeanError, knmiError, ukmoError, ecmwfError, meteoFranceError,
     chmiError, globalError, gfsError, ensembleError, gemError, jmaError, cmaError, bbcError
-  ].filter(Boolean).length + historyErrors.length +
+  ].filter(Boolean).length + historyErrors.length + additionalForecastErrors.length +
     (hasHistory ? actualHistory?.errors?.length ?? 0 : 0));
   let hasFetchErrors = $derived(fetchErrorCount > 0);
   let currentPeriod = $derived(pastPeriodValues.includes(selectedPeriod)
@@ -109,19 +109,33 @@
       ? highlightedSources.filter((sourceId) => sourceId !== id)
       : [...highlightedSources, id];
   }
-  let charts = $derived(forecastMetrics.map((metric) => {
-    const graph = makeForecastGraph(rows, sources, metric.key, domain);
+  const bbcMetrics = [
+    { key: 'windGust', label: 'BBC vindstød', unit: 'm/s', bbcOnly: true },
+    { key: 'precipitationProbability', label: 'BBC nedbørsrisiko', unit: '%', bbcOnly: true }
+  ];
+  let bbcSources = $derived((hasHistory ? graphSources : futureSources).filter((source) => source.id === 'bbc')
+    .map((source) => ({
+      ...source,
+      points: [...source.points, ...(availableSources.find((item) => item.id === 'bbc')?.points ?? [])
+        .filter((point) => Date.parse(point.time) >= Math.floor(now / 3_600_000) * 3_600_000 && Date.parse(point.time) < now)]
+    })));
+  let bbcRows = $derived(combineForecasts(bbcSources, now, domain.end, domain.start));
+  let charts = $derived([...forecastMetrics, ...bbcMetrics].map((metric) => {
+    const chartSources = metric.bbcOnly ? bbcSources : sources;
+    const chartRows = metric.bbcOnly ? bbcRows : rows;
+    const graph = makeForecastGraph(chartRows, chartSources, metric.key, domain);
     if (graph && buckets && selectedPeriod !== 'threeDays') {
       graph.timeTicks = buckets.map((bucket) => ({
         time: bucket.start, x: 60 + (Date.parse(bucket.start) - domain.start) * 900 / (domain.end - domain.start)
       }));
     }
     if (graph) graph.lines.sort((a, b) => linePriority(a.id) - linePriority(b.id));
-    const comparison = hasHistory
+    const comparison = hasHistory && !metric.bbcOnly
       ? compareHistoricalForecasts(comparisonRows, selectedSources, metric.key, now) : null;
     const highlights = makeAccuracyHighlights(graph, comparison, comparisonRows, metric.key);
-    return { ...metric, label: buckets && metric.key === 'precipitation' ? 'Samlet nedbør i perioden' : metric.label, graph, comparison, highlights };
-  }));
+    return { ...metric, label: buckets && metric.key === 'precipitation' ? 'Samlet nedbør i perioden' : metric.label,
+      graph, comparison, highlights, sources: chartSources, rows: chartRows };
+  }).filter((chart) => !chart.bbcOnly || chart.graph));
   let hasAverage = $derived(rows.some((row) => forecastMetrics.some(({ key }) => row.average[key] !== null)));
   const periodLabels = {
     ...Object.fromEntries(pastPeriodValues.map((value) => {
@@ -200,6 +214,7 @@
   }
 </script>
 
+{#snippet comparisonChart()}
 <section aria-labelledby="comparison-title">
   <div class="heading"><h2 id="comparison-title">Sammenlign vejrudsigter</h2><span>{periodLabels[selectedPeriod]}</span></div>
   <div class="body">
@@ -214,121 +229,8 @@
     {#if selectedPeriod === 'yesterday' || pastPeriodValues.includes(selectedPeriod)}
       <p class="note">Valgt dato: {new Date(`${currentPeriod.date}T12:00:00Z`).toLocaleDateString('da-DK', { timeZone: 'UTC', dateStyle: 'full' })}.</p>
     {/if}
-    <details class="method-details">
-      <summary>Om graferne, metoden og usikkerheden</summary>
-      <p>Graferne viser prognoser for {city.name}. Den stiplede hvide linje er et simpelt gennemsnit, hvor modeller fra samme leverandør først samles i én leverandørværdi. Der kræves mindst to leverandørgrupper.</p>
-    {#if hasHistory}
-      <p class="note">Før nu vises tidligere gemte prognoser sammen med særskilt markerede faktiske værdier, når de er tilgængelige. DMI-stationsmålinger er rå punktmålinger; kommuneværdier er arealværdier. For Hurghada vises forsinkede stationsmålinger fra lufthavnen HEGN og Open-Meteos IFS-reanalyse. Reanalysen kombinerer observationer med en vejrmodel og er ikke en lokal stationsmåling. Stationen prioriteres i sammenligningen, når der er tilstrækkeligt mange fælles tidspunkter; ellers bruges reanalysen. Referenceværdier indgår ikke i prognosegennemsnittet. Efter nu vises aktuelle prognoser. Manglende data efterlades tomme.</p>
-    {:else if buckets}
-      <p class="note">Hvert punkt er et simpelt gennemsnit af de tilgængelige prognosepunkter fra samme kilde i perioden. Kildernes antal og tidsafstand kan variere; det er ikke nødvendigvis et repræsentativt tidsvægtet gennemsnit. Der beregnes ikke gennemsnit på tværs af kilder for disse perioder. Nedbør summeres kun, når alle timer i perioden har en gyldig værdi. I dag vises kun fremtidige punkter.</p>
-      {#if selectedPeriod !== 'threeDays'}<p class="note">Uge- og flerdøgnsvisningerne viser tolv to-timers perioder pr. lokal dag, med færre punkter hvor data mangler. Perioderne kan være kortere eller længere ved skift til og fra sommertid.</p>{/if}
-      {#if calendarWeekIndex >= 0}
-        <p class="note">Kalenderuge fra mandag til søndag i {city.timeZone}. Tidligere dage og dage uden tilgængelige prognoser er tomme.</p>
-      {/if}
-    {:else}
-      <p class="note">Hele dagen i {city.timeZone}; hvert punkt er et faktisk prognosetidspunkt. Kilder med længere intervaller har huller, som ikke udfyldes. Nedbør gælder den efterfølgende time, hvor den findes.</p>
-    {/if}
-    {#if ['21', 'week2', 'week3'].includes(selectedPeriod) || calendarWeekIndex >= 0}
-      <p class="note">NOAA GEFS er et gennemsnit af flere mulige modeludfald, ikke en sikker vejrudsigt. Især de sidste uger er meget usikre; Open-Meteo interpolerer modeldata til timer. Kurven viser ikke usikkerhedsspændet.</p>
-      {#if ensembleRanges.some((range) => range.mean !== null)}
-        <details>
-          <summary>NOAA GEFS: temperaturspredning kl. 12 lokal tid</summary>
-          <p class="note">Spændet er ensemblegennemsnittet plus/minus Open-Meteos temperaturspredning for netop kl. 12. Det er hverken dagens minimum og maksimum, et sandsynlighedsinterval eller en garanti. Manglende tidspunkter vises som –.</p>
-          <div class="table-scroll">
-            <table>
-              <thead><tr><th>Dato, lokal tid</th><th>Gennemsnit °C</th><th>Spænd °C</th></tr></thead>
-              <tbody>
-                {#each ensembleRanges as range (range.date)}
-                  <tr><td>{new Date(range.start).toLocaleDateString('da-DK', { timeZone: city.timeZone, dateStyle: 'medium' })}</td><td>{number(range.mean)}</td><td>{range.mean === null ? '–' : `${number(range.low)} til ${number(range.high)}`}</td></tr>
-                {/each}
-              </tbody>
-            </table>
-          </div>
-        </details>
-      {/if}
-    {/if}
-    <p class="note">Præcist identiske værdier fra beslægtede kilder skjules og tælles kun én gang for samme tidspunkt og måling. DWD's modelvarianter, ECMWF's modelvarianter og Météo-France's modelvarianter vægtes samlet som én leverandør hver, så flere modeller fra samme tjeneste ikke får ekstra vægt. Værdier fra andre kilder bevares, også når de tilfældigvis er ens.</p>
-    <p class="note">Modellerne er ikke nødvendigvis statistisk uafhængige. “Føles som” kan være beregnet forskelligt. Perioder og enheder for Yr og DMI's hjemmeside-data bygger på undersøgelser af brugen, ikke officiel dokumentation af disse endpoints. Yr bidrager kun med temperatur, vind og nedbør; DMI's tryk, skydække og “føles som” indgår ikke, da felterne ikke er tilstrækkeligt verificeret. DMI's stationsmålinger er observationer og indgår ikke i prognosegennemsnittet. TV 2 og AccuWeather indgår ikke som selvstændige prognoser.</p>
-    <p class="note">I visninger med historik fremhæves den prognose, der i gennemsnit lå nærmest referenceværdierne på fælles, afsluttede timer. Sammenligningen er vejledende: en station, kommune eller reanalyse repræsenterer ikke nødvendigvis prognosens præcise sted eller tidsinterval. Gennemsnittets vægte ændres ikke.</p>
-    </details>
     {#if hasHistory && actualHistory && !actualHistoryLoading && !actualHistory.sources.some((source) => source.points.some((point) => Date.parse(point.time) >= domain.start && Date.parse(point.time) < domain.end))}
       <p class="notice" role="status">Ingen faktiske værdier eller reanalyse i den valgte periode.</p>
-    {/if}
-    <details class="source-details">
-      <summary>Hvor kommer vejrudsigterne fra?</summary>
-      <ul>
-        <li><strong>Yr direkte:</strong> <a href="https://hjelp.yr.no/hc/en-us/articles/206550539-Facts-about-Yr">Yr</a> er Norges meteorologiske instituts vejrtjeneste sammen med NRK.</li>
-        <li><strong>MET Norway:</strong> Norges meteorologiske instituts separate punktprognose.</li>
-        <li><strong>MET Nordic / Open-Meteo:</strong> En beslægtet model og fallback, men ikke nødvendigvis den samme prognose som Yr.</li>
-        <li><strong>DWD ICON og AICON / Open-Meteo:</strong> Globale og europæiske ICON-prognoser, ICON-D2 og den maskinlæringsbaserede AICON fra Tysklands meteorologiske tjeneste. <a href="https://open-meteo.com/en/docs/dwd-api">Open-Meteo</a> leverer særskilte modelvarianter; de tælles samlet som én DWD-gruppe i gennemsnittet.</li>
-        <li><strong>DMI byvejr:</strong> Byprognosen hentes direkte fra DMI.</li>
-        <li><strong>DMI HARMONIE / Open-Meteo:</strong> En supplerende modelprognose, som også bruges, hvis byprognosen ikke kan hentes.</li>
-        <li><strong>KNMI HARMONIE / Open-Meteo:</strong> Det nederlandske meteorologiske instituts europæiske HARMONIE-AROME-model. Den er beslægtet med andre HARMONIE-prognoser, men er ikke nødvendigvis den samme modelkørsel.</li>
-        <li><strong>Met Office / Open-Meteo:</strong> Den britiske vejrtjenestes globale 10 km-model. Open-Meteo oplyser, at de åbne data er cirka fire timer forsinkede.</li>
-        <li><strong>ECMWF IFS / Open-Meteo:</strong> Den globale IFS HRES-prognose og den separate 0,25° Open Data-variant fra <a href="https://www.ecmwf.int/">ECMWF</a>, bearbejdet af <a href="https://open-meteo.com/en/docs/ecmwf-api">Open-Meteo</a>, som interpolerer nogle tidspunkter og beregner visse felter. De tælles samlet som én ECMWF-gruppe.</li>
-        <li><strong>Météo-France / Open-Meteo:</strong> <a href="https://open-meteo.com/en/docs/meteofrance-api">ARPEGE og AROME</a> kombineres efter dækning; uden for AROME-området bruges ARPEGE. Open-Meteo interpolerer nogle tidspunkter og beregner visse felter.</li>
-        <li><strong>CHMI ALADIN / Open-Meteo:</strong> <a href="https://open-meteo.com/en/docs/chmi-api">CHMI's centraleuropæiske model</a> dækker de danske byer i appen. Den viser kun ALADIN-data, ikke ECMWF-fallback.</li>
-        <li><strong>NOAA GFS / Open-Meteo:</strong> <a href="https://open-meteo.com/en/docs/gfs-api">USA's globale GFS-model</a>; Open-Meteo interpolerer nogle af de senere tidspunkter.</li>
-        <li><strong>NOAA GEFS ensemble / Open-Meteo:</strong> <a href="https://open-meteo.com/en/docs/ensemble-mean-api">Gennemsnittet af det globale 0,5°-ensemble</a> når op til 35 dage frem og grupperes med NOAA GFS. Timeværdier er interpolerede; usikkerheden vokser med prognosens længde.</li>
-        <li><strong>Canada GEM / Open-Meteo:</strong> <a href="https://open-meteo.com/en/docs/gem-api">Canadas globale GEM-model</a>; data i tretimers intervaller interpoleres til timer.</li>
-        <li><strong>JMA GSM / Open-Meteo:</strong> <a href="https://open-meteo.com/en/docs/jma-api">Japans globale GSM-model</a>; sekstimers data interpoleres til timer, og nogle felter mangler.</li>
-        <li><strong>CMA GRAPES / Open-Meteo:</strong> <a href="https://open-meteo.com/en/docs/cma-api">Kinas globale GRAPES-model</a>; native prognoser er i tretimers intervaller og Open-Meteo kan interpolere til timer. Tilgængeligheden kan variere.</li>
-        {#if city.id === 'hurghada'}
-          <li>MeteoSwiss ICON-CH, KNMI HARMONIE, DMI HARMONIE, ItaliaMeteo, GeoSphere Austria og CHMI ALADIN er regionale modeller uden dækning ved Hurghada og hentes derfor ikke. DMI's separate byprognose er stadig tilgængelig.</li>
-        {/if}
-        <li><strong>BBC Weather:</strong> Byprognosen hentes fra BBC's webtjeneste for Aarhus og Hurghada. Tjenesten er ikke et dokumenteret offentligt API og kan ændre sig. BBC vises separat, men indgår ikke i gennemsnittet: {forecastSourceStyles.bbc.averageExclusionReason}</li>
-      </ul>
-      <p><a href="https://vejr.tv2.dk/">TV 2</a> angiver også MET Norway som en kilde, men vi har ikke verificeret en selvstændig TV 2-prognose til sammenligning. Modellerne kan bruge fælles grunddata og er ikke nødvendigvis uafhængige.</p>
-      {#if !city.bbcId}<p class="note">BBC Weather er endnu ikke verificeret for {city.name}.</p>{/if}
-    </details>
-
-    {#if hasPendingLoads || hasFetchErrors}
-      <div class="fetch-status">
-        {#if hasPendingLoads}<p role="status">Henter prognosedata…</p>{/if}
-        {#if hasFetchErrors}<p class="notice" role="status">Fejl og datavarsler: {fetchErrorCount}. Åbn for detaljer.</p>{/if}
-        <details id="forecast-fetch-details">
-          <summary>Vis detaljer om hentestatus og fejl</summary>
-          {#if graphHistoryLoading}<p role="status">Henter gemt grafhistorik...</p>{/if}
-          {#if graphHistoryError}<p class="notice" role="status">Gemt grafhistorik kunne ikke hentes: {graphHistoryError}</p>{/if}
-          {#if hasHistory && actualHistoryLoading}<p role="status">Henter faktisk vejrhistorik...</p>{/if}
-          {#if hasHistory && actualHistoryError}<p class="notice" role="status">Faktisk vejrhistorik kunne ikke hentes: {actualHistoryError}</p>{/if}
-          {#if hasHistory && actualHistory?.errors?.length}
-            <p class="notice">Målehistorik: {actualHistory.errors.length} bemærkninger om tilgængelige data</p>
-            <ul>{#each actualHistory.errors as actualError}<li>{actualError}</li>{/each}</ul>
-          {/if}
-          {#each historyErrors as historyError}
-            <p class="notice" role="status">{historyError}</p>
-          {/each}
-          {#if yrError}<p class="notice" role="status">Yr-prognosen kunne ikke bruges: {yrError}</p>{/if}
-          {#if metError}<p class="notice" role="status">MET Norway-prognosen kunne ikke hentes: {metError}</p>{/if}
-          {#if metModelError}<p class="notice" role="status">MET Nordic / Open-Meteo kunne ikke hentes: {metModelError}</p>{/if}
-          {#if iconError}<p class="notice" role="status">{iconError} Gennemsnit kræver mindst to kilder.</p>{/if}
-          {#if dmiError}<p class="notice" role="status">DMI byvejr kunne ikke hentes: {dmiError}</p>{/if}
-          {#if dmiModelError}<p class="notice" role="status">DMI HARMONIE / Open-Meteo kunne ikke hentes: {dmiModelError}</p>{/if}
-          {#if europeanError}<p class="notice" role="status">Europæiske modeldata kunne ikke hentes: {europeanError}</p>{/if}
-          {#if knmiError}<p class="notice" role="status">{knmiError}</p>{/if}
-          {#if ukmoError}<p class="notice" role="status">{ukmoError}</p>{/if}
-          {#if ecmwfError}<p class="notice" role="status">{ecmwfError}</p>{/if}
-          {#if meteoFranceError}<p class="notice" role="status">{meteoFranceError}</p>{/if}
-          {#if chmiError}<p class="notice" role="status">{chmiError}</p>{/if}
-          {#if globalError}<p class="notice" role="status">Globale modeldata kunne ikke hentes: {globalError}</p>{/if}
-          {#if gfsError}<p class="notice" role="status">{gfsError}</p>{/if}
-          {#if ensembleError}<p class="notice" role="status">Langtidsprognosen fra NOAA GEFS kunne ikke hentes: {ensembleError}</p>{/if}
-          {#if gemError}<p class="notice" role="status">{gemError}</p>{/if}
-          {#if jmaError}<p class="notice" role="status">{jmaError}</p>{/if}
-          {#if cmaError}<p class="notice" role="status">{cmaError}</p>{/if}
-          {#if bbcError}<p class="notice" role="status">BBC Weather kunne ikke hentes: {bbcError}</p>{/if}
-          {#if yrLoading}<p role="status">Henter Yr-prognose...</p>{/if}
-          {#if iconLoading}<p role="status">Henter DWD ICON-prognose...</p>{/if}
-          {#if dmiLoading}<p role="status">Henter DMI's byprognose...</p>{/if}
-          {#if dmiModelLoading}<p role="status">Henter DMI HARMONIE fra Open-Meteo...</p>{/if}
-          {#if metModelLoading}<p role="status">Henter MET Nordic fra Open-Meteo...</p>{/if}
-          {#if europeanLoading}<p role="status">Henter modelprognoser fra Open-Meteo...</p>{/if}
-          {#if globalLoading}<p role="status">Henter globale modelprognoser fra Open-Meteo...</p>{/if}
-          {#if ensembleLoading}<p role="status">Henter NOAA GEFS ensemble...</p>{/if}
-          {#if bbcLoading}<p role="status">Henter BBC Weather...</p>{/if}
-        </details>
-      </div>
     {/if}
     {#if (['21', 'week2', 'week3'].includes(selectedPeriod) || calendarWeekIndex >= 0) && !ensembleLoading && !ensembleRanges.some((range) => range.mean !== null)}
       <p class="notice" role="status">NOAA GEFS-temperaturspredning er ikke tilgængelig for de viste tidspunkter.</p>
@@ -358,6 +260,9 @@
       {#each charts as chart (chart.key)}
         <figure>
           <figcaption>{chart.label} <span>({chart.unit})</span></figcaption>
+          {#if chart.bbcOnly}
+            <p class="note">BBC's egne prognosepunkter, uden gennemsnit på tværs af kilder{chart.key === 'precipitationProbability' ? '. Risiko er ikke en nedbørsmængde' : ''}.</p>
+          {/if}
           {#if chart.graph}
             {#if chart.comparison}
               <div class="accuracy-summary">
@@ -365,7 +270,7 @@
                 <span><strong>Nærmest reference</strong> · {chart.comparison.winners.map(({ source }) => source.label).join(', ')}</span>
                 <span class="accuracy-score">Afvigelse {chart.comparison.winners[0].error.toFixed(2)} {chart.unit} · {chart.comparison.count} fælles timer</span>
               </div>
-            {:else if hasHistory}
+            {:else if hasHistory && !chart.bbcOnly}
               <p class="note">Ikke nok sammenlignelige historiske data til at fremhæve en prognose.</p>
             {/if}
             <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions Enable keyboard scrolling in the chart region. -->
@@ -396,7 +301,7 @@
                     <path d={line.path} class="forecast-line" stroke={line.color} />
                     {#each line.points as point (point.time)}
                       <circle cx={point.x} cy={point.y} r={line.id === 'average' ? 3 : line.id === 'yr' || line.id === 'dmi' ? 2.5 : 1.8} fill={line.color}>
-                        <title>{line.label}: {pointTime(point.time)} – {number(point.value)} {chart.unit}{point.detail ? ` · ${point.detail}` : ''}{point.retrievedAt ? ` · hentet ${dateTime(point.retrievedAt)}` : ''}{point.savedAt ? ` · gemt ${dateTime(point.savedAt)}` : ''}</title>
+                        <title>{line.label}: {chart.bbcOnly ? dateTime(point.time) : pointTime(point.time)} – {number(point.value)} {chart.unit}{point.detail ? ` · ${point.detail}` : ''}{point.retrievedAt ? ` · hentet ${dateTime(point.retrievedAt)}` : ''}{point.savedAt ? ` · gemt ${dateTime(point.savedAt)}` : ''}</title>
                       </circle>
                     {/each}
                   </g>
@@ -418,39 +323,21 @@
                 {/each}
               </svg>
             </div>
-            {#if hasHistory || chart.key === 'precipitation'}
-              <details class="chart-details">
-                <summary>Reference og datagrundlag</summary>
-                {#if hasHistory}
-                  {#each (actualHistory?.sources ?? []) as source (source.id)}
-                    <p class="note">{source.label}: {actualAge(source, chart.key)}.</p>
-                  {/each}
-                {/if}
-                {#if chart.key === 'precipitation'}
-                  <p class="note">Nedbør sammenlignes for afsluttede timer. Stationsmålinger kan forekomme med kortere mellemrum end de øvrige serier.</p>
-                {/if}
-                {#if chart.comparison}
-                  <p class="note">Tættest på {chart.comparison.reference.label}: {chart.comparison.winners.map(({ source }) => source.label).join(', ')}.
-                    Gennemsnitlig absolut afvigelse {chart.comparison.winners[0].error.toFixed(2)} {chart.unit} over {chart.comparison.count} fælles timer.
-                    Gul markering viser de sammenlignede punkter; overlappende kilder kan dele en linje.</p>
-                {/if}
-              </details>
-            {/if}
             <details>
               <summary>Vis {chart.label.toLowerCase()} som tabel</summary>
               <div class="table-scroll">
                 <table>
                   <thead>
-                    <tr><th>Tidspunkt</th>{#each sources as source (source.id)}<th>{source.label}</th>{/each}{#if !buckets}<th>Gennemsnit</th>{/if}</tr>
+                    <tr><th>Tidspunkt</th>{#each chart.sources as source (source.id)}<th>{source.label}</th>{/each}{#if !buckets && !chart.bbcOnly}<th>Gennemsnit</th>{/if}</tr>
                   </thead>
                   <tbody>
-                    {#each rows as row}
+                    {#each chart.rows as row}
                       <tr>
-                        <th scope="row"><time datetime={row.time}>{pointTime(row.time)}</time>{#if selectedPeriod === 'threeDays'} · {partLabels[buckets.find((bucket) => bucket.start === row.time)?.part]}{/if}</th>
-                        {#each sources as source (source.id)}
-                          <td>{number(row.values[source.id]?.[chart.key])}{#if buckets && row.values[source.id]?.counts?.[chart.key]} <small>({row.values[source.id].counts[chart.key]} punkter)</small>{/if}</td>
+                        <th scope="row"><time datetime={row.time}>{chart.bbcOnly ? dateTime(row.time) : pointTime(row.time)}</time>{#if selectedPeriod === 'threeDays' && !chart.bbcOnly} · {partLabels[buckets.find((bucket) => bucket.start === row.time)?.part]}{/if}</th>
+                        {#each chart.sources as source (source.id)}
+                          <td>{number(row.values[source.id]?.[chart.key])}{#if buckets && !chart.bbcOnly && row.values[source.id]?.counts?.[chart.key]} <small>({row.values[source.id].counts[chart.key]} punkter)</small>{/if}</td>
                         {/each}
-                        {#if !buckets}<td>{number(row.average[chart.key])}</td>{/if}
+                        {#if !buckets && !chart.bbcOnly}<td>{number(row.average[chart.key])}</td>{/if}
                       </tr>
                     {/each}
                   </tbody>
@@ -513,6 +400,11 @@
         <p class="note">MET Norways langtidsprognose er ikke tilgængelig.</p>
       {/if}
     {/if}
+  </div>
+</section>
+{/snippet}
+
+{#snippet comparisonInfo()}
     <p class="attribution-compact">
       Prognoser: <a href="https://www.yr.no/">Yr</a>, <a href="https://api.met.no/">MET Norway</a>,
       <a href="https://www.dmi.dk/">DMI</a>, <a href="https://open-meteo.com/en/docs/dwd-api">DWD</a>,
@@ -537,8 +429,155 @@
       {#if city.id === 'hurghada'}<p class="attribution">Historiske målinger: <a href="https://registry.opendata.aws/noaa-ghcnh/">NOAA GHCNh</a>, Hurghada lufthavn HEGN (CC0; forsinkede data). Supplerende reference: <a href="https://open-meteo.com/en/docs/historical-weather-api">Open-Meteo Historical Weather API</a>, ECMWF IFS 9 km reanalyse (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>). Reanalyse er en observationstilpasset modelanalyse, ikke en lokal målestation.</p>{/if}
       {#if city.bbcId}<p class="attribution">Prognose fra <a href={`https://www.bbc.com/weather/${city.bbcId}`}>BBC Weather</a>.</p>{/if}
     </details>
-  </div>
-</section>
+    <details class="method-details">
+      <summary>Om graferne, metoden og usikkerheden</summary>
+      <p>Graferne viser prognoser for {city.name}. Den stiplede hvide linje er et simpelt gennemsnit, hvor modeller fra samme leverandør først samles i én leverandørværdi. Der kræves mindst to leverandørgrupper.</p>
+    {#if hasHistory}
+      <p class="note">Før nu vises tidligere gemte prognoser sammen med særskilt markerede faktiske værdier, når de er tilgængelige. DMI-stationsmålinger er rå punktmålinger; kommuneværdier er arealværdier. For Hurghada vises forsinkede stationsmålinger fra lufthavnen HEGN og Open-Meteos IFS-reanalyse. Reanalysen kombinerer observationer med en vejrmodel og er ikke en lokal stationsmåling. Stationen prioriteres i sammenligningen, når der er tilstrækkeligt mange fælles tidspunkter; ellers bruges reanalysen. Referenceværdier indgår ikke i prognosegennemsnittet. Efter nu vises aktuelle prognoser. Manglende data efterlades tomme.</p>
+    {:else if buckets}
+      <p class="note">Hvert punkt er et simpelt gennemsnit af de tilgængelige prognosepunkter fra samme kilde i perioden. Kildernes antal og tidsafstand kan variere; det er ikke nødvendigvis et repræsentativt tidsvægtet gennemsnit. Der beregnes ikke gennemsnit på tværs af kilder for disse perioder. Nedbør summeres kun, når alle timer i perioden har en gyldig værdi. I dag vises kun fremtidige punkter.</p>
+      {#if selectedPeriod !== 'threeDays'}<p class="note">Uge- og flerdøgnsvisningerne viser tolv to-timers perioder pr. lokal dag, med færre punkter hvor data mangler. Perioderne kan være kortere eller længere ved skift til og fra sommertid.</p>{/if}
+      {#if calendarWeekIndex >= 0}
+        <p class="note">Kalenderuge fra mandag til søndag i {city.timeZone}. Tidligere dage og dage uden tilgængelige prognoser er tomme.</p>
+      {/if}
+    {:else}
+      <p class="note">Hele dagen i {city.timeZone}; hvert punkt er et faktisk prognosetidspunkt. Kilder med længere intervaller har huller, som ikke udfyldes. Nedbør gælder den efterfølgende time, hvor den findes.</p>
+    {/if}
+    {#if ['21', 'week2', 'week3'].includes(selectedPeriod) || calendarWeekIndex >= 0}
+      <p class="note">NOAA GEFS er et gennemsnit af flere mulige modeludfald, ikke en sikker vejrudsigt. Især de sidste uger er meget usikre; Open-Meteo interpolerer modeldata til timer. Kurven viser ikke usikkerhedsspændet.</p>
+      {#if ensembleRanges.some((range) => range.mean !== null)}
+        <details>
+          <summary>NOAA GEFS: temperaturspredning kl. 12 lokal tid</summary>
+          <p class="note">Spændet er ensemblegennemsnittet plus/minus Open-Meteos temperaturspredning for netop kl. 12. Det er hverken dagens minimum og maksimum, et sandsynlighedsinterval eller en garanti. Manglende tidspunkter vises som –.</p>
+          <div class="table-scroll">
+            <table>
+              <thead><tr><th>Dato, lokal tid</th><th>Gennemsnit °C</th><th>Spænd °C</th></tr></thead>
+              <tbody>
+                {#each ensembleRanges as range (range.date)}
+                  <tr><td>{new Date(range.start).toLocaleDateString('da-DK', { timeZone: city.timeZone, dateStyle: 'medium' })}</td><td>{number(range.mean)}</td><td>{range.mean === null ? '–' : `${number(range.low)} til ${number(range.high)}`}</td></tr>
+                {/each}
+              </tbody>
+            </table>
+          </div>
+        </details>
+      {/if}
+    {/if}
+    <p class="note">Præcist identiske værdier fra beslægtede kilder skjules og tælles kun én gang for samme tidspunkt og måling. DWD's modelvarianter, ECMWF's modelvarianter og Météo-France's modelvarianter vægtes samlet som én leverandør hver, så flere modeller fra samme tjeneste ikke får ekstra vægt. Værdier fra andre kilder bevares, også når de tilfældigvis er ens.</p>
+    <p class="note">Modellerne er ikke nødvendigvis statistisk uafhængige. “Føles som” kan være beregnet forskelligt. Perioder og enheder for Yr og DMI's hjemmeside-data bygger på undersøgelser af brugen, ikke officiel dokumentation af disse endpoints. Yr bidrager kun med temperatur, vind og nedbør; DMI's tryk, skydække og “føles som” indgår ikke, da felterne ikke er tilstrækkeligt verificeret. DMI's stationsmålinger er observationer og indgår ikke i prognosegennemsnittet. TV 2 og AccuWeather indgår ikke som selvstændige prognoser.</p>
+    <p class="note">I visninger med historik fremhæves den prognose, der i gennemsnit lå nærmest referenceværdierne på fælles, afsluttede timer. Sammenligningen er vejledende: en station, kommune eller reanalyse repræsenterer ikke nødvendigvis prognosens præcise sted eller tidsinterval. Gennemsnittets vægte ændres ikke.</p>
+    </details>
+    <details class="source-details">
+      <summary>Hvor kommer vejrudsigterne fra?</summary>
+      <ul>
+        <li><strong>Yr direkte:</strong> <a href="https://hjelp.yr.no/hc/en-us/articles/206550539-Facts-about-Yr">Yr</a> er Norges meteorologiske instituts vejrtjeneste sammen med NRK.</li>
+        <li><strong>MET Norway:</strong> Norges meteorologiske instituts separate punktprognose.</li>
+        <li><strong>MET Nordic / Open-Meteo:</strong> En beslægtet model og fallback, men ikke nødvendigvis den samme prognose som Yr.</li>
+        <li><strong>DWD ICON og AICON / Open-Meteo:</strong> Globale og europæiske ICON-prognoser, ICON-D2 og den maskinlæringsbaserede AICON fra Tysklands meteorologiske tjeneste. <a href="https://open-meteo.com/en/docs/dwd-api">Open-Meteo</a> leverer særskilte modelvarianter; de tælles samlet som én DWD-gruppe i gennemsnittet.</li>
+        <li><strong>DMI byvejr:</strong> Byprognosen hentes direkte fra DMI.</li>
+        <li><strong>DMI HARMONIE / Open-Meteo:</strong> En supplerende modelprognose, som også bruges, hvis byprognosen ikke kan hentes.</li>
+        <li><strong>KNMI HARMONIE / Open-Meteo:</strong> Det nederlandske meteorologiske instituts europæiske HARMONIE-AROME-model. Den er beslægtet med andre HARMONIE-prognoser, men er ikke nødvendigvis den samme modelkørsel.</li>
+        <li><strong>Met Office / Open-Meteo:</strong> Den britiske vejrtjenestes globale 10 km-model. Open-Meteo oplyser, at de åbne data er cirka fire timer forsinkede.</li>
+        <li><strong>ECMWF IFS / Open-Meteo:</strong> Den globale IFS HRES-prognose og den separate 0,25° Open Data-variant fra <a href="https://www.ecmwf.int/">ECMWF</a>, bearbejdet af <a href="https://open-meteo.com/en/docs/ecmwf-api">Open-Meteo</a>, som interpolerer nogle tidspunkter og beregner visse felter. De tælles samlet som én ECMWF-gruppe.</li>
+        <li><strong>Météo-France / Open-Meteo:</strong> <a href="https://open-meteo.com/en/docs/meteofrance-api">ARPEGE og AROME</a> kombineres efter dækning; uden for AROME-området bruges ARPEGE. Open-Meteo interpolerer nogle tidspunkter og beregner visse felter.</li>
+        <li><strong>CHMI ALADIN / Open-Meteo:</strong> <a href="https://open-meteo.com/en/docs/chmi-api">CHMI's centraleuropæiske model</a> dækker de danske byer i appen. Den viser kun ALADIN-data, ikke ECMWF-fallback.</li>
+        <li><strong>NOAA GFS / Open-Meteo:</strong> <a href="https://open-meteo.com/en/docs/gfs-api">USA's globale GFS-model</a>; Open-Meteo interpolerer nogle af de senere tidspunkter.</li>
+        <li><strong>NOAA GEFS ensemble / Open-Meteo:</strong> <a href="https://open-meteo.com/en/docs/ensemble-mean-api">Gennemsnittet af det globale 0,5°-ensemble</a> når op til 35 dage frem og grupperes med NOAA GFS. Timeværdier er interpolerede; usikkerheden vokser med prognosens længde.</li>
+        <li><strong>Canada GEM / Open-Meteo:</strong> <a href="https://open-meteo.com/en/docs/gem-api">Canadas globale GEM-model</a>; data i tretimers intervaller interpoleres til timer.</li>
+        <li><strong>JMA GSM / Open-Meteo:</strong> <a href="https://open-meteo.com/en/docs/jma-api">Japans globale GSM-model</a>; sekstimers data interpoleres til timer, og nogle felter mangler.</li>
+        <li><strong>CMA GRAPES / Open-Meteo:</strong> <a href="https://open-meteo.com/en/docs/cma-api">Kinas globale GRAPES-model</a>; native prognoser er i tretimers intervaller og Open-Meteo kan interpolere til timer. Tilgængeligheden kan variere.</li>
+        {#if city.id === 'hurghada'}
+          <li>MeteoSwiss ICON-CH, KNMI HARMONIE, DMI HARMONIE, ItaliaMeteo, GeoSphere Austria og CHMI ALADIN er regionale modeller uden dækning ved Hurghada og hentes derfor ikke. DMI's separate byprognose er stadig tilgængelig.</li>
+        {/if}
+        <li><strong>BBC Weather:</strong> Byprognosen hentes fra BBC's webtjeneste for Aarhus og Hurghada. Tjenesten er ikke et dokumenteret offentligt API og kan ændre sig. BBC vises separat, men indgår ikke i gennemsnittet: {forecastSourceStyles.bbc.averageExclusionReason}</li>
+      </ul>
+      <p><a href="https://vejr.tv2.dk/">TV 2</a> angiver også MET Norway som en kilde, men vi har ikke verificeret en selvstændig TV 2-prognose til sammenligning. Modellerne kan bruge fælles grunddata og er ikke nødvendigvis uafhængige.</p>
+      {#if !city.bbcId}<p class="note">BBC Weather er endnu ikke verificeret for {city.name}.</p>{/if}
+    </details>
+
+    {#each charts as chart (chart.key)}
+      {#if chart.graph && !chart.bbcOnly && (hasHistory || chart.key === 'precipitation')}
+        <h3>{chart.label}</h3>
+              <details class="chart-details">
+                <summary>Reference og datagrundlag</summary>
+                {#if hasHistory}
+                  {#each (actualHistory?.sources ?? []) as source (source.id)}
+                    <p class="note">{source.label}: {actualAge(source, chart.key)}.</p>
+                  {/each}
+                {/if}
+                {#if chart.key === 'precipitation'}
+                  <p class="note">Nedbør sammenlignes for afsluttede timer. Stationsmålinger kan forekomme med kortere mellemrum end de øvrige serier.</p>
+                {/if}
+                {#if chart.comparison}
+                  <p class="note">Tættest på {chart.comparison.reference.label}: {chart.comparison.winners.map(({ source }) => source.label).join(', ')}.
+                    Gennemsnitlig absolut afvigelse {chart.comparison.winners[0].error.toFixed(2)} {chart.unit} over {chart.comparison.count} fælles timer.
+                    Gul markering viser de sammenlignede punkter; overlappende kilder kan dele en linje.</p>
+                {/if}
+              </details>
+      {/if}
+    {/each}
+{/snippet}
+{#snippet comparisonErrors()}
+    {#if hasPendingLoads || hasFetchErrors}
+      <div class="fetch-status">
+        {#if hasPendingLoads}<p role="status">Henter prognosedata…</p>{/if}
+        {#if hasFetchErrors}<p class="notice" role="status">Fejl og datavarsler: {fetchErrorCount}. Åbn for detaljer.</p>{/if}
+        <details id="forecast-fetch-details">
+          <summary>Vis detaljer om hentestatus og fejl</summary>
+          {#if graphHistoryLoading}<p role="status">Henter gemt grafhistorik...</p>{/if}
+          {#if graphHistoryError}<p class="notice" role="status">Gemt grafhistorik kunne ikke hentes: {graphHistoryError}</p>{/if}
+          {#if hasHistory && actualHistoryLoading}<p role="status">Henter faktisk vejrhistorik...</p>{/if}
+          {#if hasHistory && actualHistoryError}<p class="notice" role="status">Faktisk vejrhistorik kunne ikke hentes: {actualHistoryError}</p>{/if}
+          {#if hasHistory && actualHistory?.errors?.length}
+            <p class="notice">Målehistorik: {actualHistory.errors.length} bemærkninger om tilgængelige data</p>
+            <ul>{#each actualHistory.errors as actualError}<li>{actualError}</li>{/each}</ul>
+          {/if}
+          {#each historyErrors as historyError}
+            <p class="notice" role="status">{historyError}</p>
+          {/each}
+          {#each additionalForecastErrors as forecastError}
+            <p class="notice" role="status">{forecastError}</p>
+          {/each}
+          {#if yrError}<p class="notice" role="status">Yr-prognosen kunne ikke bruges: {yrError}</p>{/if}
+          {#if metError}<p class="notice" role="status">MET Norway-prognosen kunne ikke hentes: {metError}</p>{/if}
+          {#if metModelError}<p class="notice" role="status">MET Nordic / Open-Meteo kunne ikke hentes: {metModelError}</p>{/if}
+          {#if iconError}<p class="notice" role="status">{iconError} Gennemsnit kræver mindst to kilder.</p>{/if}
+          {#if dmiError}<p class="notice" role="status">DMI byvejr kunne ikke hentes: {dmiError}</p>{/if}
+          {#if dmiModelError}<p class="notice" role="status">DMI HARMONIE / Open-Meteo kunne ikke hentes: {dmiModelError}</p>{/if}
+          {#if europeanError}<p class="notice" role="status">Europæiske modeldata kunne ikke hentes: {europeanError}</p>{/if}
+          {#if knmiError}<p class="notice" role="status">{knmiError}</p>{/if}
+          {#if ukmoError}<p class="notice" role="status">{ukmoError}</p>{/if}
+          {#if ecmwfError}<p class="notice" role="status">{ecmwfError}</p>{/if}
+          {#if meteoFranceError}<p class="notice" role="status">{meteoFranceError}</p>{/if}
+          {#if chmiError}<p class="notice" role="status">{chmiError}</p>{/if}
+          {#if globalError}<p class="notice" role="status">Globale modeldata kunne ikke hentes: {globalError}</p>{/if}
+          {#if gfsError}<p class="notice" role="status">{gfsError}</p>{/if}
+          {#if ensembleError}<p class="notice" role="status">Langtidsprognosen fra NOAA GEFS kunne ikke hentes: {ensembleError}</p>{/if}
+          {#if gemError}<p class="notice" role="status">{gemError}</p>{/if}
+          {#if jmaError}<p class="notice" role="status">{jmaError}</p>{/if}
+          {#if cmaError}<p class="notice" role="status">{cmaError}</p>{/if}
+          {#if bbcError}<p class="notice" role="status">BBC Weather kunne ikke hentes: {bbcError}</p>{/if}
+          {#if yrLoading}<p role="status">Henter Yr-prognose...</p>{/if}
+          {#if iconLoading}<p role="status">Henter DWD ICON-prognose...</p>{/if}
+          {#if dmiLoading}<p role="status">Henter DMI's byprognose...</p>{/if}
+          {#if dmiModelLoading}<p role="status">Henter DMI HARMONIE fra Open-Meteo...</p>{/if}
+          {#if metModelLoading}<p role="status">Henter MET Nordic fra Open-Meteo...</p>{/if}
+          {#if europeanLoading}<p role="status">Henter modelprognoser fra Open-Meteo...</p>{/if}
+          {#if globalLoading}<p role="status">Henter globale modelprognoser fra Open-Meteo...</p>{/if}
+          {#if ensembleLoading}<p role="status">Henter NOAA GEFS ensemble...</p>{/if}
+          {#if bbcLoading}<p role="status">Henter BBC Weather...</p>{/if}
+        </details>
+      </div>
+    {:else}
+      <p>Ingen fejl i modelsammenligningen.</p>
+    {/if}
+{/snippet}
+{#if children}
+  {@render children(comparisonChart, comparisonInfo, comparisonErrors)}
+{:else}
+  {@render comparisonChart()}
+  {@render comparisonInfo()}
+  {@render comparisonErrors()}
+{/if}
 
 <style>
   section { border: 1px solid #253a55; border-radius: 14px; background: #101d2f; overflow: hidden; }

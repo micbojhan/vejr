@@ -15,7 +15,10 @@ async function renderComponent(path, dev, props, selectedPeriod) {
   let code = compile(source, { generate: 'server', filename: path }).js.code;
   code = code.replace("import { dev } from '$app/environment';", `const dev = ${dev};`);
   code = code.replace(/import 'leaflet\/dist\/leaflet\.css';/, '');
-  code = code.replace(/import (\w+) from '[^']+\.svelte';/g, 'const $1 = () => {};');
+  code = code.replace(/import (\w+) from '[^']+\.svelte';/g, (_, name) =>
+    name === 'ForecastCharts'
+      ? 'const ForecastCharts = (renderer, props) => props.children(renderer, () => {}, () => {}, () => {});'
+      : `const ${name} = () => {};`);
   code = code.replace(/from '(\.\.?\/[^']+\.js)'/g, (_, specifier) =>
     `from '${new URL(specifier, new URL(path, import.meta.url)).href}'`);
   code = code.replace(/from '(svelte(?:\/[^']+)?)'/g, (_, specifier) =>
@@ -94,16 +97,36 @@ test('forsiden viser lokalt arkiverede DMI-kort uden direkte billedkald', async 
   }
 });
 
-test('BBC forecast card is offered only for verified locations', async () => {
-  const supported = await renderComponent('../src/routes/+page.svelte', false, {
+test('information and error boxes are below the page content', async () => {
+  const body = await renderComponent('../src/routes/+page.svelte', false, {
     data: { city: cities.aarhus, climate, station }
   });
-  assert.match(supported, /BBC Weather – Aarhus/);
-  assert.match(supported, /Henter BBC Weather/);
-  const unsupported = await renderComponent('../src/routes/+page.svelte', false, {
-    data: { city: cities.silkeborg, climate, station }
-  });
-  assert.doesNotMatch(unsupported, /BBC Weather – Silkeborg/);
+  assert.ok(body.indexOf('Klimakort fra DMI') < body.indexOf('Information og kilder'));
+  assert.ok(body.indexOf('Information og kilder') < body.indexOf('Fejl og datavarsler'));
+  assert.doesNotMatch(body, /BBC Weather – Aarhus/);
+});
+
+test('BBC wind gust and precipitation probability remain source-specific graphs', async (t) => {
+  t.mock.method(Date, 'now', () => Date.parse('2026-12-19T10:30:00Z'));
+  const points = [
+    { time: '2026-12-19T10:00:00Z', temperature: 7, windGust: 12, precipitationProbability: 0 },
+    { time: '2026-12-19T11:00:00Z', temperature: 8, windGust: 15, precipitationProbability: 42 },
+    { time: '2026-12-19T12:00:00Z', temperature: 9, windGust: null, precipitationProbability: null }
+  ];
+  const props = { city: cities.aarhus, sources: [
+    { id: 'bbc', label: 'BBC Weather', color: '#fff', includeInAverage: false, points },
+    { id: 'met', label: 'MET Norway', color: '#aaa', points: points.map((point) => ({ ...point, windGust: 99, precipitationProbability: 99 })) }
+  ] };
+  for (const period of ['centered', '7']) {
+    const body = await renderComponent('../src/lib/ForecastCharts.svelte', false, props, period);
+    for (const [label, values] of [['BBC vindstød', ['12.0', '15.0']], ['BBC nedbørsrisiko', ['0.0', '42.0']]]) {
+      const graph = body.match(new RegExp(`<svg[^>]*aria-label="${label},[\\s\\S]*?<\\/svg>`))?.[0];
+      assert.ok(graph, `${label} missing for ${period}`);
+      for (const value of values) assert.match(graph, new RegExp(`BBC Weather:[^<]*${value}`));
+      assert.doesNotMatch(graph, /MET Norway:|99\.0/);
+    }
+    assert.match(body, /Risiko er ikke en nedbørsmængde/);
+  }
 });
 
 test('DMI map image player renders archive status without contacting DMI in the browser', async () => {
@@ -184,15 +207,17 @@ test('historiske målinger vises særskilt fra prognoser i grafen', async () => 
 
 test('modelsammenligningen opsummerer fejl og beholder kilder synlige', async () => {
   const body = await renderComponent('../src/lib/ForecastCharts.svelte', false, {
-    city: cities.hurghada, sources: [], graphHistoryError: 'Historikfejl', yrError: 'Yr-fejl'
+    city: cities.hurghada, sources: [], graphHistoryError: 'Historikfejl', yrError: 'Yr-fejl',
+    additionalForecastErrors: ['Ekstra modelfejl']
   });
-  assert.match(body, /Fejl og datavarsler: 2/);
+  assert.match(body, /Fejl og datavarsler: 3/);
   const marker = body.indexOf('id="forecast-fetch-details"');
   const start = body.lastIndexOf('<details', marker);
   assert.ok(marker > start && start >= 0);
   assert.doesNotMatch(body.slice(start, body.indexOf('>', marker)), /\sopen(?:=|\s|>)/);
   assert.match(body, /Historikfejl/);
   assert.match(body, /Yr-fejl/);
+  assert.match(body, /Ekstra modelfejl/);
   const credit = body.match(/<p class="attribution-compact\b[\s\S]*?<\/p>/)?.[0];
   assert.ok(credit);
   assert.match(credit, /BBC Weather/);
@@ -441,7 +466,7 @@ test('timegrafen viser gemte prognoser, afvigelser og manglende historik', async
     ...props, forecastErrors: ['Kilde utilgængelig']
   });
   assert.match(partial, /Nogle prognoser mangler \(1\)/);
-  assert.match(partial, /Kilde utilgængelig/);
+  assert.match(partial, /href="#errors-title"/);
 });
 
 test('døgngrafen viser temperaturspænd, nedbør, risiko og frost grafisk uden at opfinde værdier', async () => {

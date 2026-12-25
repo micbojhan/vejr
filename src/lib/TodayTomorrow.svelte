@@ -91,10 +91,7 @@
       <p class="note">Ingen gemte prognoser fra før dagens afsluttede timer er tilgængelige endnu.</p>
     {/if}
     {#if forecastErrors?.length}
-      <details class="notice">
-        <summary><span role="status">Nogle prognoser mangler ({forecastErrors.length})</span></summary>
-        <ul>{#each forecastErrors as forecastError}<li>{forecastError}</li>{/each}</ul>
-      </details>
+      <p class="notice" role="status">Nogle prognoser mangler ({forecastErrors.length}). <a href="#errors-title">Se fejl nederst på siden</a>.</p>
     {/if}
     {#if climateError || climate?.error}
       <p class="notice" role="status">Tidligere kommuneværdier er ikke tilgængelige: {climateError ?? climate.error}</p>
