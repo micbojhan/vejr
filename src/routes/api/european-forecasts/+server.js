@@ -1,6 +1,6 @@
 import { json } from '@sveltejs/kit';
 import { getCity } from '../../../lib/cities.js';
-import { fetchEcmwfForecast, fetchKnmiForecast, fetchUkmoForecast } from '../../../lib/server/european-forecasts.js';
+import { fetchChmiForecast, fetchEcmwfForecast, fetchKnmiForecast, fetchMeteoFranceForecast, fetchUkmoForecast } from '../../../lib/server/european-forecasts.js';
 import { historyWarning, recordHistory } from '../../../lib/server/history-recording.js';
 
 export async function GET({ url }) {
@@ -16,9 +16,18 @@ export async function GET({ url }) {
       : fetchUkmoForecast(city).then((value) => ({ status: 'fulfilled', value }), (reason) => ({ status: 'rejected', reason })),
     fetchEcmwfForecast(city).then((value) => ({ status: 'fulfilled', value }), (reason) => ({ status: 'rejected', reason }))
   ]);
+  // Keep the number of simultaneous Open-Meteo requests bounded.
+  const [meteofrance, chmi] = await Promise.all([
+    fetchMeteoFranceForecast(city).then((value) => ({ status: 'fulfilled', value }), (reason) => ({ status: 'rejected', reason })),
+    city.coverage?.chmi === false
+      ? Promise.resolve({ status: 'unsupported' })
+      : fetchChmiForecast(city).then((value) => ({ status: 'fulfilled', value }), (reason) => ({ status: 'rejected', reason }))
+  ]);
   if (knmi.status === 'rejected') console.error('Kunne ikke hente KNMI-prognosen:', knmi.reason);
   if (ukmo.status === 'rejected') console.error('Kunne ikke hente Met Office-prognosen:', ukmo.reason);
   if (ecmwf.status === 'rejected') console.error('Kunne ikke hente ECMWF-prognosen:', ecmwf.reason);
+  if (meteofrance.status === 'rejected') console.error('Kunne ikke hente Météo-France-prognosen:', meteofrance.reason);
+  if (chmi.status === 'rejected') console.error('Kunne ikke hente CHMI-prognosen:', chmi.reason);
 
   const forecasts = [];
   if (knmi.status === 'fulfilled') forecasts.push({
@@ -30,6 +39,12 @@ export async function GET({ url }) {
   if (ecmwf.status === 'fulfilled') forecasts.push({
     source: 'ecmwf', points: ecmwf.value.points, sourceRetrievedAt: ecmwf.value.retrievedAt
   });
+  if (meteofrance.status === 'fulfilled') forecasts.push({
+    source: 'meteofrance', points: meteofrance.value.points, sourceRetrievedAt: meteofrance.value.retrievedAt
+  });
+  if (chmi.status === 'fulfilled') forecasts.push({
+    source: 'chmi', points: chmi.value.points, sourceRetrievedAt: chmi.value.retrievedAt
+  });
   const failures = await recordHistory({ city: city.id, forecasts });
   return json({
     knmi: knmi.status === 'fulfilled' ? { data: knmi.value } : knmi.status === 'unsupported'
@@ -38,6 +53,10 @@ export async function GET({ url }) {
       ? { unavailable: 'Met Office-modellen dækker ikke denne by.' } : { error: 'Met Office-prognosen fra Open-Meteo er ikke tilgængelig.' },
     ecmwf: ecmwf.status === 'fulfilled' ? { data: ecmwf.value }
       : { error: 'ECMWF-prognosen fra Open-Meteo er ikke tilgængelig.' },
+    meteofrance: meteofrance.status === 'fulfilled' ? { data: meteofrance.value }
+      : { error: 'Météo-France-prognosen fra Open-Meteo er ikke tilgængelig.' },
+    chmi: chmi.status === 'fulfilled' ? { data: chmi.value } : chmi.status === 'unsupported'
+      ? { unavailable: 'CHMI ALADIN dækker ikke denne by.' } : { error: 'CHMI-prognosen fra Open-Meteo er ikke tilgængelig.' },
     ...historyWarning(failures)
   }, { headers: { 'Cache-Control': 'no-store' } });
 }

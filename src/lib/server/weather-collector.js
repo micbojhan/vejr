@@ -17,7 +17,7 @@ import { dmiWmsLayers } from '../dmi-wms-layers.js';
 import { dmiMapAreas, dmiMapClient, newDmiMapIds } from './dmi-map.js';
 import { getDmiSite } from './dmi-site.js';
 import { fetchDmiForecast } from './dmi-forecast.js';
-import { fetchEcmwfForecast, fetchKnmiForecast, fetchUkmoForecast } from './european-forecasts.js';
+import { fetchChmiForecast, fetchEcmwfForecast, fetchGemForecast, fetchGfsForecast, fetchJmaForecast, fetchKnmiForecast, fetchMeteoFranceForecast, fetchUkmoForecast } from './european-forecasts.js';
 import { forecastHistory } from './forecast-history.js';
 import { recordHistory } from './history-recording.js';
 import { fetchIconForecast } from './icon.js';
@@ -43,7 +43,8 @@ export function createWeatherCollector({
   clients = {
     collectAdditionalCityFeeds, collectAdditionalGlobalFeeds, collectDmiClimateDetails, collectDmiStationMetadata,
     getDmiClimate, getDmiSite, getYrSite, fetchBbcForecast, collectBbcMaps, fetchDmiForecast, fetchKnmiForecast,
-    fetchUkmoForecast, fetchEcmwfForecast, fetchIconForecast, fetchMetModel, fetchDmiObservations,
+    fetchUkmoForecast, fetchEcmwfForecast, fetchMeteoFranceForecast, fetchChmiForecast,
+    fetchGfsForecast, fetchGemForecast, fetchJmaForecast, fetchIconForecast, fetchMetModel, fetchDmiObservations,
     fetchLongForecast: (city) => fetchLongForecast(undefined, city),
     collectDmiMapImage, collectDmiClimateMaps,
     collectDmiRadarFrame, collectDmiSatelliteFrames, collectDmiWmsFrames,
@@ -187,6 +188,11 @@ export function createWeatherCollector({
     ['knmi', async (city) => saveForecast(city, 'knmi', await clients.fetchKnmiForecast(city))],
     ['ukmo', async (city) => saveForecast(city, 'ukmo', await clients.fetchUkmoForecast(city))],
     ['ecmwf', async (city) => saveForecast(city, 'ecmwf', await clients.fetchEcmwfForecast(city))],
+    ['meteofrance', async (city) => saveForecast(city, 'meteofrance', await clients.fetchMeteoFranceForecast(city))],
+    ['chmi', async (city) => saveForecast(city, 'chmi', await clients.fetchChmiForecast(city))],
+    ['gfs', async (city) => saveForecast(city, 'gfs', await clients.fetchGfsForecast(city))],
+    ['gem', async (city) => saveForecast(city, 'gem', await clients.fetchGemForecast(city))],
+    ['jma', async (city) => saveForecast(city, 'jma', await clients.fetchJmaForecast(city))],
     ['bbc', async (city) => {
       const forecast = await clients.fetchBbcForecast(city);
       await saveForecast(city, 'bbc', forecast);
@@ -210,6 +216,7 @@ export function createWeatherCollector({
     if (name === 'met-model' && coverage.metNordic === false) return false;
     if (name === 'knmi' && coverage.knmi === false) return false;
     if (name === 'ukmo' && coverage.ukmo === false) return false;
+    if (name === 'chmi' && coverage.chmi === false) return false;
     if (name === 'bbc' && !city.bbcId) return false;
     return true;
   }

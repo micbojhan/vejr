@@ -94,7 +94,8 @@ test('kilderne matcher sammenligningsdiagrammet og udelader tomme kilder', () =>
   assert.deepEqual(createForecastSources(), []);
   assert.deepEqual(createForecastSources({
     yrForecast: points, metForecast: points, metModelForecast: points, iconForecast: points,
-    dmiForecast: points, dmiModelForecast: points, knmiForecast: points, ukmoForecast: points, ecmwfForecast: points
+    dmiForecast: points, dmiModelForecast: points, knmiForecast: points, ukmoForecast: points, ecmwfForecast: points,
+    meteoFranceForecast: points, chmiForecast: points, gfsForecast: points, gemForecast: points, jmaForecast: points
   }), [
     { id: 'yr', label: 'Yr', color: '#f285a7', points },
     { id: 'met', label: 'MET Norway', color: '#68c6ff', points, duplicateOf: ['yr'] },
@@ -104,7 +105,12 @@ test('kilderne matcher sammenligningsdiagrammet og udelader tomme kilder', () =>
     { id: 'dmi-model', label: 'DMI HARMONIE', color: '#e68cff', points, duplicateOf: ['dmi'] },
     { id: 'knmi', label: 'KNMI HARMONIE', color: '#f0d264', points },
     { id: 'ukmo', label: 'Met Office', color: '#ff806e', points },
-    { id: 'ecmwf', label: 'ECMWF IFS', color: '#c4f268', points }
+    { id: 'ecmwf', label: 'ECMWF IFS', color: '#c4f268', points },
+    { id: 'meteofrance', label: 'Météo-France', color: '#51d1cf', points },
+    { id: 'chmi', label: 'CHMI ALADIN', color: '#f5a4ec', points },
+    { id: 'gfs', label: 'NOAA GFS', color: '#8bb9ff', points },
+    { id: 'gem', label: 'Canada GEM', color: '#ffa98f', points },
+    { id: 'jma', label: 'JMA GSM', color: '#d3b9f5', points }
   ]);
   assert.deepEqual(createForecastSources({ metForecast: [], iconForecast: points }).map(({ id }) => id), ['icon']);
   assert.deepEqual(createForecastSources({ bbcForecast: points }), [

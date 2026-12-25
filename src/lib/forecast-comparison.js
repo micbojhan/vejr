@@ -18,12 +18,18 @@ export const forecastSourceStyles = {
   knmi: { label: 'KNMI HARMONIE', color: '#f0d264' },
   ukmo: { label: 'Met Office', color: '#ff806e' },
   ecmwf: { label: 'ECMWF IFS', color: '#c4f268' },
+  meteofrance: { label: 'Météo-France', color: '#51d1cf' },
+  chmi: { label: 'CHMI ALADIN', color: '#f5a4ec' },
+  gfs: { label: 'NOAA GFS', color: '#8bb9ff' },
+  gem: { label: 'Canada GEM', color: '#ffa98f' },
+  jma: { label: 'JMA GSM', color: '#d3b9f5' },
   bbc: { label: 'BBC Weather', color: '#ffe2a0' }
 };
 
 export function createForecastSources({
   yrForecast, metForecast, metModelForecast, iconForecast,
-  dmiForecast, dmiModelForecast, knmiForecast, ukmoForecast, ecmwfForecast, bbcForecast
+  dmiForecast, dmiModelForecast, knmiForecast, ukmoForecast, ecmwfForecast, meteoFranceForecast, chmiForecast,
+  gfsForecast, gemForecast, jmaForecast, bbcForecast
 } = {}) {
   return [
     ...(yrForecast?.length ? [{ id: 'yr', ...forecastSourceStyles.yr, points: yrForecast }] : []),
@@ -35,6 +41,11 @@ export function createForecastSources({
     ...(knmiForecast?.length ? [{ id: 'knmi', ...forecastSourceStyles.knmi, points: knmiForecast }] : []),
     ...(ukmoForecast?.length ? [{ id: 'ukmo', ...forecastSourceStyles.ukmo, points: ukmoForecast }] : []),
     ...(ecmwfForecast?.length ? [{ id: 'ecmwf', ...forecastSourceStyles.ecmwf, points: ecmwfForecast }] : []),
+    ...(meteoFranceForecast?.length ? [{ id: 'meteofrance', ...forecastSourceStyles.meteofrance, points: meteoFranceForecast }] : []),
+    ...(chmiForecast?.length ? [{ id: 'chmi', ...forecastSourceStyles.chmi, points: chmiForecast }] : []),
+    ...(gfsForecast?.length ? [{ id: 'gfs', ...forecastSourceStyles.gfs, points: gfsForecast }] : []),
+    ...(gemForecast?.length ? [{ id: 'gem', ...forecastSourceStyles.gem, points: gemForecast }] : []),
+    ...(jmaForecast?.length ? [{ id: 'jma', ...forecastSourceStyles.jma, points: jmaForecast }] : []),
     ...(bbcForecast?.length ? [{ id: 'bbc', ...forecastSourceStyles.bbc, points: bbcForecast }] : [])
   ];
 }

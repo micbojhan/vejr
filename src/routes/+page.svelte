@@ -43,6 +43,9 @@
   let europeanForecasts = $state(null);
   let europeanError = $state(null);
   let europeanLoading = $state(true);
+  let globalForecasts = $state(null);
+  let globalError = $state(null);
+  let globalLoading = $state(true);
   let bbcForecast = $state(null);
   let bbcError = $state(null);
   let bbcLoading = $state(true);
@@ -64,7 +67,8 @@
   }
   let historyErrors = $derived([
     weather?.historyError, yrSite?.historyError, dmiSite?.historyError, iconForecast?.historyError,
-    metModel?.historyError, dmiModel?.historyError, europeanForecasts?.historyError, bbcForecast?.historyError, climate?.historyError
+    metModel?.historyError, dmiModel?.historyError, europeanForecasts?.historyError, globalForecasts?.historyError,
+    bbcForecast?.historyError, climate?.historyError
   ].filter(Boolean));
   let forecastSources = $derived.by(() => {
     const fetched = {
@@ -72,6 +76,9 @@
       'met-model': metModel?.retrievedAt, icon: iconForecast?.retrievedAt,
       'dmi-model': dmiModel?.retrievedAt, knmi: europeanForecasts?.knmi?.data?.retrievedAt,
       ukmo: europeanForecasts?.ukmo?.data?.retrievedAt, ecmwf: europeanForecasts?.ecmwf?.data?.retrievedAt,
+      meteofrance: europeanForecasts?.meteofrance?.data?.retrievedAt, chmi: europeanForecasts?.chmi?.data?.retrievedAt,
+      gfs: globalForecasts?.gfs?.data?.retrievedAt, gem: globalForecasts?.gem?.data?.retrievedAt,
+      jma: globalForecasts?.jma?.data?.retrievedAt,
       bbc: bbcForecast?.retrievedAt
     };
     return createForecastSources({
@@ -84,6 +91,11 @@
       knmiForecast: europeanForecasts?.knmi?.data?.points,
       ukmoForecast: europeanForecasts?.ukmo?.data?.points,
       ecmwfForecast: europeanForecasts?.ecmwf?.data?.points,
+      meteoFranceForecast: europeanForecasts?.meteofrance?.data?.points,
+      chmiForecast: europeanForecasts?.chmi?.data?.points,
+      gfsForecast: globalForecasts?.gfs?.data?.points,
+      gemForecast: globalForecasts?.gem?.data?.points,
+      jmaForecast: globalForecasts?.jma?.data?.points,
       bbcForecast: bbcForecast?.points
     }).map((source) => ({
       ...source, points: source.points.map((point) => ({ ...point, retrievedAt: fetched[source.id] }))
@@ -95,10 +107,15 @@
     { id: 'dmi-model', label: 'DMI HARMONIE', data: dmiModel },
     { id: 'knmi', label: 'KNMI HARMONIE', data: europeanForecasts?.knmi?.data },
     { id: 'ukmo', label: 'Met Office', data: europeanForecasts?.ukmo?.data },
-    { id: 'ecmwf', label: 'ECMWF IFS', data: europeanForecasts?.ecmwf?.data }
+    { id: 'ecmwf', label: 'ECMWF IFS', data: europeanForecasts?.ecmwf?.data },
+    { id: 'meteofrance', label: 'Météo-France', data: europeanForecasts?.meteofrance?.data },
+    { id: 'chmi', label: 'CHMI ALADIN', data: europeanForecasts?.chmi?.data },
+    { id: 'gfs', label: 'NOAA GFS', data: globalForecasts?.gfs?.data },
+    { id: 'gem', label: 'Canada GEM', data: globalForecasts?.gem?.data },
+    { id: 'jma', label: 'JMA GSM', data: globalForecasts?.jma?.data }
   ].filter((source) => source.data?.daily?.length || source.data?.dailyError));
   let forecastLoading = $derived((!weather && !error) || yrLoading || dmiLoading || iconLoading ||
-    dmiModelLoading || metModelLoading || europeanLoading || bbcLoading);
+    dmiModelLoading || metModelLoading || europeanLoading || globalLoading || bbcLoading);
   let forecastErrors = $derived([
     (error || weather?.forecastError) && `MET Norway: ${error || weather.forecastError}`,
     (yrError || yrSite?.forecast?.error) && `Yr: ${yrError || yrSite.forecast.error}`,
@@ -110,6 +127,12 @@
     europeanForecasts?.knmi?.error && `KNMI: ${europeanForecasts.knmi.error}`,
     europeanForecasts?.ukmo?.error && `Met Office: ${europeanForecasts.ukmo.error}`,
     europeanForecasts?.ecmwf?.error && `ECMWF IFS: ${europeanForecasts.ecmwf.error}`,
+    europeanForecasts?.meteofrance?.error && `Météo-France: ${europeanForecasts.meteofrance.error}`,
+    europeanForecasts?.chmi?.error && `CHMI ALADIN: ${europeanForecasts.chmi.error}`,
+    globalError && `Globale modeller: ${globalError}`,
+    globalForecasts?.gfs?.error && `NOAA GFS: ${globalForecasts.gfs.error}`,
+    globalForecasts?.gem?.error && `Canada GEM: ${globalForecasts.gem.error}`,
+    globalForecasts?.jma?.error && `JMA GSM: ${globalForecasts.jma.error}`,
     (bbcError || bbcForecast?.staleError) && `BBC Weather: ${bbcError || bbcForecast.staleError}`
   ].filter(Boolean));
   let failedMaps = $state([]);
@@ -258,6 +281,19 @@
       }
     }
 
+    async function loadGlobalForecasts() {
+      try {
+        const response = await fetch(`/api/global-forecasts?city=${encodeURIComponent(city.id)}`);
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
+        globalForecasts = result;
+      } catch (cause) {
+        globalError = cause instanceof Error ? cause.message : 'Ukendt fejl';
+      } finally {
+        globalLoading = false;
+      }
+    }
+
     async function loadBbcForecast() {
       try {
         const response = await fetch(`/api/bbc-forecast?city=${encodeURIComponent(city.id)}`);
@@ -361,7 +397,7 @@
     }
     if (hasMetNordicCoverage) loadMetModel();
     else metModelLoading = false;
-    loadEuropeanForecasts();
+    loadEuropeanForecasts().then(loadGlobalForecasts);
     if (city.bbcId) loadBbcForecast();
     else bbcLoading = false;
     loadHistoricalForecast();
@@ -493,8 +529,15 @@
         knmiError={europeanForecasts?.knmi?.error}
         ukmoError={europeanForecasts?.ukmo?.error}
         ecmwfError={europeanForecasts?.ecmwf?.error}
+        meteoFranceError={europeanForecasts?.meteofrance?.error}
+        chmiError={europeanForecasts?.chmi?.error}
         {europeanError}
         {europeanLoading}
+        gfsError={globalForecasts?.gfs?.error}
+        gemError={globalForecasts?.gem?.error}
+        jmaError={globalForecasts?.jma?.error}
+        {globalError}
+        {globalLoading}
         bbcError={bbcError || bbcForecast?.staleError}
         {bbcLoading}
       />

@@ -34,6 +34,13 @@ test('reads per-source historical forecasts, preserving gaps, fields and strict 
   ] });
   await store.saveForecast({ city: 'aarhus', source: 'ecmwf', sourceRetrievedAt: '2026-01-01T23:00:00Z',
     points: [{ time: target, temperature: 5 }] });
+  await store.saveForecast({ city: 'aarhus', source: 'meteofrance', sourceRetrievedAt: '2026-01-01T23:00:00Z',
+    points: [{ time: target, temperature: 6 }] });
+  await store.saveForecast({ city: 'aarhus', source: 'chmi', sourceRetrievedAt: '2026-01-01T23:00:00Z',
+    points: [{ time: target, temperature: 7 }] });
+  await store.saveForecast({ city: 'aarhus', source: 'gfs', points: [{ time: target, temperature: 8 }] });
+  await store.saveForecast({ city: 'aarhus', source: 'gem', points: [{ time: target, temperature: 9 }] });
+  await store.saveForecast({ city: 'aarhus', source: 'jma', points: [{ time: target, temperature: 10 }] });
   await store.saveForecast({ city: 'aarhus', source: 'dmi', points: [
     { time: target, temperature: 6 }, { time: future, temperature: 7 }
   ] });
@@ -72,11 +79,16 @@ test('reads per-source historical forecasts, preserving gaps, fields and strict 
   assert.equal(values.met.metrics.windSpeed, 3);
   assert.equal(values.ecmwf.metrics.temperature, 5);
   assert.equal(values.ecmwf.sourceRetrievedAt, '2026-01-01T23:00:00Z');
+  assert.equal(values.meteofrance.metrics.temperature, 6);
+  assert.equal(values.chmi.metrics.temperature, 7);
+  assert.equal(values.gfs.metrics.temperature, 8);
+  assert.equal(values.gem.metrics.temperature, 9);
+  assert.equal(values.jma.metrics.temperature, 10);
   assert.equal(values.dmi.metrics.temperature, 6);
   assert.equal(values.icon, null);
   assert.equal(values.knmi, null);
   assert.equal(result.metrics.length, 7);
-  assert.equal(result.sources.length, 10);
+  assert.equal(result.sources.length, 15);
   const current = result.points.at(-1);
   assert.equal(current.time, '2026-01-02T02:00:00.000Z');
   assert.equal(current.values.yr.metrics.temperature, 77);

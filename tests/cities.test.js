@@ -14,6 +14,7 @@ let dmiForecast;
 let dmiSite;
 let metModel;
 let europeanForecasts;
+let globalForecasts;
 let rainAlert;
 let cacheDirectory;
 let originalCwd;
@@ -29,6 +30,7 @@ before(async () => {
   ({ GET: dmiSite } = await import('../src/routes/api/dmi-site/+server.js'));
   ({ GET: metModel } = await import('../src/routes/api/met-model/+server.js'));
   ({ GET: europeanForecasts } = await import('../src/routes/api/european-forecasts/+server.js'));
+  ({ GET: globalForecasts } = await import('../src/routes/api/global-forecasts/+server.js'));
   ({ GET: rainAlert } = await import('../src/routes/api/rain-alert/+server.js'));
 });
 
@@ -47,7 +49,7 @@ test('byvalg har en standard og afviser ukendte eller gentagne værdier', async 
   assert.equal(load(event('?city=hurghada')).climate, null);
   assert.throws(() => load(event('?city=hurghada&station=06072')), (error) => error.status === 404);
   assert.throws(() => load(event('?city=unknown')), (error) => error.status === 404);
-  for (const get of [weather, longForecast, iconForecast, dmiForecast]) {
+  for (const get of [weather, longForecast, iconForecast, dmiForecast, globalForecasts]) {
     for (const query of ['?city=unknown', '?city=', '?city=aarhus&city=hadsten']) {
       assert.equal((await get(event(query))).status, 400);
     }
@@ -91,16 +93,28 @@ test('Hurghada afviser regionale kilder og henter globale modeller fra arkivet',
   assert.match(data.knmi.unavailable, /dækker ikke/);
   assert.equal(data.ukmo.data.points[0].temperature, 25);
   assert.equal(data.ecmwf.data.points[0].temperature, 25);
+  assert.equal(data.meteofrance.data.points[0].temperature, 25);
+  assert.match(data.chmi.unavailable, /dækker ikke/);
   assert.equal(data.ecmwf.data.retrievedAt, '2026-12-19T12:00:00Z');
-  assert.equal(latest.mock.callCount(), 2);
+  assert.equal(latest.mock.callCount(), 3);
   assert.deepEqual(latest.mock.calls.map((call) => call.arguments[0]).sort((a, b) => a.resource.localeCompare(b.resource)), [
     { source: 'open-meteo', resource: 'forecast-ecmwf_ifs', city: 'hurghada' },
+    { source: 'open-meteo', resource: 'forecast-meteofrance_seamless', city: 'hurghada' },
     { source: 'open-meteo', resource: 'forecast-ukmo_global_deterministic_10km', city: 'hurghada' }
   ]);
+  const globalResponse = await globalForecasts(request);
+  const globalData = await globalResponse.json();
+  for (const source of ['gfs', 'gem', 'jma']) {
+    assert.equal(globalData[source].data.points[0].temperature, 25);
+    assert.equal(globalData[source].data.retrievedAt, '2026-12-19T12:00:00Z');
+  }
+  assert.equal(latest.mock.callCount(), 6);
+  assert.deepEqual(latest.mock.calls.slice(3).map((call) => call.arguments[0].resource).sort(),
+    ['forecast-cmc_gem_seamless', 'forecast-jma_seamless', 'forecast-ncep_gfs_seamless']);
   assert.equal(fetch.mock.callCount(), 0);
 });
 
-test('en manglende ECMWF-prognose forhindrer ikke de andre modeller i at svare', async (t) => {
+test('manglende prognoser forhindrer ikke de andre modeller i at svare', async (t) => {
   const previousEnv = process.env.NODE_ENV;
   process.env.NODE_ENV = 'development';
   t.after(() => {
@@ -109,7 +123,8 @@ test('en manglende ECMWF-prognose forhindrer ikke de andre modeller i at svare',
   });
   const fetch = t.mock.method(globalThis, 'fetch', async () => { throw new Error('Uventet netværkskald'); });
   t.mock.method(console, 'error', () => {});
-  t.mock.method(rawWeatherHistory, 'latest', async ({ resource }) => resource === 'forecast-ecmwf_ifs' ? null : ({
+  const latest = t.mock.method(rawWeatherHistory, 'latest', async ({ resource }) =>
+    ['forecast-ecmwf_ifs', 'forecast-meteofrance_seamless', 'forecast-cmc_gem_seamless'].includes(resource) ? null : ({
     payloadJson: JSON.stringify({
       hourly: { time: [1797688800], temperature_2m: [3], apparent_temperature: [1], precipitation: [0],
         wind_speed_10m: [4], cloud_cover: [80], relative_humidity_2m: [90], pressure_msl: [1000] },
@@ -123,7 +138,15 @@ test('en manglende ECMWF-prognose forhindrer ikke de andre modeller i at svare',
   assert.equal(response.status, 200);
   assert.equal(data.knmi.data.points[0].temperature, 3);
   assert.equal(data.ukmo.data.points[0].temperature, 3);
+  assert.equal(data.chmi.data.points[0].temperature, 3);
   assert.match(data.ecmwf.error, /ikke tilgængelig/);
+  assert.match(data.meteofrance.error, /ikke tilgængelig/);
+  assert.ok(latest.mock.calls.some((call) => call.arguments[0].resource === 'forecast-chmi_aladin_central_europe_2km'));
+  const globalResponse = await globalForecasts(event('?city=silkeborg'));
+  const globalData = await globalResponse.json();
+  assert.equal(globalData.gfs.data.points[0].temperature, 3);
+  assert.equal(globalData.jma.data.points[0].temperature, 3);
+  assert.match(globalData.gem.error, /ikke tilgængelig/);
   assert.equal(fetch.mock.callCount(), 0);
 });
 
