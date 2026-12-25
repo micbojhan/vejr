@@ -168,9 +168,12 @@ function makeBucket(start, end, sources, metadata = {}, aggregate = false) {
  *
  * centered is exactly 12 elapsed hours either side of now. pastDays contains
  * the previous ten whole local dates, newest first. tomorrow and
- * dayAfterTomorrow contain unmodified source points for whole local days.
+ * dayAfterTomorrow and futureDays[3..20] contain unmodified source points for
+ * whole local days, indexed by calendar-day offset from today.
  * threeDays contains five local day-part buckets per day, starting today.
- * daily[7|14|21] contains whole local days starting today. Bucket sources
+ * daily[7|14|21] contains whole local days starting today. weeks[2|3] contains
+ * offsets 7..13 and 14..20 respectively. calendarWeeks[0..3] are four
+ * Monday-to-Sunday weeks in the city's local calendar. Bucket sources
  * retain original points and, for aggregated views, per-metric means/counts.
  * Means are unweighted sample means, not time-weighted; missing data is null.
  * Caller must ensure units and metric definitions match within each source.
@@ -211,6 +214,12 @@ export function buildForecastPeriods({ sources = [], now = Date.now(), timeZone 
   };
   const pastDays = Array.from({ length: 10 }, (_, index) => day(-index - 1));
   const daily = Array.from({ length: 21 }, (_, index) => day(index, true));
+  const mondayOffset = -((new Date(`${today}T00:00:00Z`).getUTCDay() + 6) % 7);
+  const calendarWeeks = Array.from({ length: 4 }, (_, week) =>
+    Array.from({ length: 7 }, (_, index) => {
+      const offset = mondayOffset + week * 7 + index;
+      return daily[offset] ?? day(offset, true);
+    }));
   const threeDays = Array.from({ length: 3 }, (_, index) => {
     const date = addDays(today, index);
     return DAY_PARTS.map((part, partIndex) => {
@@ -227,8 +236,10 @@ export function buildForecastPeriods({ sources = [], now = Date.now(), timeZone 
     centered: makeBucket(current - 12 * HOUR, current + 12 * HOUR, data),
     centered18: makeBucket(current - 18 * HOUR, current + 18 * HOUR, data),
     centered24: makeBucket(current - 24 * HOUR, current + 24 * HOUR, data),
-    pastDays, yesterday: pastDays[0], today: day(0), tomorrow: day(1), dayAfterTomorrow: day(2), threeDays,
-    daily: { 7: daily.slice(0, 7), 14: daily.slice(0, 14), 21: daily }
+    pastDays, yesterday: pastDays[0], today: day(0), tomorrow: day(1), dayAfterTomorrow: day(2),
+    futureDays: Object.fromEntries(Array.from({ length: 18 }, (_, index) => [index + 3, day(index + 3)])),
+    threeDays, daily: { 7: daily.slice(0, 7), 14: daily.slice(0, 14), 21: daily },
+    weeks: { 2: daily.slice(7, 14), 3: daily.slice(14, 21) }, calendarWeeks
   };
 }
 

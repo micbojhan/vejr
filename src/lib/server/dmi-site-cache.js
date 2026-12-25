@@ -28,7 +28,7 @@ function safeRequestUrl(value) {
 export function createDmiSiteCache({ directory = path.resolve('.env.dmi-site-cache'), now = Date.now } = {}) {
   const pending = new Map();
 
-  async function run(key, load) {
+  async function run(key, load, retryOptions) {
     await mkdir(directory, { recursive: true, mode: 0o700 });
     const databasePath = path.join(directory, 'cache.sqlite');
     const legacyFile = path.join(directory, `${key}.json`);
@@ -130,21 +130,29 @@ export function createDmiSiteCache({ directory = path.resolve('.env.dmi-site-cac
         }
         if (!record || record.version !== 1 || !Number.isFinite(record.completedAt) ||
             (record.notBefore !== undefined && !Number.isFinite(record.notBefore)) ||
+            (record.cacheInterval !== undefined && (!Number.isFinite(record.cacheInterval) || record.cacheInterval < 0)) ||
+            (record.throttleCount !== undefined && (!Number.isSafeInteger(record.throttleCount) || record.throttleCount < 1)) ||
             !record.result || typeof record.result !== 'object' ||
         !('data' in record.result || typeof record.result.error === 'string') ||
         (record.result.throttled !== undefined && typeof record.result.throttled !== 'boolean') ||
+        (record.result.httpStatus !== undefined && ![429, 503].includes(record.result.httpStatus)) ||
         (record.result.throttled === true && typeof record.result.error !== 'string')) {
           throw new Error('DMI cache is invalid; refusing an upstream request');
         }
-        if (now() - record.completedAt < interval || now() < (record.notBefore ?? -Infinity)) return record.result;
+        const retryAt = Math.max(record.completedAt + (record.cacheInterval ?? interval), record.notBefore ?? 0);
+        if (now() < retryAt) {
+          return retryOptions ? { ...record.result, retryAt, throttleCount: record.throttleCount ?? 0 } : record.result;
+        }
       }
 
+      const previousThrottleCount = record?.result?.throttled ? record.throttleCount ?? 1 : 0;
       await write({ version: 1, inProgress: true }, entry?.request_url ?? null);
       let result;
       let minimumDelay = 0;
       let expiresAt = 0;
       let requestUrl = entry?.request_url ?? null;
       const policy = {
+        previousThrottleCount,
         setMinimumDelay(value) {
           if (Number.isFinite(value) && value >= 0) minimumDelay = Math.max(minimumDelay, value);
         },
@@ -164,15 +172,24 @@ export function createDmiSiteCache({ directory = path.resolve('.env.dmi-site-cac
       } catch (error) {
         result = {
           error: error instanceof Error ? error.message : 'DMI upstream request failed',
-          ...(error?.throttled === true ? { throttled: true } : {})
+          ...(error?.throttled === true ? { throttled: true } : {}),
+          ...(error?.throttled === true && [429, 503].includes(error.httpStatus) ? { httpStatus: error.httpStatus } : {})
         };
       }
       const completedAt = now();
       record = { version: 1, completedAt, result };
+      if (retryOptions && result.throttled) {
+        record.cacheInterval = retryOptions.throttleInterval;
+        record.throttleCount = Math.min(previousThrottleCount + 1, Number.MAX_SAFE_INTEGER);
+      }
       if (minimumDelay || expiresAt) {
         record.notBefore = Math.min(Number.MAX_SAFE_INTEGER, Math.max(completedAt + minimumDelay, expiresAt));
       }
       await write(record, requestUrl);
+      if (retryOptions) {
+        const retryAt = Math.max(completedAt + (record.cacheInterval ?? interval), record.notBefore ?? 0);
+        return { ...result, retryAt, throttleCount: record.throttleCount ?? 0 };
+      }
       return result;
     } finally {
       try {
@@ -187,15 +204,18 @@ export function createDmiSiteCache({ directory = path.resolve('.env.dmi-site-cac
     }
   }
 
-  return function cached(key, load) {
+  return function cached(key, load, retryOptions) {
     if (!/^[a-z0-9-]+$/.test(key)) return Promise.reject(new Error('Invalid DMI cache key'));
+    if (retryOptions && (!Number.isFinite(retryOptions.throttleInterval) || retryOptions.throttleInterval < 0)) {
+      return Promise.reject(new TypeError('Invalid DMI cache retry interval'));
+    }
     if (isWeatherArchiveOnly()) {
       return collectArchiveTimestamps(() => load({ setMinimumDelay() {}, setExpiresAt() {}, setRequestUrl() {} }))
         .then(({ data, fetchedAt }) => ({ data, retrievedAt: fetchedAt }))
         .catch((error) => ({ error: error instanceof Error ? error.message : 'DMI archive unavailable' }));
     }
     if (pending.has(key)) return pending.get(key);
-    const promise = run(key, load).finally(() => pending.delete(key));
+    const promise = run(key, load, retryOptions).finally(() => pending.delete(key));
     pending.set(key, promise);
     return promise;
   };

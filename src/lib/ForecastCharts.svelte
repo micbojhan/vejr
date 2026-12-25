@@ -37,13 +37,28 @@
     points: source.points.filter((point) => Date.parse(point.time) >= now)
   })));
   let periods = $derived(buildForecastPeriods({ sources: futureSources, now, timeZone: city.timeZone }));
-  let ensembleRanges = $derived(ensembleNoonTemperatureRanges(periods.daily[21], city.timeZone));
+  const calendarWeekValues = ['weekThis', 'weekNext', 'weekInTwo', 'weekInThree'];
+  let calendarWeekIndex = $derived(calendarWeekValues.indexOf(selectedPeriod));
   let buckets = $derived(selectedPeriod === 'threeDays' ? periods.threeDays
-    : ['7', '14', '21'].includes(selectedPeriod) ? periods.daily[selectedPeriod] : null);
+    : ['7', '14', '21'].includes(selectedPeriod) ? periods.daily[selectedPeriod]
+    : selectedPeriod === 'week2' ? periods.weeks[2] : selectedPeriod === 'week3' ? periods.weeks[3]
+    : calendarWeekIndex >= 0 ? periods.calendarWeeks[calendarWeekIndex] : null);
+  let ensembleRanges = $derived(ensembleNoonTemperatureRanges(
+    ['week2', 'week3'].includes(selectedPeriod) || calendarWeekIndex >= 0 ? buckets : periods.daily[21], city.timeZone));
   const pastPeriodValues = Array.from({ length: 9 }, (_, index) => `past${10 - index}`);
+  const futurePeriodValues = Array.from({ length: 18 }, (_, index) => `day${index + 3}`);
   let hasHistory = $derived(pastPeriodValues.includes(selectedPeriod) || ['yesterday', 'today', 'centered3', 'centered', 'centered18', 'centered24'].includes(selectedPeriod));
+  let hasPendingLoads = $derived(Boolean(graphHistoryLoading || (hasHistory && actualHistoryLoading) ||
+    yrLoading || iconLoading || dmiLoading || dmiModelLoading || metModelLoading || europeanLoading ||
+    globalLoading || ensembleLoading || bbcLoading));
+  let hasFetchErrors = $derived(Boolean(graphHistoryError || (hasHistory && actualHistoryError) ||
+    historyErrors.length || yrError || metError || metModelError || iconError || dmiError ||
+    dmiModelError || europeanError || knmiError || ukmoError || ecmwfError || meteoFranceError ||
+    chmiError || globalError || gfsError || ensembleError || gemError || jmaError || cmaError || bbcError));
   let currentPeriod = $derived(pastPeriodValues.includes(selectedPeriod)
-    ? periods.pastDays[Number(selectedPeriod.slice(4)) - 1] : periods[selectedPeriod] ?? periods.centered);
+    ? periods.pastDays[Number(selectedPeriod.slice(4)) - 1]
+    : futurePeriodValues.includes(selectedPeriod) ? periods.futureDays[Number(selectedPeriod.slice(3))]
+    : periods[selectedPeriod] ?? periods.centered);
   let domain = $derived(buckets
     ? { start: Date.parse(buckets[0].start), end: Date.parse(buckets.at(-1).end),
       maxGap: (selectedPeriod === 'threeDays' ? 7 : 25) * 3_600_000 }
@@ -63,12 +78,12 @@
     }))
     : hasHistory ? graphSources : futureSources);
   let rows = $derived.by(() => {
+    if (buckets) return buckets.map((bucket, index) => ({
+      time: bucket.start,
+      values: Object.fromEntries(selectedSources.map((source) => [source.id, source.points[index]])),
+      average: Object.fromEntries(forecastMetrics.map(({ key }) => [key, null]))
+    }));
     const combined = combineForecasts(selectedSources, now, domain.end, domain.start);
-    if (buckets) {
-      for (const row of combined) {
-        row.average = Object.fromEntries(forecastMetrics.map(({ key }) => [key, null]));
-      }
-    }
     return combined;
   });
   let sources = $derived(selectedSources.filter((source) => rows.some((row) =>
@@ -81,6 +96,11 @@
   const linePriority = (id) => id === 'average' ? 3 : isActual(id) ? 2 : (id === 'yr' || id === 'dmi' ? 1 : 0);
   let charts = $derived(forecastMetrics.map((metric) => {
     const graph = makeForecastGraph(rows, sources, metric.key, domain);
+    if (graph && buckets && selectedPeriod !== 'threeDays') {
+      graph.timeTicks = buckets.map((bucket) => ({
+        time: bucket.start, x: 60 + (Date.parse(bucket.start) - domain.start) * 900 / (domain.end - domain.start)
+      }));
+    }
     if (graph) graph.lines.sort((a, b) => linePriority(a.id) - linePriority(b.id));
     const comparison = hasHistory
       ? compareHistoricalForecasts(comparisonRows, selectedSources, metric.key, now) : null;
@@ -96,14 +116,28 @@
     yesterday: 'I går', today: 'I dag', centered3: '3 timer før og efter nu', centered: '12 timer før og efter nu',
     centered18: '18 timer før og efter nu', centered24: '24 timer før og efter nu',
     tomorrow: 'I morgen', dayAfterTomorrow: 'I overmorgen',
-    threeDays: 'Tre dage i dagdele', '7': '7 dage', '14': '14 dage', '21': '21 dage'
+    ...Object.fromEntries(futurePeriodValues.map((value) => [value, `Om ${value.slice(3)} dage`])),
+    threeDays: 'Tre dage i dagdele', '7': '7 dage', week2: 'Uge 2 (dag 7–14)',
+    week3: 'Uge 3 (dag 14–21)', weekThis: 'Denne uge', weekNext: 'Næste uge',
+    weekInTwo: 'Om to uger', weekInThree: 'Om tre uger', '14': '14 dage', '21': '21 dage'
   };
   const periodOrder = [...pastPeriodValues, 'yesterday', 'today', 'centered3', 'centered', 'centered18', 'centered24',
-    'tomorrow', 'dayAfterTomorrow', 'threeDays', '7', '14', '21'];
+    'tomorrow', 'dayAfterTomorrow', ...futurePeriodValues, 'threeDays', '7', ...calendarWeekValues, 'week2', 'week3', '14', '21'];
   const partLabels = { night: 'nat', morning: 'morgen', noon: 'middag', afternoon: 'eftermiddag', evening: 'aften' };
-  let showDaily = $derived(['7', '14', '21'].includes(selectedPeriod));
+  let showDaily = $derived(['7', '14', '21', 'week2', 'week3'].includes(selectedPeriod) || calendarWeekIndex >= 0);
 
   const number = (value) => Number.isFinite(value) ? value.toFixed(1) : '–';
+  const calendarLabel = (date) => new Date(`${date}T12:00:00Z`).toLocaleDateString('da-DK', {
+    timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short'
+  });
+  const optionLabel = (value) => {
+    let date;
+    if (value === 'yesterday') date = periods.yesterday.date;
+    else if (pastPeriodValues.includes(value)) date = periods.pastDays[Number(value.slice(4)) - 1].date;
+    else if (value === 'tomorrow' || value === 'dayAfterTomorrow') date = periods[value].date;
+    else if (futurePeriodValues.includes(value)) date = periods.futureDays[Number(value.slice(3))].date;
+    return date ? `${periodLabels[value]} (${calendarLabel(date)})` : periodLabels[value];
+  };
   const dailyValue = (source, point, field, unit) =>
     source.data.dailyUnits?.[field] === unit ? number(point[field]) : '–';
   const dateTime = (time) => new Date(time).toLocaleString('da-DK', {
@@ -153,21 +187,26 @@
     <label for="forecast-period">Vis periode</label>
     <select id="forecast-period" bind:value={selectedPeriod} onchange={(event) => onPeriodChange?.(event.currentTarget.value)}>
       {#each periodOrder as value}
-        <option {value}>{periodLabels[value]}</option>
+        <option {value}>{optionLabel(value)}</option>
       {/each}
     </select>
     {#if selectedPeriod === 'yesterday' || pastPeriodValues.includes(selectedPeriod)}
-      <p class="note">Valgt dato: {new Date(currentPeriod.start).toLocaleDateString('da-DK', { timeZone: city.timeZone, dateStyle: 'full' })}.</p>
+      <p class="note">Valgt dato: {new Date(`${currentPeriod.date}T12:00:00Z`).toLocaleDateString('da-DK', { timeZone: 'UTC', dateStyle: 'full' })}.</p>
     {/if}
-    <p>Graferne viser prognoser for {city.name}. Den stiplede hvide linje er et simpelt gennemsnit, hvor modeller fra samme leverandør først samles i én leverandørværdi. Der kræves mindst to leverandørgrupper.</p>
+    <details class="method-details">
+      <summary>Om graferne, metoden og usikkerheden</summary>
+      <p>Graferne viser prognoser for {city.name}. Den stiplede hvide linje er et simpelt gennemsnit, hvor modeller fra samme leverandør først samles i én leverandørværdi. Der kræves mindst to leverandørgrupper.</p>
     {#if hasHistory}
       <p class="note">Før nu vises tidligere gemte prognoser sammen med særskilt markerede faktiske værdier, når de er tilgængelige. DMI-stationsmålinger er rå punktmålinger; kommuneværdier er arealværdier. For Hurghada vises forsinkede stationsmålinger fra lufthavnen HEGN og Open-Meteos IFS-reanalyse. Reanalysen kombinerer observationer med en vejrmodel og er ikke en lokal stationsmåling. Stationen prioriteres i sammenligningen, når der er tilstrækkeligt mange fælles tidspunkter; ellers bruges reanalysen. Referenceværdier indgår ikke i prognosegennemsnittet. Efter nu vises aktuelle prognoser. Manglende data efterlades tomme.</p>
     {:else if buckets}
       <p class="note">Hvert punkt er et simpelt gennemsnit af de tilgængelige prognosepunkter fra samme kilde i perioden. Kildernes antal og tidsafstand kan variere; det er ikke nødvendigvis et repræsentativt tidsvægtet gennemsnit. Der beregnes ikke gennemsnit på tværs af kilder for disse perioder. Nedbør summeres kun, når alle timer i perioden har en gyldig værdi. I dag vises kun fremtidige punkter.</p>
+      {#if calendarWeekIndex >= 0}
+        <p class="note">Kalenderuge fra mandag til søndag i {city.timeZone}. Tidligere dage og dage uden tilgængelige prognoser er tomme.</p>
+      {/if}
     {:else}
       <p class="note">Hele dagen i {city.timeZone}; hvert punkt er et faktisk prognosetidspunkt. Kilder med længere intervaller har huller, som ikke udfyldes. Nedbør gælder den efterfølgende time, hvor den findes.</p>
     {/if}
-    {#if selectedPeriod === '21'}
+    {#if ['21', 'week2', 'week3'].includes(selectedPeriod) || calendarWeekIndex >= 0}
       <p class="note">NOAA GEFS er et gennemsnit af flere mulige modeludfald, ikke en sikker vejrudsigt. Især de sidste uger er meget usikre; Open-Meteo interpolerer modeldata til timer. Kurven viser ikke usikkerhedsspændet.</p>
       {#if ensembleRanges.some((range) => range.mean !== null)}
         <details>
@@ -264,9 +303,49 @@
     {#if globalLoading}<p role="status">Henter globale modelprognoser fra Open-Meteo...</p>{/if}
     {#if ensembleLoading}<p role="status">Henter NOAA GEFS ensemble...</p>{/if}
     {#if bbcLoading}<p role="status">Henter BBC Weather...</p>{/if}
+    </details>
 
-    {#if rows.length === 0}
+    {#if hasPendingLoads || hasFetchErrors}
+      <div class="fetch-status">
+        {#if hasPendingLoads}<p role="status">Henter prognosedata…</p>{/if}
+        {#if hasFetchErrors}<p class="notice" role="status">Nogle data kunne ikke hentes. Se <a href="#forecast-fetch-details">fejl og status</a>.</p>{/if}
+        <details id="forecast-fetch-details">
+          <summary>Vis detaljer om hentestatus og fejl</summary>
+          {#if graphHistoryLoading}<p role="status">Henter gemt grafhistorik...</p>{/if}
+          {#if graphHistoryError}<p class="notice" role="status">Gemt grafhistorik kunne ikke hentes: {graphHistoryError}</p>{/if}
+          {#if hasHistory && actualHistoryLoading}<p role="status">Henter faktisk vejrhistorik...</p>{/if}
+          {#if hasHistory && actualHistoryError}<p class="notice" role="status">Faktisk vejrhistorik kunne ikke hentes: {actualHistoryError}</p>{/if}
+          {#each historyErrors as historyError}
+            <p class="notice" role="status">{historyError}</p>
+          {/each}
+          {#if yrError}<p class="notice" role="status">Yr-prognosen kunne ikke bruges: {yrError}</p>{/if}
+          {#if metError}<p class="notice" role="status">MET Norway-prognosen kunne ikke hentes: {metError}</p>{/if}
+          {#if metModelError}<p class="notice" role="status">MET Nordic / Open-Meteo kunne ikke hentes: {metModelError}</p>{/if}
+          {#if iconError}<p class="notice" role="status">{iconError} Gennemsnit kræver mindst to kilder.</p>{/if}
+          {#if dmiError}<p class="notice" role="status">DMI byvejr kunne ikke hentes: {dmiError}</p>{/if}
+          {#if dmiModelError}<p class="notice" role="status">DMI HARMONIE / Open-Meteo kunne ikke hentes: {dmiModelError}</p>{/if}
+          {#if europeanError}<p class="notice" role="status">Europæiske modeldata kunne ikke hentes: {europeanError}</p>{/if}
+          {#if knmiError}<p class="notice" role="status">{knmiError}</p>{/if}
+          {#if ukmoError}<p class="notice" role="status">{ukmoError}</p>{/if}
+          {#if ecmwfError}<p class="notice" role="status">{ecmwfError}</p>{/if}
+          {#if meteoFranceError}<p class="notice" role="status">{meteoFranceError}</p>{/if}
+          {#if chmiError}<p class="notice" role="status">{chmiError}</p>{/if}
+          {#if globalError}<p class="notice" role="status">Globale modeldata kunne ikke hentes: {globalError}</p>{/if}
+          {#if gfsError}<p class="notice" role="status">{gfsError}</p>{/if}
+          {#if ensembleError}<p class="notice" role="status">Langtidsprognosen fra NOAA GEFS kunne ikke hentes: {ensembleError}</p>{/if}
+          {#if gemError}<p class="notice" role="status">{gemError}</p>{/if}
+          {#if jmaError}<p class="notice" role="status">{jmaError}</p>{/if}
+          {#if cmaError}<p class="notice" role="status">{cmaError}</p>{/if}
+          {#if bbcError}<p class="notice" role="status">BBC Weather kunne ikke hentes: {bbcError}</p>{/if}
+          {#if !city.bbcId}<p class="note">BBC Weather er endnu ikke verificeret for {city.name}.</p>{/if}
+        </details>
+      </div>
+    {/if}
+    {#if rows.length === 0 || (buckets && !sources.length)}
       <p role="status">Ingen prognosepunkter til grafen endnu.</p>
+      {#if buckets && selectedPeriod !== 'threeDays'}
+        <p class="note">Dage i perioden: {buckets.map((bucket) => calendarLabel(bucket.date)).join(' · ')}</p>
+      {/if}
     {:else}
       <div class="legend" aria-label="Grafens signaturforklaring">
         {#if hasAverage}<span class="prominent"><i class="average"></i>Gennemsnit</span>{/if}
@@ -295,14 +374,14 @@
             {/if}
             <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions Enable keyboard scrolling in the chart region. -->
             <div class="chart-scroll" tabindex="0" role="region" onkeydown={scrollChart} aria-label={`${chart.label}: rul vandret for at se alle tidspunkter`}>
-              <svg viewBox="0 0 980 195" role="img" aria-label={`${chart.label}, ${periodLabels[selectedPeriod]}`} style={!buckets ? `min-width: ${Math.max(760, chart.graph.timeTicks.length * 32 + 80)}px` : undefined}>
+              <svg viewBox="0 0 980 195" role="img" aria-label={`${chart.label}, ${periodLabels[selectedPeriod]}`} style={!buckets ? `min-width: ${Math.max(760, chart.graph.timeTicks.length * 32 + 80)}px` : selectedPeriod !== 'threeDays' ? `min-width: ${Math.max(980, chart.graph.timeTicks.length * 90 + 80)}px` : undefined}>
                 {#each chart.graph.ticks as tick}
                   <line x1="60" y1={tick.y} x2="960" y2={tick.y} class="gridline" />
                   <text x="50" y={tick.y + 4} text-anchor="end">{number(tick.value)}</text>
                 {/each}
                 {#each chart.graph.timeTicks as tick, index}
                   <line x1={tick.x} y1="15" x2={tick.x} y2="155" class="gridline vertical" />
-                  <text x={tick.x} y="178" text-anchor="middle">{tickLabel(tick.time)}</text>
+                  <text x={tick.x} y="178" text-anchor="middle">{buckets && selectedPeriod !== 'threeDays' ? calendarLabel(buckets[index].date) : tickLabel(tick.time)}</text>
                   {#if !buckets && (index === 0 || tickHour(tick.time) === '00')}
                     <text x={tick.x} y="192" text-anchor="middle">{tickDay(tick.time)}</text>
                   {/if}
@@ -349,7 +428,7 @@
                     <tr><th>Tidspunkt</th>{#each sources as source (source.id)}<th>{source.label}</th>{/each}{#if !buckets}<th>Gennemsnit</th>{/if}</tr>
                   </thead>
                   <tbody>
-                    {#each rows as row (row.time)}
+                    {#each rows as row}
                       <tr>
                         <th scope="row"><time datetime={row.time}>{dateTime(row.time)}</time>{#if selectedPeriod === 'threeDays'} · {partLabels[buckets.find((bucket) => bucket.start === row.time)?.part]}{/if}</th>
                         {#each sources as source (source.id)}
@@ -364,6 +443,9 @@
             </details>
           {:else}
             <p>Ingen tilgængelige værdier for {chart.label.toLowerCase()}.</p>
+            {#if buckets && selectedPeriod !== 'threeDays'}
+              <p class="note">Dage i perioden: {buckets.map((bucket) => calendarLabel(bucket.date)).join(' · ')}</p>
+            {/if}
           {/if}
         </figure>
       {/each}

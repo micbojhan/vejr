@@ -107,6 +107,68 @@ test('daily views cover 7, 14 and 21 local dates starting today, including empty
   }
 });
 
+test('future individual days and successive weeks use local calendar offsets and half-open boundaries', () => {
+  const points = [
+    at('2026-03-28T22:59:59Z', { temperature: 1 }),
+    at('2026-03-28T23:00:00Z', { temperature: 2 }),
+    at('2026-03-29T22:00:00Z', { temperature: 3 }),
+    at('2026-04-14T21:59:59Z', { temperature: 4 }),
+    at('2026-04-14T22:00:00Z', { temperature: 5 }),
+    at('2026-04-15T21:59:59Z', { temperature: 6 }),
+    at('2026-04-15T22:00:00Z', { temperature: 7 })
+  ];
+  const result = buildForecastPeriods(options([{ id: 'met', points }], '2026-03-26T12:00:00Z'));
+  assert.deepEqual(Object.keys(result.futureDays), Array.from({ length: 18 }, (_, index) => String(index + 3)));
+  assert.equal(result.futureDays[3].date, '2026-03-29');
+  assert.equal(result.futureDays[3].start, '2026-03-28T23:00:00.000Z');
+  assert.equal(result.futureDays[3].end, '2026-03-29T22:00:00.000Z');
+  assert.deepEqual(result.futureDays[3].sources[0].points, [points[1]]);
+  assert.deepEqual(result.futureDays[4].sources[0].points, [points[2]]);
+  assert.equal(result.futureDays[10].date, '2026-04-05');
+  assert.equal(result.futureDays[11].date, '2026-04-06');
+  assert.equal(result.futureDays[20].date, '2026-04-15');
+  assert.equal(result.futureDays[20].start, '2026-04-14T22:00:00.000Z');
+  assert.equal(result.futureDays[20].end, '2026-04-15T22:00:00.000Z');
+  assert.deepEqual(result.futureDays[20].sources[0].points, [points[4], points[5]]);
+  assert.deepEqual(result.weeks[2], result.daily[21].slice(7, 14));
+  assert.deepEqual(result.weeks[3], result.daily[21].slice(14, 21));
+  assert.equal(result.daily[7].at(-1).end, result.weeks[2][0].start);
+  assert.equal(result.weeks[2].at(-1).end, result.weeks[3][0].start);
+  assert.equal(result.weeks[3].at(-1).end, result.daily[21].at(-1).end);
+
+  const newYear = buildForecastPeriods(options([], '2026-12-26T22:30:00Z', 'Africa/Cairo'));
+  assert.equal(newYear.futureDays[3].date, '2026-12-30');
+  assert.equal(newYear.futureDays[10].date, '2027-01-06');
+  assert.equal(newYear.futureDays[20].date, '2027-01-16');
+  assert.equal(newYear.weeks[2][0].date, '2027-01-03');
+  assert.equal(newYear.weeks[3][0].date, '2027-01-10');
+  for (const [now, hours] of [['2026-03-22T12:00:00Z', 23], ['2026-10-18T12:00:00Z', 25]]) {
+    const { weeks, futureDays } = buildForecastPeriods(options([], now));
+    const transition = weeks[2][0];
+    assert.equal(Date.parse(transition.end) - Date.parse(transition.start), hours * hour);
+    assert.equal(transition.start, futureDays[7].start);
+    assert.equal(transition.end, futureDays[7].end);
+  }
+});
+
+test('calendar weeks run Monday to Sunday in the city timezone across year and DST boundaries', () => {
+  const { calendarWeeks } = buildForecastPeriods(options([], '2026-12-27T23:30:00Z', 'Europe/Copenhagen'));
+  assert.deepEqual(calendarWeeks.map((week) => [week[0].date, week[6].date]), [
+    ['2026-12-28', '2027-01-03'], ['2027-01-04', '2027-01-10'],
+    ['2027-01-11', '2027-01-17'], ['2027-01-18', '2027-01-24']
+  ]);
+  const days = calendarWeeks.flat();
+  assert.equal(new Set(days.map((day) => day.date)).size, 28);
+  for (let index = 1; index < days.length; index++) assert.equal(days[index - 1].end, days[index].start);
+
+  const utc = buildForecastPeriods(options([], '2026-12-27T23:30:00Z', 'UTC'));
+  assert.equal(utc.calendarWeeks[0][0].date, '2026-12-21');
+  const spring = buildForecastPeriods(options([], '2026-03-25T12:00:00Z'));
+  const sunday = spring.calendarWeeks[0][6];
+  assert.equal(sunday.date, '2026-03-29');
+  assert.equal(Date.parse(sunday.end) - Date.parse(sunday.start), 23 * hour);
+});
+
 test('DST days have actual 23 or 25 hours; repeated instants are not merged', () => {
   for (const [now, date, start, end, count] of [
     ['2026-03-28T12:00:00Z', '2026-03-29', '2026-03-28T23:00:00Z', '2026-03-29T22:00:00Z', 23],

@@ -282,6 +282,7 @@ export function createDmiRadarFrameCollector({
     let attempts = 0;
     let saved = 0;
     let throttled = false;
+    let throttleStatus;
     const failures = [...errors];
     for (const frame of frames) {
       if (shouldStop()) throw new Error('DMI radar collection interrupted by shutdown');
@@ -308,6 +309,7 @@ export function createDmiRadarFrameCollector({
         });
         if (response.status === 429 || response.status === 503) {
           throttled = true;
+          throttleStatus = response.status;
           const retryAfter = response.headers.get('retry-after');
           if (retryAfter && /^\d+$/.test(retryAfter)) {
             policy?.setMinimumDelay(Number(retryAfter) * 1000);
@@ -333,7 +335,10 @@ export function createDmiRadarFrameCollector({
     }
     if (failures.length) {
       const error = new AggregateError(failures.map((message) => new Error(message)), failures.join('; '));
-      if (throttled) error.throttled = true;
+      if (throttled) {
+        error.throttled = true;
+        error.httpStatus = throttleStatus;
+      }
       throw error;
     }
     return { saved, attempts };

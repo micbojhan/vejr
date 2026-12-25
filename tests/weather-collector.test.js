@@ -838,6 +838,156 @@ test('preserves radar Retry-After across collection rounds', async (t) => {
   assert.equal(radarCalls, 3);
 });
 
+test('queues bounded 503 retries with increasing delays and stops after success', async (t) => {
+  const dir = await mkdtemp(path.resolve('.env.collector-retry-queue-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const timers = [];
+  t.mock.method(globalThis, 'setTimeout', (callback, delay) => {
+    const timer = { callback, delay, cleared: false, unref() {} };
+    timers.push(timer);
+    return timer;
+  });
+  t.mock.method(globalThis, 'clearTimeout', (timer) => { timer.cleared = true; });
+  const fire = async (timer) => { timer.cleared = true; await timer.callback(); };
+  const retryTimer = (delay) => timers.findLast((timer) => !timer.cleared && timer.delay === delay);
+  const fixture = fixtures();
+  let time = Date.parse('2026-12-19T13:00:00Z');
+  let calls = 0;
+  fixture.clients.collectDmiRadarFrame = async () => {
+    calls++;
+    if (calls <= 2) {
+      const error = new Error('DMI HTTP 503');
+      error.throttled = true;
+      error.httpStatus = 503;
+      throw error;
+    }
+  };
+  const collector = createWeatherCollector({
+    ...fixture.options, now: () => time, mapEnabled: true, mapSpacing: 0, spacing: 0,
+    wait: async () => {}, cache: createDmiSiteCache({ directory: dir, now: () => time })
+  });
+  collector.start();
+  try {
+    await fire(timers[1]);
+    assert.equal(calls, 1);
+    const first = retryTimer(5 * 60_000);
+    assert.ok(first);
+    time += 5 * 60_000 - 1;
+    await fire(first);
+    assert.equal(calls, 1);
+    assert.ok(retryTimer(1));
+    time++;
+    await fire(retryTimer(1));
+    assert.equal(calls, 2);
+    assert.ok(retryTimer(10 * 60_000));
+    time += 10 * 60_000;
+    await fire(retryTimer(10 * 60_000));
+    assert.equal(calls, 3);
+    assert.equal(retryTimer(20 * 60_000), undefined);
+  } finally {
+    await collector.stop();
+  }
+});
+
+test('restores a queued 429 retry after restart without bypassing Retry-After', async (t) => {
+  const dir = await mkdtemp(path.resolve('.env.collector-retry-restart-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const timers = [];
+  t.mock.method(globalThis, 'setTimeout', (callback, delay) => {
+    const timer = { callback, delay, cleared: false, unref() {} };
+    timers.push(timer);
+    return timer;
+  });
+  t.mock.method(globalThis, 'clearTimeout', (timer) => { timer.cleared = true; });
+  const fire = async (timer) => { timer.cleared = true; await timer.callback(); };
+  const retryTimer = (delay) => timers.findLast((timer) => !timer.cleared && timer.delay === delay);
+  const fixture = fixtures();
+  let time = Date.parse('2026-12-19T13:00:00Z');
+  let calls = 0;
+  fixture.clients.collectDmiRadarFrame = async (policy) => {
+    calls++;
+    if (calls === 1) {
+      policy.setMinimumDelay(60 * 60_000);
+      const error = new Error('DMI HTTP 429');
+      error.throttled = true;
+      error.httpStatus = 429;
+      throw error;
+    }
+  };
+  const create = () => createWeatherCollector({
+    ...fixture.options, now: () => time, mapEnabled: true, mapSpacing: 0, spacing: 0,
+    wait: async () => {}, cache: createDmiSiteCache({ directory: dir, now: () => time })
+  });
+  const first = create();
+  first.start();
+  await fire(timers[1]);
+  assert.equal(calls, 1);
+  const pending = retryTimer(60 * 60_000);
+  assert.ok(pending);
+  await first.stop();
+  assert.equal(pending.cleared, true);
+
+  const restarted = create();
+  const start = timers.length;
+  restarted.start();
+  try {
+    await fire(timers[start + 1]);
+    assert.equal(calls, 1);
+    const restored = retryTimer(60 * 60_000);
+    assert.ok(restored);
+    time += 60 * 60_000 - 1;
+    await fire(restored);
+    assert.equal(calls, 1);
+    time++;
+    await fire(retryTimer(1));
+    assert.equal(calls, 2);
+  } finally {
+    await restarted.stop();
+  }
+});
+
+test('limits rapid 429 retries even without a Retry-After header', async (t) => {
+  const dir = await mkdtemp(path.resolve('.env.collector-retry-limit-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const timers = [];
+  t.mock.method(globalThis, 'setTimeout', (callback, delay) => {
+    const timer = { callback, delay, cleared: false, unref() {} };
+    timers.push(timer);
+    return timer;
+  });
+  t.mock.method(globalThis, 'clearTimeout', (timer) => { timer.cleared = true; });
+  const fire = async (timer) => { timer.cleared = true; await timer.callback(); };
+  const retryTimer = (delay) => timers.findLast((timer) => !timer.cleared && timer.delay === delay);
+  const fixture = fixtures();
+  let time = Date.parse('2026-12-19T13:00:00Z');
+  let calls = 0;
+  fixture.clients.collectDmiRadarFrame = async () => {
+    calls++;
+    const error = new Error('DMI HTTP 429');
+    error.throttled = true;
+    error.httpStatus = 429;
+    throw error;
+  };
+  const collector = createWeatherCollector({
+    ...fixture.options, now: () => time, mapEnabled: true, mapSpacing: 0, spacing: 0,
+    wait: async () => {}, cache: createDmiSiteCache({ directory: dir, now: () => time })
+  });
+  collector.start();
+  try {
+    await fire(timers[1]);
+    for (const delay of [15, 15, 20]) {
+      const timer = retryTimer(delay * 60_000);
+      assert.ok(timer);
+      time += delay * 60_000;
+      await fire(timer);
+    }
+    assert.equal(calls, 4);
+    assert.equal(retryTimer(40 * 60_000), undefined);
+  } finally {
+    await collector.stop();
+  }
+});
+
 test('limits independent image jobs to two workers', async () => {
   const fixture = fixtures();
   let active = 0;
@@ -1094,6 +1244,27 @@ test('shared failed capabilities are cached across restarts and do not stop the 
   assert.equal((await history.list({ source: 'dmi-map', resource: 'wms-capabilities' })).length, 1);
   await rain()();
   assert.equal(state.calls, 2);
+});
+
+test('shared capabilities propagate 503 Retry-After through their persistent cache', async (t) => {
+  const dir = await mkdtemp(path.resolve('.env.capabilities-retry-after-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  let time = Date.parse('2026-12-19T13:00:00Z');
+  let calls = 0;
+  const create = () => createDmiCapabilitiesClient({
+    now: () => time, cache: createDmiSiteCache({ directory: dir, now: () => time }),
+    archiveOnly: () => false,
+    fetchImpl: async () => {
+      calls++;
+      return new Response(null, { status: 503, headers: { 'Retry-After': new Date(time + 60 * 60_000).toUTCString() } });
+    }
+  });
+  const expected = time + 60 * 60_000;
+  for (const getCapabilities of [create(), create()]) {
+    await assert.rejects(getCapabilities(), (error) =>
+      error.throttled === true && error.httpStatus === 503 && error.retryAt === expected);
+  }
+  assert.equal(calls, 1);
 });
 
 test('rain alert can populate the persistent capabilities cache for the collector', async (t) => {

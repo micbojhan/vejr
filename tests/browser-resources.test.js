@@ -7,8 +7,10 @@ import { load } from '../src/routes/+page.server.js';
 import { cities } from '../src/lib/cities.js';
 import { stations } from '../src/lib/stations.js';
 
-async function renderComponent(path, dev, props) {
-  const source = await readFile(new URL(path, import.meta.url), 'utf8');
+async function renderComponent(path, dev, props, selectedPeriod) {
+  let source = await readFile(new URL(path, import.meta.url), 'utf8');
+  if (selectedPeriod) source = source.replace("let selectedPeriod = $state('centered');",
+    `let selectedPeriod = $state(${JSON.stringify(selectedPeriod)});`);
   compile(source, { generate: 'client', filename: path });
   let code = compile(source, { generate: 'server', filename: path }).js.code;
   code = code.replace("import { dev } from '$app/environment';", `const dev = ${dev};`);
@@ -197,7 +199,7 @@ test('grafen viser nærmeste historiske prognose og sammenligningsgrundlaget', a
   assert.match(body, /Tættest på DMI station: Ødum: MET Norway/);
   for (const label of ['I forgårs', ...Array.from({ length: 8 }, (_, index) => `${index + 3} dage siden`),
     'I går', 'I dag', '18 timer før og efter nu', '24 timer før og efter nu']) {
-    assert.ok(body.includes(`>${label}</option>`));
+    assert.ok(body.includes(`>${label}${label === 'I går' || label === 'I forgårs' || label.endsWith('dage siden') ? ' (' : '</option>'}`));
   }
   assert.match(body, /afvigelse 0\.00 °C over 4 fælles timer/);
   assert.match(body, /class="accuracy-outline\b/);
@@ -211,6 +213,92 @@ test('grafen viser nærmeste historiske prognose og sammenligningsgrundlaget', a
   const firstActual = temperatureGraph.indexOf('actual-line');
   const lastActual = temperatureGraph.lastIndexOf('actual-line');
   assert.ok(average >= 0 && average < highlight && highlight < firstActual && firstActual < lastActual);
+});
+
+test('periodevalg viser lokale datoer og hele ugeakser, også med manglende data', async (t) => {
+  t.mock.method(Date, 'now', () => Date.parse('2026-12-26T22:30:00Z'));
+  const props = { city: cities.hurghada, sources: [{
+    id: 'met', label: 'MET', color: '#fff',
+    points: [{ time: '2027-01-04T10:00:00Z', temperature: 10 },
+      { time: '2027-01-16T10:00:00Z', temperature: 14 }]
+  }] };
+  const body = await renderComponent('../src/lib/ForecastCharts.svelte', false, props, 'week2');
+  for (let day = 3; day <= 20; day++) assert.match(body, new RegExp(`value="day${day}">Om ${day} dage`));
+  for (const value of ['7', '14', '21', 'week2', 'week3']) assert.ok(body.includes(`value="${value}"`));
+  const label = (date) => new Date(`${date}T12:00:00Z`).toLocaleDateString('da-DK', {
+    timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short'
+  });
+  assert.ok(body.includes(`>I går (${label('2026-12-26')})</option>`));
+  assert.ok(body.includes(`>I forgårs (${label('2026-12-25')})</option>`));
+  assert.ok(body.includes(`>I morgen (${label('2026-12-28')})</option>`));
+  assert.ok(body.includes(`>I overmorgen (${label('2026-12-29')})</option>`));
+  for (const [day, date] of [
+    [3, '2026-12-30'], [4, '2026-12-31'], [5, '2027-01-01'], [6, '2027-01-02'],
+    [7, '2027-01-03'], [8, '2027-01-04'], [9, '2027-01-05'], [10, '2027-01-06']
+  ]) {
+    assert.ok(body.includes(`>Om ${day} dage (${label(date)})</option>`));
+  }
+  for (let day = 11; day <= 20; day++) {
+    const date = `2027-01-${String(day - 4).padStart(2, '0')}`;
+    assert.ok(body.includes(`>Om ${day} dage (${label(date)})</option>`));
+  }
+  const danish = await renderComponent('../src/lib/ForecastCharts.svelte', false, { ...props, city: cities.aarhus }, 'day5');
+  assert.ok(danish.includes(`>Om 5 dage (${label('2026-12-31')})</option>`));
+  const graph = body.match(/<svg[^>]*aria-label="Temperatur,[\s\S]*?<\/svg>/)?.[0];
+  assert.ok(graph);
+  assert.equal((graph.match(/class="gridline vertical\b/g) ?? []).length, 7);
+  for (let day = 3; day <= 9; day++) assert.ok(graph.includes(label(`2027-01-0${day}`)));
+
+  const empty = await renderComponent('../src/lib/ForecastCharts.svelte', false, { ...props, sources: [] }, 'week3');
+  assert.match(empty, /Ingen prognosepunkter til grafen endnu/);
+  for (let day = 10; day <= 16; day++) assert.ok(empty.includes(label(`2027-01-${day}`)));
+
+  const future = await renderComponent('../src/lib/ForecastCharts.svelte', false, props, 'day8');
+  assert.match(future, /Hele dagen i Africa\/Cairo/);
+  assert.match(future, /MET:/);
+  const day20 = await renderComponent('../src/lib/ForecastCharts.svelte', false, props, 'day20');
+  assert.match(day20, /MET:[^<]*14\.0\s*°C/);
+});
+
+test('døgnakser viser alle dage og værdier i tidszoner med kvartersforskydning', async (t) => {
+  t.mock.method(Date, 'now', () => Date.parse('2026-12-26T12:00:00Z'));
+  const props = { city: { ...cities.aarhus, timeZone: 'Asia/Kathmandu' }, sources: [{
+    id: 'met', label: 'MET', color: '#fff',
+    points: [{ time: '2026-12-27T06:00:00Z', temperature: 10 },
+      { time: '2027-01-03T06:00:00Z', temperature: 10 }]
+  }] };
+  for (const [selection, count] of [['7', 7], ['14', 14], ['21', 21], ['week2', 7]]) {
+    const body = await renderComponent('../src/lib/ForecastCharts.svelte', false, props, selection);
+    const graph = body.match(/<svg[^>]*aria-label="Temperatur,[\s\S]*?<\/svg>/)?.[0];
+    assert.ok(graph, selection);
+    assert.equal((graph.match(/class="gridline vertical\b/g) ?? []).length, count);
+    assert.match(graph, /MET:[^<]*10\.0\s*°C/);
+    if (count === 21) assert.match(graph, /min-width: 1970px/);
+  }
+});
+
+test('kalenderuger har danske navne, lokale mandag-søndag-akser og tomme manglende dage', async (t) => {
+  t.mock.method(Date, 'now', () => Date.parse('2026-12-25T12:00:00Z'));
+  const props = { city: cities.aarhus, sources: [{
+    id: 'met', label: 'MET', color: '#fff',
+    points: [{ time: '2027-01-11T12:00:00Z', temperature: 10 }]
+  }] };
+  const body = await renderComponent('../src/lib/ForecastCharts.svelte', false, props, 'weekInThree');
+  for (const [value, label] of [['weekThis', 'Denne uge'], ['weekNext', 'Næste uge'],
+    ['weekInTwo', 'Om to uger'], ['weekInThree', 'Om tre uger']]) {
+    assert.match(body, new RegExp(`value="${value}"[^>]*>${label}</option>`));
+  }
+  assert.match(body, /Kalenderuge fra mandag til søndag i Europe\/Copenhagen/);
+  const graph = body.match(/<svg[^>]*aria-label="Temperatur,[\s\S]*?<\/svg>/)?.[0];
+  assert.ok(graph);
+  assert.equal((graph.match(/class="gridline vertical\b/g) ?? []).length, 7);
+  for (let day = 11; day <= 17; day++) {
+    const label = new Date(`2027-01-${day}T12:00:00Z`).toLocaleDateString('da-DK', {
+      timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short'
+    });
+    assert.ok(graph.includes(label));
+  }
+  assert.match(graph, /MET:[^<]*10\.0\s*°C/);
 });
 
 test('Hurghada-siden undgår danske DMI-data og stationsnavigation', async () => {

@@ -238,6 +238,7 @@ export function createDmiWmsFrameCollector({
               else if (retryAfter && Number.isFinite(Date.parse(retryAfter))) policy?.setExpiresAt(Date.parse(retryAfter));
               const error = new Error(`DMI afviste WMS-forespørgslen midlertidigt (HTTP ${response.status})`);
               error.throttled = true;
+              error.httpStatus = response.status;
               throw error;
             }
             const length = Number(response.headers.get('content-length'));

@@ -41,6 +41,8 @@ import { getYrSite } from './yr-site.js';
 const interval = 15 * 60_000;
 const intervalVariation = 2 * 60_000;
 const minimumJobInterval = 15 * 60_000;
+const imageRetryInterval = 5 * 60_000;
+const maxImageRetries = 3;
 const pause = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 
 export function createWeatherCollector({
@@ -89,6 +91,9 @@ export function createWeatherCollector({
   let stopped = false;
   let timer;
   let imageTimer;
+  let retryTimer;
+  let started = false;
+  const imageRetries = new Map();
   let imageRunning = false;
   let imageRunFinished;
   let snapshotTimer;
@@ -272,26 +277,52 @@ export function createWeatherCollector({
     return true;
   }
 
-  async function runJob(key, run, minimumDelay = minimumJobInterval) {
+  async function runJob(key, run, minimumDelay = minimumJobInterval, imageRetry = false) {
     try {
       const result = await jobCache(key, async (policy) => {
-        policy.setMinimumDelay(minimumDelay);
+        if (!imageRetry) policy.setMinimumDelay(minimumDelay);
         try {
           await run(policy);
         } catch (error) {
+          if (imageRetry && !stopped) {
+            if (Number.isFinite(error?.retryAt)) policy.setExpiresAt(error.retryAt);
+            const backoff = Math.min(60 * 60_000,
+              imageRetryInterval * 2 ** Math.min(policy.previousThrottleCount ?? 0, 4));
+            policy.setMinimumDelay(error?.throttled
+              ? Math.max(error.httpStatus === 503 ? imageRetryInterval : minimumDelay, backoff)
+              : minimumDelay);
+          }
           try { await status?.record(key, false, now()); }
           catch (statusError) { logger.error('Kunne ikke gemme indsamlingsstatus:', statusError); }
           throw error;
         }
+        if (imageRetry) policy.setMinimumDelay(minimumDelay);
         await status?.record(key, true, now());
         return { saved: true };
-      });
+      }, imageRetry ? { throttleInterval: imageRetryInterval } : undefined);
+      if (imageRetry) {
+        if (result.throttled && Number.isFinite(result.retryAt) && result.throttleCount <= maxImageRetries) {
+          imageRetries.set(key, result.retryAt);
+        } else {
+          imageRetries.delete(key);
+        }
+        if (result.throttled && Number.isFinite(result.retryAt)) {
+          for (const [otherKey, retryAt] of imageRetries) {
+            if (otherKey !== key && retryAt < result.retryAt) imageRetries.set(otherKey, result.retryAt);
+          }
+        }
+        scheduleImageRetry();
+      }
       if (result.error) {
         logger.error(`Vejrindsamling ${key}: ${result.error}`);
         return result.throttled === true;
       }
       return false;
     } catch (error) {
+      if (imageRetry) {
+        imageRetries.delete(key);
+        scheduleImageRetry();
+      }
       try { await status?.record(key, false, now()); }
       catch (statusError) { logger.error('Kunne ikke gemme indsamlingsstatus:', statusError); }
       logger.error(`Vejrindsamling ${key} kunne ikke gennemføres:`, error);
@@ -299,7 +330,27 @@ export function createWeatherCollector({
     }
   }
 
-  async function runDmiImageJobs() {
+  function scheduleImageRetry() {
+    if (retryTimer !== undefined) clearTimeout(retryTimer);
+    retryTimer = undefined;
+    if (!started || stopped || imageRunning || !imageRetries.size) return;
+    const earliest = Math.min(...imageRetries.values());
+    retryTimer = setTimeout(async () => {
+      retryTimer = undefined;
+      if (imageRunFinished) await imageRunFinished;
+      if (stopped) return;
+      const due = new Set([...imageRetries].filter(([, retryAt]) => retryAt <= now()).map(([key]) => key));
+      try {
+        if (due.size) await runDmiImageJobs(due);
+      } catch (error) {
+        logger.error('Genforsøg på DMI-billeder mislykkedes:', error);
+      }
+      scheduleImageRetry();
+    }, Math.min(2_147_483_647, Math.max(0, earliest - now())));
+    retryTimer.unref();
+  }
+
+  async function runDmiImageJobs(retryKeys) {
     if (stopped || !mapEnabled || !places.some((city) => city.coverage?.dmi !== false) || imageRunning) return false;
     imageRunning = true;
     let finishRun;
@@ -311,7 +362,7 @@ export function createWeatherCollector({
         async function collect(key, run) {
           const delay = Math.max(spacing, mapSpacing);
           if (delay > 0) await wait(delay * (1 + random() * 2));
-          if (!shouldStop()) return runJob(key, run);
+          if (!shouldStop()) return runJob(key, run, minimumJobInterval, true);
           return false;
         }
         const scheduled = [];
@@ -334,6 +385,11 @@ export function createWeatherCollector({
           scheduled.push([key, (policy) => clients.collectDmiWmsFrames(policy, shouldStop, layer)]);
         }
         scheduled.push(['collector-dmi-climate-maps', () => clients.collectDmiClimateMaps(shouldStop)]);
+        if (retryKeys) {
+          for (let i = scheduled.length - 1; i >= 0; i--) {
+            if (!retryKeys.has(scheduled[i][0])) scheduled.splice(i, 1);
+          }
+        }
         let next = 0;
         async function worker() {
           while (next < scheduled.length && !shouldStop()) {
@@ -348,6 +404,7 @@ export function createWeatherCollector({
       imageRunning = false;
       finishRun();
       imageRunFinished = undefined;
+      scheduleImageRetry();
     }
   }
 
@@ -446,6 +503,7 @@ export function createWeatherCollector({
   function start() {
     if (timer !== undefined || running) return;
     stopped = false;
+    started = true;
     async function cycle() {
       timer = undefined;
       const startedAt = now();
@@ -496,11 +554,15 @@ export function createWeatherCollector({
 
   function stop() {
     stopped = true;
+    started = false;
     if (timer !== undefined) clearTimeout(timer);
     if (imageTimer !== undefined) clearTimeout(imageTimer);
+    if (retryTimer !== undefined) clearTimeout(retryTimer);
     if (snapshotTimer !== undefined) clearTimeout(snapshotTimer);
     timer = undefined;
     imageTimer = undefined;
+    retryTimer = undefined;
+    imageRetries.clear();
     snapshotTimer = undefined;
     return Promise.all([
       ...(runFinished ? [runFinished] : []),

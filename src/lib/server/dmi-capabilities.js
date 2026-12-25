@@ -30,6 +30,15 @@ export function createDmiCapabilitiesClient({
         headers: { Accept: 'application/xml, text/xml' },
         signal: AbortSignal.timeout(20_000)
       });
+      if (response.status === 429 || response.status === 503) {
+        const retryAfter = response.headers.get('retry-after');
+        if (retryAfter && /^\d+$/.test(retryAfter)) policy.setMinimumDelay(Number(retryAfter) * 1000);
+        else if (retryAfter && Number.isFinite(Date.parse(retryAfter))) policy.setExpiresAt(Date.parse(retryAfter));
+        const error = new Error(`DMI svarede med HTTP ${response.status}`);
+        error.throttled = true;
+        error.httpStatus = response.status;
+        throw error;
+      }
       if (!response.ok) throw new Error(`DMI svarede med HTTP ${response.status}`);
       const xml = await response.text();
       const fetchedAt = new Date(now()).toISOString();
@@ -40,8 +49,16 @@ export function createDmiCapabilitiesClient({
         source: 'dmi-map', resource: 'wms-capabilities', fetchedAt, requestUrl: url, payload: { xml }
       });
       return { xml, fetchedAt };
-    });
-    if (result.error) throw new Error(result.error);
+    }, { throttleInterval: minimumInterval });
+    if (result.error) {
+      const error = new Error(result.error);
+      if (result.throttled) {
+        error.throttled = true;
+        error.httpStatus = result.httpStatus;
+        error.retryAt = result.retryAt;
+      }
+      throw error;
+    }
     let data = result.data;
     if (data?.saved === true) {
       const snapshot = await archive.latest({ source: 'dmi-map', resource: 'wms-capabilities', city: null });
