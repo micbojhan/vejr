@@ -226,11 +226,14 @@ test('saves the full MET forecast rather than only the plotted points', async ()
   const fixture = fixtures();
   const complete = [...points, { time: '2026-12-24T13:00:00Z', temperature: 7 }];
   fixture.clients.fetchMetForecast = async () => ({
-    forecastExtended: points, forecastAll: complete, forecastUpdatedAt: forecast.retrievedAt
+    forecastExtended: points, forecastAll: complete, forecastUpdatedAt: '2026-12-19T11:00:00Z',
+    forecastRetrievedAt: forecast.retrievedAt
   });
   await createWeatherCollector(fixture.options).runOnce();
   const met = fixture.saved.flatMap((entry) => entry.forecasts ?? []).find((entry) => entry.source === 'met');
   assert.deepEqual(met.points, complete);
+  assert.equal(met.sourceRetrievedAt, forecast.retrievedAt);
+  assert.equal(met.sourceIssuedAt, '2026-12-19T11:00:00Z');
 });
 
 test('preserves archived BBC points but reports a failed refresh as a failed job', async () => {

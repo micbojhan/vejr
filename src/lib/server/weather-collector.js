@@ -30,7 +30,7 @@ import { fetchEnsembleForecast } from './ensemble-forecast.js';
 import { fetchLongForecast } from './long-forecast.js';
 import { fetchHistoricalWeather } from './open-meteo-historical.js';
 import { fetchHurghadaObservations } from './hurghada-observations.js';
-import { fetchMetJson } from './met.js';
+import { fetchMetJsonWithMetadata } from './met.js';
 import { fetchMetModel } from './met-model.js';
 import { rawWeatherHistory } from './raw-weather-history.js';
 import { runWithLiveWeather } from './raw-weather-fetch.js';
@@ -44,6 +44,17 @@ const minimumJobInterval = 15 * 60_000;
 const imageRetryInterval = 5 * 60_000;
 const maxImageRetries = 3;
 const pause = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+
+async function fetchCollectedMetForecast(city) {
+  let retrievedAt = null;
+  const getMetJson = async (target) => {
+    const result = await fetchMetJsonWithMetadata(target);
+    retrievedAt = result.retrievedAt;
+    return result.data;
+  };
+  const forecast = await fetchMetForecast(getMetJson, city, { includeAll: true });
+  return { ...forecast, forecastRetrievedAt: retrievedAt };
+}
 
 export function createWeatherCollector({
   places = Object.values(cities),
@@ -62,7 +73,7 @@ export function createWeatherCollector({
     collectDmiRadarFrame, collectDmiSatelliteFrames, collectDmiWmsFrames,
     fetchRadarTimeline,
     fetchHistoricalWeather, fetchHurghadaObservations, fetchEnsembleForecast,
-    fetchMetForecast: (city) => fetchMetForecast(fetchMetJson, city, { includeAll: true })
+    fetchMetForecast: fetchCollectedMetForecast
   },
   save = recordHistory,
   prune = async () => {
@@ -133,7 +144,8 @@ export function createWeatherCollector({
   async function collectMet(city) {
     const forecast = await clients.fetchMetForecast(city);
     await saveForecast(city, 'met', {
-      points: forecast.forecastAll ?? forecast.forecastExtended, issuedAt: forecast.forecastUpdatedAt
+      points: forecast.forecastAll ?? forecast.forecastExtended, issuedAt: forecast.forecastUpdatedAt,
+      retrievedAt: forecast.forecastRetrievedAt
     });
   }
 
