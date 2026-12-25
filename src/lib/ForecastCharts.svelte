@@ -1,6 +1,6 @@
 <script>
   import { onMount } from 'svelte';
-  import { combineForecasts, compareHistoricalForecasts, ensembleTemperatureSegments, forecastMetrics, forecastSourceStyles, makeAccuracyHighlights, makeForecastGraph } from './forecast-comparison.js';
+  import { combineForecasts, compareHistoricalForecasts, compareModelRanges, ensembleTemperatureSegments, forecastMetrics, forecastSourceStyles, largeTemperatureDifferenceThreshold, largeWindDifferenceThreshold, makeAccuracyHighlights, makeForecastGraph, nearestForecastTime } from './forecast-comparison.js';
   import { buildForecastPeriods, ensembleNoonTemperatureRanges, splitForecastDays } from './forecast-periods.js';
   import { isChartTap, nearestVisibleChartPoint } from './chart-interaction.js';
 
@@ -10,6 +10,8 @@
   let selectedPeriod = $state('centered');
   let highlightedSources = $state([]);
   let hoveredSource = $state(null);
+  let hoveredTime = $state(null);
+  let pinnedTime = $state(null);
   let hiddenSources = $state([]);
   let chartZoom = $state(1);
   let selectedPoint = $state(null);
@@ -116,10 +118,27 @@
   let activeHighlights = $derived(highlightedSources.filter((id) => !hiddenSources.includes(id) && sources.some((source) => source.id === id)));
   let visibleHighlights = $derived(hoveredSource && !hiddenSources.includes(hoveredSource) && sources.some((source) => source.id === hoveredSource)
     ? [hoveredSource] : activeHighlights);
-  let comparisonRows = $derived(hasHistory
-    ? combineForecasts(selectedSources.map((source) => ({ ...source, duplicateOf: [] })), now, domain.end, domain.start)
-    : []);
+  let comparisonRows = $derived(!buckets ? combineForecasts(
+    selectedSources.map((source) => ({ ...source, duplicateOf: [] })), now, domain.end, domain.start) : []);
+  let cursorTime = $derived(hoveredTime ?? pinnedTime);
+  let cursorTimeline = $derived([...new Set((buckets ? rows : [...rows, ...bbcRows]).map((row) => row.time))]
+    .sort((a, b) => Date.parse(a) - Date.parse(b)));
+  let cursorTimeRows = $derived(cursorTimeline.map((time) => ({ time })));
+  let cursorRowIndex = $derived(cursorTimeline.indexOf(cursorTime));
+  let cursorX = $derived(cursorTime
+    ? 60 + (Date.parse(cursorTime) - domain.start) * 900 / (domain.end - domain.start) : null);
+  let temperatureComparison = $derived(!buckets
+    ? compareModelRanges(comparisonRows, selectedSources.filter((source) => !hiddenSources.includes(source.id)),
+      'temperature', domain, largeTemperatureDifferenceThreshold) : null);
+  let windComparison = $derived(!buckets
+    ? compareModelRanges(comparisonRows, selectedSources.filter((source) => !hiddenSources.includes(source.id)),
+      'windSpeed', domain, largeWindDifferenceThreshold) : null);
   const isActual = (id) => ['dmi-observation', 'dmi-municipality', 'noaa-ghcnh-hegn', 'open-meteo-reanalysis'].includes(id);
+  const comparisonSourceLabel = (source) => isActual(source.id)
+    ? `${source.label} (observation/reanalyse)`
+    : source.id === 'bbc' ? `${source.label} (underliggende model ukendt)`
+      : source.id === 'gefs-ensemble' ? `${source.label} (ensemble)`
+        : source.label;
   const linePriority = (id) => id === 'average' ? 3 : isActual(id) ? 2 : (id === 'yr' || id === 'dmi' ? 1 : 0);
   function toggleSource(id) {
     highlightedSources = highlightedSources.includes(id)
@@ -141,26 +160,30 @@
   function selectChartPoint(event, chart) {
     const tapped = isChartTap(chartPointerStart, event);
     chartPointerStart = null;
-    if (!tapped) return;
+    if (!tapped) return false;
     const bounds = event.currentTarget.getBoundingClientRect();
     const position = {
       x: (event.clientX - bounds.left) * 980 / bounds.width,
       y: (event.clientY - bounds.top) * 195 / bounds.height
     };
     const match = nearestVisibleChartPoint(chart.graph.lines, position, bounds, hiddenSources);
-    if (!match) return;
+    if (!match) return true;
     const { line, point } = match;
+    pinnedTime = point.time;
     selectedPoint = {
       key: chart.key,
       text: `${line.label}: ${chart.bbcOnly ? dateTime(point.time) : pointTime(point.time)} – ${number(point.value)} ${chart.unit}${point.detail ? ` · ${point.detail}` : ''}${point.retrievedAt ? ` · hentet ${dateTime(point.retrievedAt)}` : ''}${point.savedAt ? ` · gemt ${dateTime(point.savedAt)}` : ''}`
     };
+    return point.time;
   }
   let charts = $derived([...forecastMetrics, ...bbcMetrics].map((metric) => {
     const chartSources = metric.bbcOnly ? bbcSources : sources;
     const chartRows = metric.bbcOnly ? bbcRows : rows;
+    const modelRanges = metric.key === 'temperature' ? temperatureComparison
+      : metric.key === 'windSpeed' ? windComparison : null;
     const spreadSegments = metric.key === 'temperature' && chartSources.some((source) => source.id === 'gefs-ensemble')
       ? ensembleTemperatureSegments(futureSources, domain, now) : [];
-    const graph = makeForecastGraph(chartRows, chartSources, metric.key, domain, { spreadSegments });
+    const graph = makeForecastGraph(chartRows, chartSources, metric.key, domain, { spreadSegments, modelRanges });
     if (graph && buckets && selectedPeriod !== 'threeDays') {
       graph.timeTicks = buckets.map((bucket) => ({
         time: bucket.start, x: 60 + (Date.parse(bucket.start) - domain.start) * 900 / (domain.end - domain.start)
@@ -173,6 +196,12 @@
     return { ...metric, label: buckets && metric.key === 'precipitation' ? 'Samlet nedbør i perioden' : metric.label,
       graph, comparison, highlights, sources: chartSources, rows: chartRows };
   }).filter((chart) => !chart.bbcOnly || chart.graph));
+  let cursorRows = $derived(charts.map((chart) => chart.rows.find((row) => row.time === cursorTime)));
+  let cursorRanges = $derived(charts.map((chart) => {
+    const comparison = chart.key === 'temperature' ? temperatureComparison
+      : chart.key === 'windSpeed' ? windComparison : null;
+    return comparison?.points.find((point) => point.time === Date.parse(cursorTime));
+  }));
   let hasAverage = $derived(rows.some((row) => forecastMetrics.some(({ key }) => row.average[key] !== null)));
   const periodLabels = {
     ...Object.fromEntries(pastPeriodValues.map((value) => {
@@ -249,6 +278,22 @@
     else return;
     event.preventDefault();
   }
+  function moveTimeCursor(event, chart) {
+    if (event.pointerType !== 'mouse') return;
+    const bounds = event.currentTarget.getBoundingClientRect();
+    const x = (event.clientX - bounds.left) * 980 / bounds.width;
+    const time = nearestForecastTime(cursorTimeRows, x, domain);
+    if (time !== hoveredTime) {
+      hoveredTime = time;
+      selectedPoint = null;
+    }
+  }
+  function pinTimeCursor(event, chart) {
+    const bounds = event.currentTarget.getBoundingClientRect();
+    const x = (event.clientX - bounds.left) * 980 / bounds.width;
+    const time = nearestForecastTime(cursorTimeRows, x, domain);
+    if (time) pinnedTime = time;
+  }
 </script>
 
 {#snippet comparisonChart()}
@@ -257,7 +302,9 @@
   <div class="body">
     <div class="period-control">
       <label for="forecast-period">Vis periode</label>
-      <select id="forecast-period" bind:value={selectedPeriod} onchange={(event) => { selectedPoint = null; onPeriodChange?.(event.currentTarget.value); }}>
+      <select id="forecast-period" bind:value={selectedPeriod} onchange={(event) => {
+        selectedPoint = null; hoveredTime = null; pinnedTime = null; onPeriodChange?.(event.currentTarget.value);
+      }}>
         {#each periodOrder as value}
           <option {value}>{optionLabel(value)}</option>
         {/each}
@@ -278,7 +325,7 @@
         <p class="note">Dage i perioden: {buckets.map((bucket) => calendarLabel(bucket.date)).join(' · ')}</p>
       {/if}
     {:else}
-      <p class="legend-hint">Peg på en model eller kurve for at fremhæve den. Klik for at fastholde en eller flere modeller.</p>
+      <p class="legend-hint">Peg på en model eller kurve for at fremhæve den. Vælg modeller for at fremhæve dem i alle grafer.</p>
       <div class="legend" role="group" aria-label="Fremhæv modeller i graferne">
         {#if hasAverage}<span class="prominent"><i class="average"></i>Gennemsnit</span>{/if}
         {#each sources as source (source.id)}
@@ -292,7 +339,7 @@
         {/each}
       </div>
       {#if highlightedSources.length}
-        <button type="button" class="reset-sources" onclick={() => highlightedSources = []}>Vis alle modeller ens</button>
+        <button type="button" class="reset-sources" onclick={() => highlightedSources = []}>Fjern fremhævninger</button>
       {/if}
       <div class="chart-controls">
         <button type="button" aria-label="Zoom ud i graferne" disabled={chartZoom === 1} onclick={() => chartZoom = Math.max(1, chartZoom - .5)}>−</button>
@@ -302,14 +349,22 @@
       <details class="visibility-controls">
         <summary>Vis eller skjul modeller</summary>
         <p class="note">Gennemsnittet og tabellerne ændres ikke, når kurver skjules.</p>
+        {#if hiddenSources.length}<button type="button" class="reset-sources" onclick={() => hiddenSources = []}>Vis alle kurver</button>{/if}
         <div class="visibility-list">
           {#each sources as source (source.id)}
             <label><input type="checkbox" checked={!hiddenSources.includes(source.id)} onchange={() => toggleSourceVisibility(source.id)} /> {source.label}</label>
           {/each}
         </div>
       </details>
-      <p class="note">Tryk på et punkt for at se detaljerne. Graferne kan rulles vandret.</p>
-      {#each charts as chart (chart.key)}
+      {#if cursorTimeline.length > 1}
+        <label class="time-control" for="shared-time">Vælg tidspunkt på tværs af graferne
+          <input id="shared-time" type="range" min="0" max={cursorTimeline.length - 1} value={cursorRowIndex >= 0 ? cursorRowIndex : 0}
+            aria-valuetext={cursorTimeline[cursorRowIndex >= 0 ? cursorRowIndex : 0] ? pointTime(cursorTimeline[cursorRowIndex >= 0 ? cursorRowIndex : 0]) : ''}
+            oninput={(event) => { pinnedTime = cursorTimeline[Number(event.currentTarget.value)] ?? null; selectedPoint = null; }} />
+        </label>
+      {/if}
+      <p class="note">Peg på en graf for et fælles tidskryds; tryk på et punkt for at fastholde tidspunktet. Tastatur kan vælge tidspunktet med skyderen. Graferne kan rulles vandret.</p>
+      {#each charts as chart, chartIndex (chart.key)}
         <figure>
           <figcaption>{chart.label} <span>({chart.unit})</span></figcaption>
           {#if chart.bbcOnly}
@@ -317,11 +372,31 @@
           {/if}
           {#if chart.graph}
             {#if chart.key === 'temperature'}
+              {#if temperatureComparison?.points.length}
+                <p class="note">Blå bånd viser laveste–højeste timevise temperatur blandt de viste individuelle modelkilder; hvert tidspunkt kræver mindst 2 faktiske modelværdier. Orange markering betyder forskel på mindst {largeTemperatureDifferenceThreshold} °C. Dette er en forskel mellem modelprognoser – ikke sandsynlighed eller GEFS-ensemblets spredning; observationer, BBC, GEFS og periodegennemsnit indgår ikke.
+                  {temperatureComparison.points.some((point) => point.largeDifference) ? ` ${temperatureComparison.points.filter((point) => point.largeDifference).length} tidspunkter har denne forskel.` : ' Ingen viste tidspunkter når tærsklen.'}</p>
+              {:else if buckets}
+                <p class="note">Modelinterval vises ikke for samlede perioder; båndet kræver timevise individuelle modelpunkter.</p>
+              {:else}
+                <p class="note">Intet sammenligneligt modelinterval: mindst to individuelle modelværdier ved samme time kræves.</p>
+              {/if}
               {#if chart.graph.spreadPaths.length}
                 <p class="note">Gul skygge: NOAA GEFS-ensemblets timevise gennemsnit ± Open-Meteos temperaturspredning. Open-Meteo beskriver spredningen for de fleste modeller som medlemmernes standardafvigelse. Det er ikke et sandsynlighedsinterval, minimum/maksimum eller faktiske målinger. Skyggen vises kun for sammenhængende fremtidige timepunkter.{buckets ? ' Kurverne viser derimod periodegennemsnit.' : ''}</p>
               {:else}
                 <p class="note">Ingen sammenhængende fremtidige NOAA GEFS-temperaturspredninger til skyggen i denne periode.</p>
               {/if}
+            {/if}
+            {#if chart.key === 'windSpeed'}
+              {#if windComparison?.points.length}
+                <p class="note">Vindbåndet viser laveste–højeste timevise vindhastighed ved 10 m i m/s blandt kilder, hvor Open-Meteos svarkontrol bekræfter både tidsstempel og enheden m/s; hvert tidspunkt kræver mindst 2 faktiske modelværdier. Orange markering betyder forskel på mindst {largeWindDifferenceThreshold} m/s (18 km/t). Yr, MET Norways API, DMI-site, observationer, BBC og GEFS-ensemble indgår ikke, da vindhøjde/enheder ikke er verificeret af samme kontrol. Modelspænd er uenighed mellem prognoser – ikke et usikkerheds- eller sandsynlighedsinterval.</p>
+              {:else if buckets}
+                <p class="note">Vindspænd vises ikke for samlede perioder; sammenligningen kræver samtidige timeværdier.</p>
+              {:else}
+                <p class="note">Intet sammenligneligt vindspænd: mindst to verificeret normaliserede modelværdier ved samme time kræves.</p>
+              {/if}
+            {/if}
+            {#if chart.key === 'precipitation'}
+              <p class="note">Der vises ikke nedbørsspænd: kildernes akkumuleringsintervaller og mængdeenheder kan variere, så værdierne er ikke nødvendigvis sammenlignelige for samme tidsrum. Eksisterende kurver og tabel bevares.</p>
             {/if}
             {#if chart.comparison}
               <div class="accuracy-summary">
@@ -335,7 +410,7 @@
             <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions Enable keyboard scrolling in the chart region. -->
             <div class="chart-scroll" tabindex="0" role="region" onkeydown={scrollChart} aria-label={`${chart.label}: rul vandret for at se alle tidspunkter`}>
               <!-- svelte-ignore a11y_no_noninteractive_element_interactions Touch selection supplements the accessible data table. -->
-              <svg viewBox="0 0 980 195" preserveAspectRatio="none" role="img" aria-label={`${chart.label}, ${periodLabels[selectedPeriod]}`} style={`min-width: ${chartWidth(chart)}px; height: 195px`} onpointerdown={(event) => chartPointerStart = { pointerId: event.pointerId, clientX: event.clientX, clientY: event.clientY }} onpointercancel={() => chartPointerStart = null} onpointerup={(event) => selectChartPoint(event, chart)}>
+              <svg viewBox="0 0 980 195" preserveAspectRatio="none" role="img" aria-label={`${chart.label}, ${periodLabels[selectedPeriod]}`} style={`min-width: ${chartWidth(chart)}px; height: 195px`} onpointerdown={(event) => chartPointerStart = { pointerId: event.pointerId, clientX: event.clientX, clientY: event.clientY }} onpointermove={(event) => moveTimeCursor(event, chart)} onpointerleave={(event) => { if (event.pointerType === 'mouse') hoveredTime = null; }} onpointercancel={() => chartPointerStart = null} onpointerup={(event) => { const selection = selectChartPoint(event, chart); if (event.pointerType === 'touch' && selection === true) pinTimeCursor(event, chart); }}>
                 {#each chart.graph.ticks as tick}
                   <line x1="60" y1={tick.y} x2="960" y2={tick.y} class="gridline" />
                   <text x="50" y={tick.y + 4} text-anchor="end">{number(tick.value)}</text>
@@ -349,6 +424,18 @@
                 {/each}
                 {#each hiddenSources.includes('gefs-ensemble') ? [] : chart.graph.spreadPaths as path}
                   <path d={path} class={{ 'ensemble-spread': true, 'muted-spread': visibleHighlights.length > 0 && !visibleHighlights.includes('gefs-ensemble') }} />
+                {/each}
+                {#each chart.graph.rangePaths as path}
+                  <path d={path} class="model-range" />
+                {/each}
+                {#each chart.graph.largeRangePaths as path}
+                  <path d={path} class="large-model-range" />
+                {/each}
+                {#each chart.graph.rangeMarkers as marker (marker.time)}
+                  <line x1={marker.x} y1={marker.lowY} x2={marker.x} y2={marker.highY}
+                    class={{ 'range-marker': true, 'large-difference': marker.largeDifference }}>
+                    <title>{marker.count} individuelle modelkilder: {marker.values.map((item) => `${item.label} ${number(item.value)} ${chart.unit}`).join(', ')}. Forskel {number(marker.difference)} {chart.unit}.</title>
+                  </line>
                 {/each}
                 {#if hasHistory && now >= domain.start && now < domain.end}
                   <line x1={nowX} y1="15" x2={nowX} y2="155" class="now-line" />
@@ -384,8 +471,18 @@
                 {#each chart.graph.lines.filter((line) => isActual(line.id) && !hiddenSources.includes(line.id)) as line (line.id)}
                   {@render graphLine(line)}
                 {/each}
+                {#if cursorX !== null}
+                  <line x1={cursorX} y1="15" x2={cursorX} y2="155" class="shared-crosshair" />
+                {/if}
               </svg>
             </div>
+            {#if cursorTime && cursorRows[chartIndex]}
+                <p class="point-detail" role={pinnedTime === cursorTime ? 'status' : undefined}
+                  aria-live={pinnedTime === cursorTime ? 'polite' : 'off'}>{buckets ? 'Periodeværdier (samlet for det viste tidsrum)' : 'Værdier ved præcis samme tidspunkt'} {chart.bbcOnly ? dateTime(cursorRows[chartIndex].time) : pointTime(cursorRows[chartIndex].time)} · {chart.sources.filter((source) => !hiddenSources.includes(source.id)).flatMap((source) => {
+                    const value = cursorRows[chartIndex].values[source.id]?.[chart.key];
+                    return Number.isFinite(value) ? [`${comparisonSourceLabel(source)}: ${number(value)} ${chart.unit}`] : [];
+                  }).join(' · ') || 'Ingen tilgængelige værdier'}{!chart.bbcOnly && !buckets && Number.isFinite(cursorRows[chartIndex].average[chart.key]) ? ` · Gennemsnit: ${number(cursorRows[chartIndex].average[chart.key])} ${chart.unit}` : ''}{#if cursorRanges[chartIndex]} · Modelspænd: {cursorRanges[chartIndex].count} kilder, {number(cursorRanges[chartIndex].low)}–{number(cursorRanges[chartIndex].high)} {chart.unit} (forskel {number(cursorRanges[chartIndex].difference)} {chart.unit}){cursorRanges[chartIndex].largeDifference ? ` · stor forskel (mindst ${chart.key === 'temperature' ? largeTemperatureDifferenceThreshold : largeWindDifferenceThreshold} ${chart.unit})` : ''}{:else if ['temperature', 'windSpeed'].includes(chart.key) && !buckets} · Intet fælles modelspænd ved dette tidspunkt{/if}. Ingen værdier interpoleres.</p>
+            {/if}
             {#if selectedPoint?.key === chart.key}<p class="point-detail" role="status">{selectedPoint.text}</p>{/if}
             <details>
               <summary>Vis {chart.label.toLowerCase()} som tabel</summary>
@@ -670,6 +767,8 @@
   .visibility-list { display: flex; flex-wrap: wrap; gap: .5rem 1rem; }
   .visibility-list label { display: inline-flex; gap: .3rem; align-items: center; }
   .point-detail { padding: .5rem; border-radius: 6px; background: #1b3552; }
+  .time-control { display: grid; grid-template-columns: 1fr; gap: .3rem; max-width: 42rem; margin: .75rem 0; }
+  .time-control input { width: 100%; accent-color: #a9d8ff; }
   .legend { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin: .4rem 0; }
   .legend span, .legend button { display: inline-flex; align-items: center; gap: .4rem; }
   .legend button, .reset-sources { color: #dceeff; background: #15273d; border: 1px solid #36506b; border-radius: 6px; padding: .35rem .55rem; cursor: pointer; font: inherit; font-size: .85rem; }
@@ -691,6 +790,11 @@
   .gridline.vertical { opacity: .5; }
   .ensemble-spread { fill: #f5cb5c; fill-opacity: .18; pointer-events: none; }
   .muted-spread { fill-opacity: .03; }
+  .model-range { fill: #65c9ff; fill-opacity: .15; pointer-events: none; }
+  .large-model-range { fill: #ff9e62; fill-opacity: .32; pointer-events: none; }
+  .range-marker { stroke: #65c9ff; stroke-width: 2; pointer-events: none; }
+  .range-marker.large-difference { stroke: #ff9e62; stroke-width: 3; }
+  .shared-crosshair { stroke: #f8f3b0; stroke-width: 1.5; stroke-dasharray: 3 3; pointer-events: none; }
   .now-line { stroke: #f9d776; stroke-dasharray: 4 4; stroke-width: 1.5; }
   .accuracy-highlight { pointer-events: none; }
   .accuracy-outline, .accuracy-line { fill: none; stroke-linecap: round; }

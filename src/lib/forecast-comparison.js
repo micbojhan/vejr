@@ -211,6 +211,110 @@ export function makeAccuracyHighlights(graph, comparison, rows, metric) {
   });
 }
 
+const nonModelRangeSources = new Set([
+  'bbc', 'gefs-ensemble', 'dmi-observation', 'dmi-municipality',
+  'noaa-ghcnh-hegn', 'open-meteo-reanalysis'
+]);
+
+export const largeTemperatureDifferenceThreshold = 3;
+export const largeWindDifferenceThreshold = 5;
+
+const normalizedWindSources = new Set([
+  'icon', 'met-model', 'dmi-model', 'knmi', 'ukmo', 'ecmwf', 'ecmwf-open-data',
+  'dwd-global', 'dwd-aicon', 'dwd-eu', 'dwd-d2', 'dwd-d2-ruc',
+  'meteofrance', 'meteofrance-europe', 'meteofrance-world', 'chmi',
+  'gfs', 'gem', 'jma', 'cma'
+]);
+
+export function compareModelRanges(rows, sources, metric, domain,
+  threshold = metric === 'windSpeed' ? largeWindDifferenceThreshold : largeTemperatureDifferenceThreshold) {
+  if (!['temperature', 'windSpeed'].includes(metric)) {
+    return { points: [], segments: [], largeDifferenceSegments: [], threshold };
+  }
+  const models = sources.filter((source) =>
+    source.includeInAverage !== false && !nonModelRangeSources.has(source.id) &&
+    (metric !== 'windSpeed' || normalizedWindSources.has(source.id)));
+  const points = [];
+  for (const row of rows) {
+    const time = Date.parse(row.time);
+    if (!Number.isFinite(time) || time % 3_600_000 !== 0 ||
+        time < domain.start || time >= domain.end) continue;
+    const values = [];
+    for (const source of models) {
+      const value = row.values[source.id]?.[metric];
+      const duplicate = source.duplicateOf?.some((id) => models.some((other) =>
+        other.id === id && row.values[id]?.[metric] === value));
+      if (!Number.isFinite(value) || duplicate) continue;
+      values.push({ id: source.id, label: source.label, value });
+    }
+    if (values.length < 2) continue;
+    const temperatures = values.map(({ value }) => value);
+    const low = Math.min(...temperatures);
+    const high = Math.max(...temperatures);
+    points.push({
+      time,
+      low,
+      high,
+      count: values.length,
+      values,
+      difference: high - low,
+      largeDifference: high - low >= threshold
+    });
+  }
+
+  const segments = [];
+  let segment = [];
+  const flush = () => {
+    if (segment.length >= 2) segments.push(segment);
+    segment = [];
+  };
+  for (const point of points) {
+    if (segment.length && point.time - segment[segment.length - 1].time !== 3_600_000) flush();
+    segment.push(point);
+  }
+  flush();
+
+  const largeDifferenceSegments = [];
+  segment = [];
+  const flushLarge = () => {
+    if (segment.length >= 2) largeDifferenceSegments.push(segment);
+    segment = [];
+  };
+  for (const point of points) {
+    if (!point.largeDifference) {
+      flushLarge();
+      continue;
+    }
+    if (segment.length && point.time - segment[segment.length - 1].time !== 3_600_000) flushLarge();
+    segment.push(point);
+  }
+  flushLarge();
+  return { points, segments, largeDifferenceSegments, threshold };
+}
+
+export function compareModelTemperatures(rows, sources, domain, threshold = largeTemperatureDifferenceThreshold) {
+  return compareModelRanges(rows, sources, 'temperature', domain, threshold);
+}
+
+export function nearestForecastTime(rows, positionX, domain) {
+  if (!Number.isFinite(positionX) || !domain || !Number.isFinite(domain.start) ||
+      !Number.isFinite(domain.end) || domain.end <= domain.start) return null;
+  const firstTime = domain.start;
+  const lastTime = domain.end;
+  let nearest = null;
+  let distance = Infinity;
+  for (const row of rows) {
+    const time = Date.parse(row.time);
+    if (!Number.isFinite(time) || time < firstTime || time >= lastTime) continue;
+    const x = 60 + (time - firstTime) * 900 / (lastTime - firstTime);
+    if (Math.abs(x - positionX) < distance) {
+      nearest = row.time;
+      distance = Math.abs(x - positionX);
+    }
+  }
+  return nearest;
+}
+
 export function ensembleTemperatureSegments(sources, domain, now) {
   const points = sources.find((source) => source.id === 'gefs-ensemble')?.points ?? [];
   const byTime = new Map();
@@ -244,7 +348,7 @@ export function ensembleTemperatureSegments(sources, domain, now) {
   return segments;
 }
 
-export function makeForecastGraph(rows, sources, metric, domain, { spreadSegments = [] } = {}) {
+export function makeForecastGraph(rows, sources, metric, domain, { spreadSegments = [], modelRanges = null } = {}) {
   const series = [
     ...sources.map((source) => ({ id: source.id, label: source.label, color: source.color })),
     { id: 'average', label: 'Gennemsnit', color: '#ffffff' }
@@ -313,5 +417,23 @@ export function makeForecastGraph(rows, sources, metric, domain, { spreadSegment
     return `M${segment.map((point) => coordinate(point, point.high)).join(' L')} L${[...segment].reverse()
       .map((point) => coordinate(point, point.low)).join(' L')} Z`;
   }) : [];
-  return { ticks, timeTicks, lines, spreadPaths };
+  const rangePaths = ['temperature', 'windSpeed'].includes(metric) && modelRanges ? modelRanges.segments.map((segment) => {
+    const coordinate = (point, value) =>
+      `${(lastTime === firstTime ? 60 : 60 + (point.time - firstTime) * 900 / (lastTime - firstTime)).toFixed(2)},${(15 + (maximum - value) * 140 / (maximum - minimum)).toFixed(2)}`;
+    return `M${segment.map((point) => coordinate(point, point.high)).join(' L')} L${[...segment].reverse()
+      .map((point) => coordinate(point, point.low)).join(' L')} Z`;
+  }) : [];
+  const largeRangePaths = ['temperature', 'windSpeed'].includes(metric) && modelRanges ? modelRanges.largeDifferenceSegments.map((segment) => {
+    const coordinate = (point, value) =>
+      `${(lastTime === firstTime ? 60 : 60 + (point.time - firstTime) * 900 / (lastTime - firstTime)).toFixed(2)},${(15 + (maximum - value) * 140 / (maximum - minimum)).toFixed(2)}`;
+    return `M${segment.map((point) => coordinate(point, point.high)).join(' L')} L${[...segment].reverse()
+      .map((point) => coordinate(point, point.low)).join(' L')} Z`;
+  }) : [];
+  const rangeMarkers = ['temperature', 'windSpeed'].includes(metric) && modelRanges ? modelRanges.points.map((point) => ({
+    ...point,
+    x: lastTime === firstTime ? 60 : 60 + (point.time - firstTime) * 900 / (lastTime - firstTime),
+    lowY: 15 + (maximum - point.low) * 140 / (maximum - minimum),
+    highY: 15 + (maximum - point.high) * 140 / (maximum - minimum)
+  })) : [];
+  return { ticks, timeTicks, lines, spreadPaths, rangePaths, largeRangePaths, rangeMarkers };
 }

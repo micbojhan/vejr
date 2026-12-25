@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { compile } from 'svelte/compiler';
+import { render } from 'svelte/server';
 import { buildDailyVisualOverview } from '../src/lib/daily-visual-overview.js';
 
 const hour = 3_600_000;
@@ -70,4 +73,20 @@ test('daily precipitation uses only MET next-hour amounts, not uncertain source 
     { id: 'yr', points: [{ time, precipitation: 9 }] }
   ], now, 'Europe/Copenhagen', 1);
   assert.equal(withoutMet.precipitation, null);
+});
+
+test('daily cards select one of seven local days and keep unavailable forecasts explicit', async () => {
+  const filename = new URL('../src/lib/DailyVisualOverview.svelte', import.meta.url);
+  const source = await readFile(filename, 'utf8');
+  let code = compile(source, { generate: 'server', filename: 'DailyVisualOverview.svelte' }).js.code;
+  code = code.replace(/from '(\.\/[^']+\.js)'/g, (_, specifier) => `from '${new URL(specifier, filename).href}'`);
+  code = code.replace(/from '(svelte(?:\/[^']+)?)'/g, (_, specifier) => `from '${import.meta.resolve(specifier)}'`);
+  const { default: DailyVisualOverview } = await import(`data:text/javascript,${encodeURIComponent(code)}`);
+  const days = buildDailyVisualOverview([], Date.now(), 'Europe/Copenhagen', 7);
+  const body = render(DailyVisualOverview, {
+    props: { city: { name: 'Aarhus', timeZone: 'Europe/Copenhagen' }, sources: [], selectedDate: days[1].date }
+  }).body;
+  assert.equal((body.match(/aria-controls="single-model-meteogram"/g) ?? []).length, 7);
+  assert.equal((body.match(/aria-pressed="true"/g) ?? []).length, 1);
+  assert.match(body, /Ingen timeprognose tilgængelig/);
 });

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { combineForecasts, compareHistoricalForecasts, createForecastSources, forecastAverageContribution, makeAccuracyHighlights, makeForecastGraph } from '../src/lib/forecast-comparison.js';
+import { combineForecasts, compareHistoricalForecasts, compareModelRanges, compareModelTemperatures, createForecastSources, forecastAverageContribution, largeTemperatureDifferenceThreshold, largeWindDifferenceThreshold, makeAccuracyHighlights, makeForecastGraph, nearestForecastTime } from '../src/lib/forecast-comparison.js';
 
 function accuracyFixture() {
   const start = Date.parse('2026-12-19T10:00:00Z');
@@ -230,6 +230,109 @@ test('GEFS ensemble and deterministic GFS count as one NOAA provider group', () 
   const [row] = combineForecasts(sources, Date.parse(time), Date.parse(time) + 3_600_000, Date.parse(time));
   assert.equal(row.average.temperature, 16);
   assert.equal(sources.find((source) => source.id === 'gefs-ensemble').averageGroup, 'noaa');
+});
+
+test('modeltemperaturbånd sammenligner kun samtidige individuelle kilder og markerer mindst 3 °C', () => {
+  const start = Date.parse('2026-12-19T14:00:00Z');
+  const rows = [
+    { time: new Date(start).toISOString(), values: { yr: { temperature: 2 }, icon: { temperature: 5 }, bbc: { temperature: 40 }, 'gefs-ensemble': { temperature: 20 }, 'dmi-observation': { temperature: 0 } } },
+    { time: new Date(start + 3_600_000).toISOString(), values: { yr: { temperature: 4 }, icon: { temperature: 6 }, bbc: { temperature: 40 }, 'gefs-ensemble': { temperature: 20 } } },
+    { time: new Date(start + 2 * 3_600_000).toISOString(), values: { yr: { temperature: 4 } } },
+    { time: new Date(start + 3 * 3_600_000).toISOString(), values: { yr: { temperature: 3 }, icon: { temperature: 3 } } }
+  ];
+  const sources = [
+    { id: 'yr', label: 'Yr' }, { id: 'icon', label: 'ICON' },
+    { id: 'bbc', label: 'BBC', includeInAverage: false },
+    { id: 'gefs-ensemble', label: 'GEFS' },
+    { id: 'dmi-observation', label: 'Observation', includeInAverage: false }
+  ];
+  const comparison = compareModelTemperatures(rows, sources, { start, end: start + 4 * 3_600_000 });
+
+  assert.equal(largeTemperatureDifferenceThreshold, 3);
+  assert.deepEqual(comparison.points.map(({ count, low, high, largeDifference }) =>
+    ({ count, low, high, largeDifference })), [
+    { count: 2, low: 2, high: 5, largeDifference: true },
+    { count: 2, low: 4, high: 6, largeDifference: false },
+    { count: 2, low: 3, high: 3, largeDifference: false }
+  ]);
+  assert.deepEqual(comparison.segments.map((segment) => segment.length), [2]);
+  assert.equal(comparison.largeDifferenceSegments.length, 0);
+  const graph = makeForecastGraph(rows.map((row) => ({ ...row, average: { temperature: null } })),
+    sources, 'temperature', { start, end: start + 4 * 3_600_000 }, { modelRanges: comparison });
+  assert.equal(graph.rangePaths.length, 1);
+  assert.equal(graph.largeRangePaths.length, 0);
+});
+
+test('vindspænd kræver verificerede Open-Meteo m/s-modelkilder og bruger egen 5 m/s tærskel', () => {
+  const time = '2026-12-19T14:00:00Z';
+  const start = Date.parse(time);
+  const sources = [
+    { id: 'icon', label: 'ICON' },
+    { id: 'ecmwf', label: 'ECMWF' },
+    { id: 'dmi-model', label: 'DMI HARMONIE' },
+    { id: 'yr', label: 'Yr' },
+    { id: 'met', label: 'MET Norway' },
+    { id: 'dmi', label: 'DMI' },
+    { id: 'bbc', label: 'BBC', includeInAverage: false },
+    { id: 'gefs-ensemble', label: 'GEFS' },
+    { id: 'dmi-observation', label: 'Måling', includeInAverage: false }
+  ];
+  const rows = [{
+    time,
+    values: {
+      icon: { windSpeed: 1 }, ecmwf: { windSpeed: 6 }, 'dmi-model': { windSpeed: 3 },
+      yr: { windSpeed: 80 }, met: { windSpeed: 90 }, dmi: { windSpeed: 100 },
+      bbc: { windSpeed: 200 }, 'gefs-ensemble': { windSpeed: 300 }, 'dmi-observation': { windSpeed: 400 }
+    },
+    average: { windSpeed: null }
+  }];
+  const comparison = compareModelRanges(rows, sources, 'windSpeed',
+    { start, end: start + 3_600_000 });
+
+  assert.equal(largeWindDifferenceThreshold, 5);
+  assert.deepEqual(comparison.points[0].values.map(({ id }) => id), ['icon', 'ecmwf', 'dmi-model']);
+  assert.equal(comparison.points[0].count, 3);
+  assert.equal(comparison.points[0].difference, 5);
+  assert.equal(comparison.points[0].largeDifference, true);
+  assert.equal(compareModelRanges(rows, sources, 'precipitation',
+    { start, end: start + 3_600_000 }).points.length, 0);
+  const graph = makeForecastGraph(rows, sources, 'windSpeed',
+    { start, end: start + 3_600_000 }, { modelRanges: comparison });
+  assert.equal(graph.rangeMarkers[0].difference, 5);
+});
+
+test('tæller nul som en værdi, mangler som intet datapunkt og fjerner identiske kildedubletter', () => {
+  const time = '2026-12-19T14:00:00Z';
+  const sources = [
+    { id: 'yr', label: 'Yr' },
+    { id: 'met', label: 'MET', duplicateOf: ['yr'] },
+    { id: 'icon', label: 'ICON' }
+  ];
+  const [point] = compareModelTemperatures([{
+    time,
+    values: { yr: { temperature: 0 }, met: { temperature: 0 }, icon: { temperature: 4 } }
+  }], sources, { start: Date.parse(time), end: Date.parse(time) + 3_600_000 }).points;
+
+  assert.equal(point.low, 0);
+  assert.equal(point.high, 4);
+  assert.equal(point.count, 2);
+  assert.deepEqual(point.values.map(({ id }) => id), ['yr', 'icon']);
+  assert.equal(compareModelTemperatures([{
+    time,
+    values: { yr: { temperature: 0 }, met: { temperature: null } }
+  }], sources, { start: Date.parse(time), end: Date.parse(time) + 3_600_000 }).points.length, 0);
+});
+
+test('fælles tidsvalg matcher nærmeste faktiske tidspunkt uden interpolation', () => {
+  const start = Date.parse('2026-12-19T14:00:00Z');
+  const rows = [
+    { time: new Date(start).toISOString() },
+    { time: new Date(start + 2 * 3_600_000).toISOString() }
+  ];
+  const domain = { start, end: start + 3 * 3_600_000 };
+  assert.equal(nearestForecastTime(rows, 60 + 900 / 3, domain), rows[0].time);
+  assert.equal(nearestForecastTime(rows, 60 + 2 * 900 / 3, domain), rows[1].time);
+  assert.equal(nearestForecastTime(rows, Number.NaN, domain), null);
 });
 
 test('valgfri slutning er eksklusiv og standardvinduet er stadig 24 timer', () => {

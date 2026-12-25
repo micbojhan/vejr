@@ -45,7 +45,9 @@ Navigationen vælger Aarhus, Silkeborg, Langå, Laurbjerg, Hadsten, Sparkær ell
 
 Genvejene øverst fører til timeoversigten, modelsammenligningen og vejrkortene. Stationslisten kan åbnes efter behov og er åben, når en station er valgt. Under Yr vises sol og måne grafisk: en solbue for den første tilgængelige dag med solens aktuelle position, sol op/ned, dagslængde og månetider, samt en kompakt 24-timers tidslinje for op til syv dage med dagslys og månens oppetid.
 
-Øverst samler dagsoversigten de tilgængelige timeprognoser for resten af dagen. Temperatur og vind følger modellernes grupperede gennemsnit; nedbøren er summen af MET Norways tilgængelige næste-time-værdier, ikke nødvendigvis hele døgnets nedbør. Ikonet beskriver prognosticeret skydække eller nedbør, hvis skydække mangler, ikke en faktisk observation.
+Øverst samler syv dagskort de tilgængelige timeprognoser fra nu og frem; vælg et kort for at se dagen i enkeltmodelvisningen. Temperatur og vind følger modellernes grupperede gennemsnit; nedbøren er summen af MET Norways tilgængelige næste-time-værdier, ikke nødvendigvis hele døgnets nedbør. Antallet af timer med temperatur- og nedbørsdata vises, og ikonet beskriver prognosticeret skydække eller nedbør, hvis skydække mangler, ikke en faktisk observation.
+
+Enkeltmodelvisningen samler den valgte kildes skydække, temperatur, nedbør, vind, vindstød og vindretning på en fælles tidslinje, hvor kilden leverer sammenlignelige data. Vælg tidspunkt med mus, berøring eller skyderen. Solopgang og solnedgang kommer fra Yr og vises kun, når tidspunkterne er tilgængelige. Nedbør gælder den efterfølgende time; usikre nedbørs- og vindfelter fra uofficielle webkilder udelades, og manglende værdier er ikke nul.
 
 Varseloversigten viser DMI's og Yr's svar med kildelinks og hentetidspunkt. Et manglende, ugyldigt svar eller et svar over 30 minutter gammelt giver ukendt status. Ikke-tomme DMI-varselposter fremhæves, men deres alvor og gyldighed er ikke verificeret og skal kontrolleres hos kilden; ikke-tomme Yr-svar vises som uafklarede. Et tomt svar gælder kun den lokalitet, kilden leverer, og er ingen garanti for nærområdet.
 

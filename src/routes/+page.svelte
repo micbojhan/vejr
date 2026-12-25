@@ -12,6 +12,7 @@
   import OfficialWarnings from '../lib/OfficialWarnings.svelte';
   import PrecipitationNowcast from '../lib/PrecipitationNowcast.svelte';
   import RainAlert from '../lib/RainAlert.svelte';
+  import SingleModelMeteogram from '../lib/SingleModelMeteogram.svelte';
   import TodayTomorrow from '../lib/TodayTomorrow.svelte';
   import YrOverview from '../lib/YrOverview.svelte';
   import WeatherMaps from '../lib/WeatherMaps.svelte';
@@ -23,6 +24,8 @@
   let localErrors = $state({});
   setContext(weatherErrorsContext, localErrors);
   let city = $derived(data.city);
+  let overviewSelection = $state({ cityId: null, date: null });
+  let selectedOverviewDate = $derived(overviewSelection.cityId === city.id ? overviewSelection.date : null);
   let station = $derived(data.station);
   let selectedStation = $derived(data.selectedStation);
   let weather = $state(null);
@@ -127,7 +130,8 @@
       cmaForecast: globalForecasts?.cma?.data?.points,
       bbcForecast: bbcForecast?.points
     }).map((source) => ({
-      ...source, points: source.points.map((point) => ({ ...point, retrievedAt: fetched[source.id] }))
+      ...source, issuedAt: source.id === 'met' ? weather?.forecastUpdatedAt : undefined,
+      points: source.points.map((point) => ({ ...point, retrievedAt: fetched[source.id] }))
     }));
   });
   let dailyForecasts = $derived([
@@ -582,7 +586,10 @@
 <main>
   <OfficialWarnings {city} dmiWarnings={dmiSite?.warnings} yrWarnings={yrSite?.warnings}
     {dmiError} {yrError} {dmiLoading} {yrLoading} />
-  <DailyVisualOverview {city} sources={forecastSources} loading={forecastLoading} />
+  <DailyVisualOverview {city} sources={forecastSources} loading={forecastLoading}
+    selectedDate={selectedOverviewDate} onSelectDate={(date) => overviewSelection = { cityId: city.id, date }} />
+  <SingleModelMeteogram {city} sources={forecastSources} loading={forecastLoading}
+    selectedDate={selectedOverviewDate} celestial={yrSite?.celestial?.data} />
   {#key city.id}<PrecipitationNowcast {city} />{/key}
   {#if city.id === 'aarhus'}
     <RainAlert />
