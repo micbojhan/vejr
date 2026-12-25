@@ -55,3 +55,13 @@ test('boundaries-only mode needs no archived basemap', () => {
   assert.match(body, /Natural Earth/);
   assert.doesNotMatch(body, /base-(?:osm|states)\/latest/);
 });
+
+test('shared timeline keeps the DMI layer controls and map visible', () => {
+  const body = render(DmiWmsOverview, {
+    props: { city, testFrames, onTimelineChange: () => {} }
+  }).body;
+  assert.match(body, /id="dmi-wms-layer"/);
+  assert.match(body, /id="dmi-wms-background"/);
+  assert.match(body, /DMI-kort med Aarhus markeret/);
+  assert.doesNotMatch(body, /id="dmi-wms-time"/);
+});
