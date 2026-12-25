@@ -29,6 +29,7 @@ export const forecastSourceStyles = {
   'meteofrance-world': { label: 'Météo-France ARPEGE World', color: '#83d7c7', averageGroup: 'meteofrance' },
   chmi: { label: 'CHMI ALADIN', color: '#f5a4ec', averageGroup: 'chmi' },
   gfs: { label: 'NOAA GFS', color: '#8bb9ff', averageGroup: 'noaa' },
+  'gefs-ensemble': { label: 'NOAA GEFS ensemblegennemsnit', color: '#f5cb5c', averageGroup: 'noaa' },
   gem: { label: 'Canada GEM', color: '#ffa98f', averageGroup: 'canada' },
   jma: { label: 'JMA GSM', color: '#d3b9f5', averageGroup: 'jma' },
   cma: { label: 'CMA GRAPES Global', color: '#efb0da', averageGroup: 'cma' },
@@ -40,7 +41,7 @@ export function createForecastSources({
   dmiForecast, dmiModelForecast, knmiForecast, ukmoForecast, ecmwfForecast, meteoFranceForecast, chmiForecast,
   dwdGlobalForecast, dwdAiconForecast, dwdEuForecast, dwdD2Forecast, dwdD2RucForecast,
   ecmwfOpenDataForecast, meteoFranceEuropeForecast, meteoFranceWorldForecast,
-  gfsForecast, gemForecast, jmaForecast, cmaForecast, bbcForecast
+  gfsForecast, gefsEnsembleForecast, gemForecast, jmaForecast, cmaForecast, bbcForecast
 } = {}) {
   return [
     ...(yrForecast?.length ? [{ id: 'yr', ...forecastSourceStyles.yr, points: yrForecast }] : []),
@@ -63,6 +64,7 @@ export function createForecastSources({
     ...(meteoFranceWorldForecast?.length ? [{ id: 'meteofrance-world', ...forecastSourceStyles['meteofrance-world'], points: meteoFranceWorldForecast }] : []),
     ...(chmiForecast?.length ? [{ id: 'chmi', ...forecastSourceStyles.chmi, points: chmiForecast }] : []),
     ...(gfsForecast?.length ? [{ id: 'gfs', ...forecastSourceStyles.gfs, points: gfsForecast }] : []),
+    ...(gefsEnsembleForecast?.length ? [{ id: 'gefs-ensemble', ...forecastSourceStyles['gefs-ensemble'], points: gefsEnsembleForecast }] : []),
     ...(gemForecast?.length ? [{ id: 'gem', ...forecastSourceStyles.gem, points: gemForecast }] : []),
     ...(jmaForecast?.length ? [{ id: 'jma', ...forecastSourceStyles.jma, points: jmaForecast }] : []),
     ...(cmaForecast?.length ? [{ id: 'cma', ...forecastSourceStyles.cma, points: cmaForecast }] : []),

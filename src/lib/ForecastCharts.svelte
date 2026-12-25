@@ -3,7 +3,7 @@
   import { combineForecasts, compareHistoricalForecasts, forecastMetrics, makeAccuracyHighlights, makeForecastGraph } from './forecast-comparison.js';
   import { buildForecastPeriods } from './forecast-periods.js';
 
-  let { city, sources: availableSources, graphHistory, graphHistoryError, graphHistoryLoading, actualHistory, actualHistoryError, actualHistoryLoading, longForecast, dailyForecasts = [], yrError, metError, metModelError, iconError, dmiError, dmiModelError, knmiError, ukmoError, ecmwfError, meteoFranceError, chmiError, europeanError, gfsError, gemError, jmaError, cmaError, globalError, bbcError, yrLoading, iconLoading, dmiLoading, dmiModelLoading, metModelLoading, europeanLoading, globalLoading, bbcLoading, historyErrors = [], onPeriodChange } = $props();
+  let { city, sources: availableSources, graphHistory, graphHistoryError, graphHistoryLoading, actualHistory, actualHistoryError, actualHistoryLoading, longForecast, dailyForecasts = [], ensembleError, ensembleLoading, yrError, metError, metModelError, iconError, dmiError, dmiModelError, knmiError, ukmoError, ecmwfError, meteoFranceError, chmiError, europeanError, gfsError, gemError, jmaError, cmaError, globalError, bbcError, yrLoading, iconLoading, dmiLoading, dmiModelLoading, metModelLoading, europeanLoading, globalLoading, bbcLoading, historyErrors = [], onPeriodChange } = $props();
 
   let now = $state(Date.now());
   let selectedPeriod = $state('centered');
@@ -166,6 +166,9 @@
     {:else}
       <p class="note">Hele dagen i {city.timeZone}; hvert punkt er et faktisk prognosetidspunkt. Kilder med længere intervaller har huller, som ikke udfyldes. Nedbør gælder den efterfølgende time, hvor den findes.</p>
     {/if}
+    {#if selectedPeriod === '21'}
+      <p class="note">NOAA GEFS er et gennemsnit af flere mulige modeludfald, ikke en sikker vejrudsigt. Især de sidste uger er meget usikre; Open-Meteo interpolerer modeldata til timer. Kurven viser ikke usikkerhedsspændet.</p>
+    {/if}
     {#if graphHistoryLoading}<p role="status">Henter gemt grafhistorik...</p>{/if}
     {#if graphHistoryError}<p class="notice" role="status">Gemt grafhistorik kunne ikke hentes: {graphHistoryError}</p>{/if}
     {#if hasHistory && actualHistoryLoading}<p role="status">Henter faktisk vejrhistorik...</p>{/if}
@@ -202,6 +205,7 @@
         <li><strong>Météo-France / Open-Meteo:</strong> <a href="https://open-meteo.com/en/docs/meteofrance-api">ARPEGE og AROME</a> kombineres efter dækning; uden for AROME-området bruges ARPEGE. Open-Meteo interpolerer nogle tidspunkter og beregner visse felter.</li>
         <li><strong>CHMI ALADIN / Open-Meteo:</strong> <a href="https://open-meteo.com/en/docs/chmi-api">CHMI's centraleuropæiske model</a> dækker de danske byer i appen. Den viser kun ALADIN-data, ikke ECMWF-fallback.</li>
         <li><strong>NOAA GFS / Open-Meteo:</strong> <a href="https://open-meteo.com/en/docs/gfs-api">USA's globale GFS-model</a>; Open-Meteo interpolerer nogle af de senere tidspunkter.</li>
+        <li><strong>NOAA GEFS ensemble / Open-Meteo:</strong> <a href="https://open-meteo.com/en/docs/ensemble-mean-api">Gennemsnittet af det globale 0,5°-ensemble</a> når op til 35 dage frem og grupperes med NOAA GFS. Timeværdier er interpolerede; usikkerheden vokser med prognosens længde.</li>
         <li><strong>Canada GEM / Open-Meteo:</strong> <a href="https://open-meteo.com/en/docs/gem-api">Canadas globale GEM-model</a>; data i tretimers intervaller interpoleres til timer.</li>
         <li><strong>JMA GSM / Open-Meteo:</strong> <a href="https://open-meteo.com/en/docs/jma-api">Japans globale GSM-model</a>; sekstimers data interpoleres til timer, og nogle felter mangler.</li>
         <li><strong>CMA GRAPES / Open-Meteo:</strong> <a href="https://open-meteo.com/en/docs/cma-api">Kinas globale GRAPES-model</a>; native prognoser er i tretimers intervaller og Open-Meteo kan interpolere til timer. Tilgængeligheden kan variere.</li>
@@ -226,6 +230,7 @@
     {#if chmiError}<p class="notice" role="status">{chmiError}</p>{/if}
     {#if globalError}<p class="notice" role="status">Globale modeldata kunne ikke hentes: {globalError}</p>{/if}
     {#if gfsError}<p class="notice" role="status">{gfsError}</p>{/if}
+    {#if ensembleError}<p class="notice" role="status">Langtidsprognosen fra NOAA GEFS kunne ikke hentes: {ensembleError}</p>{/if}
     {#if gemError}<p class="notice" role="status">{gemError}</p>{/if}
     {#if jmaError}<p class="notice" role="status">{jmaError}</p>{/if}
     {#if cmaError}<p class="notice" role="status">{cmaError}</p>{/if}
@@ -238,6 +243,7 @@
     {#if metModelLoading}<p role="status">Henter MET Nordic fra Open-Meteo...</p>{/if}
     {#if europeanLoading}<p role="status">Henter modelprognoser fra Open-Meteo...</p>{/if}
     {#if globalLoading}<p role="status">Henter globale modelprognoser fra Open-Meteo...</p>{/if}
+    {#if ensembleLoading}<p role="status">Henter NOAA GEFS ensemble...</p>{/if}
     {#if bbcLoading}<p role="status">Henter BBC Weather...</p>{/if}
 
     {#if rows.length === 0}

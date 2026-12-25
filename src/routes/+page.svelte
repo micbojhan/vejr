@@ -26,6 +26,9 @@
   let error = $state(null);
   let longForecast = $state(null);
   let longForecastError = $state(null);
+  let ensembleForecast = $state(null);
+  let ensembleError = $state(null);
+  let ensembleLoading = $state(true);
   let iconForecast = $state(null);
   let iconError = $state(null);
   let iconLoading = $state(true);
@@ -72,7 +75,7 @@
   let historyErrors = $derived([
     weather?.historyError, yrSite?.historyError, dmiSite?.historyError, iconForecast?.historyError,
     metModel?.historyError, dmiModel?.historyError, europeanForecasts?.historyError, globalForecasts?.historyError,
-    bbcForecast?.historyError, climate?.historyError
+    bbcForecast?.historyError, climate?.historyError, ensembleForecast?.historyError
   ].filter(Boolean));
   let forecastSources = $derived.by(() => {
     const fetched = {
@@ -89,7 +92,8 @@
       meteofrance: europeanForecasts?.meteofrance?.data?.retrievedAt, chmi: europeanForecasts?.chmi?.data?.retrievedAt,
       'meteofrance-europe': europeanForecasts?.meteofranceEurope?.data?.retrievedAt,
       'meteofrance-world': europeanForecasts?.meteofranceWorld?.data?.retrievedAt,
-      gfs: globalForecasts?.gfs?.data?.retrievedAt, gem: globalForecasts?.gem?.data?.retrievedAt,
+      gfs: globalForecasts?.gfs?.data?.retrievedAt, 'gefs-ensemble': ensembleForecast?.retrievedAt,
+      gem: globalForecasts?.gem?.data?.retrievedAt,
       jma: globalForecasts?.jma?.data?.retrievedAt, cma: globalForecasts?.cma?.data?.retrievedAt,
       bbc: bbcForecast?.retrievedAt
     };
@@ -114,6 +118,7 @@
       meteoFranceWorldForecast: europeanForecasts?.meteofranceWorld?.data?.points,
       chmiForecast: europeanForecasts?.chmi?.data?.points,
       gfsForecast: globalForecasts?.gfs?.data?.points,
+      gefsEnsembleForecast: ensembleForecast?.points,
       gemForecast: globalForecasts?.gem?.data?.points,
       jmaForecast: globalForecasts?.jma?.data?.points,
       cmaForecast: globalForecasts?.cma?.data?.points,
@@ -240,6 +245,20 @@
         longForecast = result;
       } catch (cause) {
         longForecastError = cause instanceof Error ? cause.message : 'Ukendt fejl';
+      }
+    }
+
+    async function loadEnsembleForecast() {
+      try {
+        const response = await fetch(`/api/ensemble-forecast?city=${encodeURIComponent(city.id)}`);
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
+        ensembleForecast = result;
+        ensembleError = null;
+      } catch (cause) {
+        ensembleError = cause instanceof Error ? cause.message : 'Ukendt fejl';
+      } finally {
+        ensembleLoading = false;
       }
     }
 
@@ -424,6 +443,7 @@
 
     loadWeather();
     loadLongForecast();
+    loadEnsembleForecast();
     loadIconForecast();
     if (hasDmiSite) loadDmiSite();
     else dmiLoading = false;
@@ -549,6 +569,8 @@
         {actualHistoryError}
         {actualHistoryLoading}
         {longForecast}
+        {ensembleError}
+        {ensembleLoading}
         {dailyForecasts}
         {city}
         sources={forecastSources}

@@ -26,6 +26,7 @@ import {
 import { forecastHistory } from './forecast-history.js';
 import { recordHistory } from './history-recording.js';
 import { fetchIconForecast } from './icon.js';
+import { fetchEnsembleForecast } from './ensemble-forecast.js';
 import { fetchLongForecast } from './long-forecast.js';
 import { fetchHistoricalWeather } from './open-meteo-historical.js';
 import { fetchMetJson } from './met.js';
@@ -57,7 +58,7 @@ export function createWeatherCollector({
     collectDmiMapImage, collectDmiClimateMaps,
     collectDmiRadarFrame, collectDmiSatelliteFrames, collectDmiWmsFrames,
     fetchRadarTimeline,
-    fetchHistoricalWeather,
+    fetchHistoricalWeather, fetchEnsembleForecast,
     fetchMetForecast: (city) => fetchMetForecast(fetchMetJson, city, { includeAll: true })
   },
   save = recordHistory,
@@ -222,6 +223,7 @@ export function createWeatherCollector({
     ['meteofrance-world', async (city) => saveForecast(city, 'meteofrance-world', await clients.fetchMeteoFranceWorldForecast(city))],
     ['chmi', async (city) => saveForecast(city, 'chmi', await clients.fetchChmiForecast(city))],
     ['gfs', async (city) => saveForecast(city, 'gfs', await clients.fetchGfsForecast(city))],
+    ['gefs-ensemble', async (city) => saveForecast(city, 'gefs-ensemble', await clients.fetchEnsembleForecast(city)), 6 * 60 * 60_000],
     ['gem', async (city) => saveForecast(city, 'gem', await clients.fetchGemForecast(city))],
     ['jma', async (city) => saveForecast(city, 'jma', await clients.fetchJmaForecast(city))],
     ['cma', async (city) => saveForecast(city, 'cma', await clients.fetchCmaForecast(city))],

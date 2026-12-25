@@ -153,8 +153,21 @@ test('grupperer samme leverandørs modelvarianter til ét gennemsnitsbidrag', ()
     dwdEuForecast: [{ time, temperature: 10 }],
     ukmoForecast: [{ time, temperature: 14 }]
   });
+
   const [row] = combineForecasts(sources, Date.parse(time));
   assert.equal(row.average.temperature, 10);
+});
+
+test('GEFS ensemble and deterministic GFS count as one NOAA provider group', () => {
+  const time = '2026-12-19T14:00:00Z';
+  const sources = createForecastSources({
+    gfsForecast: [{ time, temperature: 10 }],
+    gefsEnsembleForecast: [{ time, temperature: 14 }],
+    iconForecast: [{ time, temperature: 20 }]
+  });
+  const [row] = combineForecasts(sources, Date.parse(time), Date.parse(time) + 3_600_000, Date.parse(time));
+  assert.equal(row.average.temperature, 16);
+  assert.equal(sources.find((source) => source.id === 'gefs-ensemble').averageGroup, 'noaa');
 });
 
 test('valgfri slutning er eksklusiv og standardvinduet er stadig 24 timer', () => {
