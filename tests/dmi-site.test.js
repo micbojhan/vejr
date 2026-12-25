@@ -259,6 +259,106 @@ test('old cache records remain readable and extended expiry survives failure and
   assert.equal(calls, 2);
 });
 
+test('migration and cleanup retain future deadlines across restart', async (t) => {
+  const dir = await directory(t);
+  const day = 24 * 60 * 60_000;
+  let now = Date.parse('2026-03-29T00:00:00Z');
+  const completedAt = now - 31 * day;
+  const legacy = { version: 1, completedAt, notBefore: now + day, result: { data: 'legacy' } };
+  await writeFile(path.join(dir, 'legacy.json'), JSON.stringify(legacy));
+  let calls = 0;
+  const cache = createDmiSiteCache({ directory: dir, now: () => now });
+  assert.deepEqual(await cache('legacy', () => { calls++; }), legacy.result);
+  await assert.rejects(stat(path.join(dir, 'legacy.json')), { code: 'ENOENT' });
+  const db = new DatabaseSync(path.join(dir, 'cache.sqlite'));
+  try {
+    const insert = db.prepare('INSERT INTO cache_entries (cache_key, updated_at, record_json) VALUES (?, ?, ?)');
+    insert.run('interval', completedAt, JSON.stringify({
+      version: 1, completedAt, cacheInterval: 32 * day, result: { data: 'interval' }
+    }));
+    insert.run('interrupted', completedAt, JSON.stringify({ version: 1, inProgress: true }));
+    insert.run('invalid', completedAt, JSON.stringify({ version: 1 }));
+    await cache('other', async () => ({ ok: true }));
+    for (const key of ['legacy', 'interval', 'interrupted', 'invalid']) {
+      assert.ok(db.prepare('SELECT 1 FROM cache_entries WHERE cache_key = ?').get(key));
+    }
+    const restarted = createDmiSiteCache({ directory: dir, now: () => now });
+    assert.deepEqual(await restarted('legacy', () => { calls++; }), legacy.result);
+    assert.deepEqual(await restarted('interval', () => { calls++; }), { data: 'interval' });
+    await assert.rejects(restarted('interrupted', () => { calls++; }), /interrupted/);
+    await assert.rejects(restarted('invalid', () => { calls++; }), /invalid/);
+    assert.equal(calls, 0);
+    now += day;
+    await restarted('after-deadline', async () => ({ ok: true }));
+    for (const key of ['legacy', 'interval']) {
+      assert.equal(db.prepare('SELECT 1 FROM cache_entries WHERE cache_key = ?').get(key), undefined);
+    }
+    for (const key of ['interrupted', 'invalid']) {
+      assert.ok(db.prepare('SELECT 1 FROM cache_entries WHERE cache_key = ?').get(key));
+    }
+  } finally { db.close(); }
+});
+
+test('conflicting SQLite and legacy records fail closed without deleting either', async (t) => {
+  const dir = await directory(t);
+  const now = Date.parse('2026-03-29T00:00:00Z');
+  const cache = createDmiSiteCache({ directory: dir, now: () => now });
+  await cache('shared', async () => ({ value: 'sqlite' }));
+  const legacy = { version: 1, completedAt: now, notBefore: now + 3_600_000, result: { data: 'legacy' } };
+  const file = path.join(dir, 'shared.json');
+  await writeFile(file, JSON.stringify(legacy));
+  let calls = 0;
+  await assert.rejects(cache('shared', () => { calls++; }), /conflicting/);
+  const restarted = createDmiSiteCache({ directory: dir, now: () => now });
+  await assert.rejects(restarted('shared', () => { calls++; }), /conflicting/);
+  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), legacy);
+  const db = new DatabaseSync(path.join(dir, 'cache.sqlite'));
+  try {
+    assert.equal(JSON.parse(db.prepare('SELECT record_json FROM cache_entries WHERE cache_key = ?')
+      .get('shared').record_json).result.data.value, 'sqlite');
+  } finally { db.close(); }
+  assert.equal(calls, 0);
+});
+
+test('only identical legacy duplicates are removed; invalid legacy records remain', async (t) => {
+  const dir = await directory(t);
+  const now = Date.parse('2026-03-29T00:00:00Z');
+  const cache = createDmiSiteCache({ directory: dir, now: () => now });
+  const expected = await cache('shared', async () => ({ value: 'same' }));
+  const db = new DatabaseSync(path.join(dir, 'cache.sqlite'));
+  try {
+    const stored = db.prepare('SELECT record_json FROM cache_entries WHERE cache_key = ?').get('shared').record_json;
+    await writeFile(path.join(dir, 'shared.json'), stored);
+    assert.deepEqual(await cache('shared', () => { throw new Error('unexpected request'); }), expected);
+    await assert.rejects(stat(path.join(dir, 'shared.json')), { code: 'ENOENT' });
+    const invalid = JSON.stringify({ version: 1, inProgress: true });
+    await writeFile(path.join(dir, 'invalid.json'), invalid);
+    await assert.rejects(cache('invalid', () => { throw new Error('unexpected request'); }), /interrupted/);
+    assert.equal(await readFile(path.join(dir, 'invalid.json'), 'utf8'), invalid);
+    assert.equal(db.prepare('SELECT 1 FROM cache_entries WHERE cache_key = ?').get('invalid'), undefined);
+  } finally { db.close(); }
+});
+
+test('legacy file is retained if SQLite import cannot be verified', async (t) => {
+  const dir = await directory(t);
+  const now = Date.parse('2026-03-29T00:00:00Z');
+  const cache = createDmiSiteCache({ directory: dir, now: () => now });
+  await cache('seed', async () => ({ ok: true }));
+  const db = new DatabaseSync(path.join(dir, 'cache.sqlite'));
+  try {
+    db.exec(`CREATE TRIGGER ignore_import BEFORE INSERT ON cache_entries
+      WHEN NEW.cache_key = 'legacy' BEGIN SELECT RAISE(IGNORE); END`);
+    const legacy = { version: 1, completedAt: now, result: { data: 'legacy' } };
+    const file = path.join(dir, 'legacy.json');
+    await writeFile(file, JSON.stringify(legacy));
+    let calls = 0;
+    await assert.rejects(cache('legacy', () => { calls++; }), /import could not be verified/);
+    assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), legacy);
+    assert.equal(db.prepare('SELECT 1 FROM cache_entries WHERE cache_key = ?').get('legacy'), undefined);
+    assert.equal(calls, 0);
+  } finally { db.close(); }
+});
+
 test('persists request URLs in SQLite, redacts credentials and prunes completed JSON after 30 days', async (t) => {
   const dir = await directory(t);
   let now = Date.parse('2026-03-29T00:00:00Z');

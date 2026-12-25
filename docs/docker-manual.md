@@ -125,6 +125,14 @@ check("/data");
 
 Kontrollér også, at de forventede databaser og cachemapper findes, og afprøv appen med testvolumenet, før backupen betragtes som brugbar. En tom backup kan ellers bestå integritetskontrollen. Bevar testvolumenets navn, til resultatet er verificeret. Start derefter den oprindelige service igen med `docker compose start weather`. Gendannelse i produktion kræver et bevidst skift til det nye volumen og kontrol af ejerskab for UID/GID 1000; overskriv ikke originale data. Opbevar backup på et separat medie med tilstrækkelig plads.
 
+Ved opgradering fra JSON-baserede DMI-/indsamlingscaches til SQLite må en
+ældre image ikke blot genstartes på det opgraderede volumen: den kan overse
+nyere cacheposter og leverandørfrister. Bevar både backup og aktuelle data,
+og gennemfør kun rollback eller fornyet opgradering efter en manuel,
+databevidst afstemning. Modstridende JSON- og SQLite-poster blokerer kaldet,
+indtil de er undersøgt. Cacheposter med aktive frister og afbrudte eller
+ugyldige tilstande slettes ikke af den almindelige cacheoprydning.
+
 `docker compose down -v` sletter Compose-volumenet og dermed de gemte data: brug ikke kommandoen uden udtrykkelig accept og en verificeret backup.
 
 Kommandoen `npm run backfill:dmi` er ikke installeret i produktionscontaineren. Bagudindlæsning kræver en kildekopi med adgang til den ønskede database; se projektets README før brug. Undgå samtidig almindelig indsamling, hvis DMI-forespørgslerne skal køre sekventielt.

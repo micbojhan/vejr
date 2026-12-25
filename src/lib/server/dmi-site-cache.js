@@ -2,11 +2,33 @@ import { mkdir, open, readFile, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
+import { isDeepStrictEqual } from 'node:util';
 import { collectArchiveTimestamps, isWeatherArchiveOnly } from './raw-weather-fetch.js';
 
 const interval = 600_000;
 const retention = 30 * 24 * 60 * 60_000;
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function validateRecord(record) {
+  if (record?.version === 1 && record.inProgress === true) {
+    throw new Error('DMI cache has an interrupted attempt with unknown deadlines; administrator review is required');
+  }
+  if (!record || record.version !== 1 || !Number.isFinite(record.completedAt) ||
+      (record.notBefore !== undefined && !Number.isFinite(record.notBefore)) ||
+      (record.cacheInterval !== undefined && (!Number.isFinite(record.cacheInterval) || record.cacheInterval < 0)) ||
+      (record.throttleCount !== undefined && (!Number.isSafeInteger(record.throttleCount) || record.throttleCount < 1)) ||
+      !record.result || typeof record.result !== 'object' ||
+      !('data' in record.result || typeof record.result.error === 'string') ||
+      (record.result.throttled !== undefined && typeof record.result.throttled !== 'boolean') ||
+      (record.result.httpStatus !== undefined && ![429, 503].includes(record.result.httpStatus)) ||
+      (record.result.throttled === true && typeof record.result.error !== 'string')) {
+    throw new Error('DMI cache is invalid; refusing an upstream request');
+  }
+}
+
+function retryAt(record) {
+  return Math.max(record.completedAt + (record.cacheInterval ?? interval), record.notBefore ?? 0);
+}
 
 function safeRequestUrl(value) {
   if (value === undefined) return null;
@@ -92,9 +114,20 @@ export function createDmiSiteCache({ directory = path.resolve('.env.dmi-site-cac
             key, Number.isFinite(record.completedAt) ? record.completedAt : now(),
             requestUrl ?? null, JSON.stringify(record)
           );
-          db.prepare(`DELETE FROM cache_entries WHERE updated_at < ?
-            AND json_valid(record_json) AND json_extract(record_json, '$.inProgress') IS NOT 1`)
-            .run(now() - retention);
+          const currentTime = now();
+          const candidates = db.prepare(`SELECT cache_key, record_json FROM cache_entries
+            WHERE updated_at < ? AND cache_key != ?`).all(currentTime - retention, key);
+          const remove = db.prepare('DELETE FROM cache_entries WHERE cache_key = ?');
+          for (const candidate of candidates) {
+            let previous;
+            try {
+              previous = JSON.parse(candidate.record_json);
+              validateRecord(previous);
+            } catch {
+              continue;
+            }
+            if (retryAt(previous) <= currentTime) remove.run(candidate.cache_key);
+          }
           db.prepare('DELETE FROM cache_request_urls WHERE requested_at < ?').run(now() - retention);
           db.exec('COMMIT');
         } catch (error) {
@@ -104,18 +137,32 @@ export function createDmiSiteCache({ directory = path.resolve('.env.dmi-site-cac
       }
 
       let entry = db.prepare('SELECT request_url, record_json FROM cache_entries WHERE cache_key = ?').get(key);
-      if (!entry) {
-        let legacyRecord;
-        try {
-          legacyRecord = JSON.parse(await readFile(legacyFile, 'utf8'));
-        } catch (error) {
-          if (error.code !== 'ENOENT') throw new Error('DMI cache is unreadable; refusing an upstream request', { cause: error });
-        }
-        if (legacyRecord !== undefined) {
+      let legacyRecord;
+      try {
+        legacyRecord = JSON.parse(await readFile(legacyFile, 'utf8'));
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw new Error('DMI cache is unreadable; refusing an upstream request', { cause: error });
+      }
+      if (legacyRecord !== undefined) {
+        validateRecord(legacyRecord);
+        if (entry) {
+          let storedRecord;
+          try {
+            storedRecord = JSON.parse(entry.record_json);
+          } catch (error) {
+            throw new Error('DMI cache is unreadable; refusing an upstream request', { cause: error });
+          }
+          if (!isDeepStrictEqual(storedRecord, legacyRecord)) {
+            throw new Error('DMI cache has conflicting legacy and SQLite records; administrator review is required');
+          }
+        } else {
           await write(legacyRecord, null);
-          await rm(legacyFile);
-          entry = { request_url: null, record_json: JSON.stringify(legacyRecord) };
+          entry = db.prepare('SELECT request_url, record_json FROM cache_entries WHERE cache_key = ?').get(key);
+          if (!entry || !isDeepStrictEqual(JSON.parse(entry.record_json), legacyRecord)) {
+            throw new Error('DMI cache import could not be verified; refusing an upstream request');
+          }
         }
+        await rm(legacyFile);
       }
 
       let record;
@@ -125,23 +172,10 @@ export function createDmiSiteCache({ directory = path.resolve('.env.dmi-site-cac
         throw new Error('DMI cache is unreadable; refusing an upstream request', { cause: error });
       }
       if (record !== undefined) {
-        if (record?.version === 1 && record.inProgress === true) {
-          throw new Error('DMI cache has an interrupted attempt with unknown deadlines; administrator review is required');
-        }
-        if (!record || record.version !== 1 || !Number.isFinite(record.completedAt) ||
-            (record.notBefore !== undefined && !Number.isFinite(record.notBefore)) ||
-            (record.cacheInterval !== undefined && (!Number.isFinite(record.cacheInterval) || record.cacheInterval < 0)) ||
-            (record.throttleCount !== undefined && (!Number.isSafeInteger(record.throttleCount) || record.throttleCount < 1)) ||
-            !record.result || typeof record.result !== 'object' ||
-        !('data' in record.result || typeof record.result.error === 'string') ||
-        (record.result.throttled !== undefined && typeof record.result.throttled !== 'boolean') ||
-        (record.result.httpStatus !== undefined && ![429, 503].includes(record.result.httpStatus)) ||
-        (record.result.throttled === true && typeof record.result.error !== 'string')) {
-          throw new Error('DMI cache is invalid; refusing an upstream request');
-        }
-        const retryAt = Math.max(record.completedAt + (record.cacheInterval ?? interval), record.notBefore ?? 0);
-        if (now() < retryAt) {
-          return retryOptions ? { ...record.result, retryAt, throttleCount: record.throttleCount ?? 0 } : record.result;
+        validateRecord(record);
+        const deadline = retryAt(record);
+        if (now() < deadline) {
+          return retryOptions ? { ...record.result, retryAt: deadline, throttleCount: record.throttleCount ?? 0 } : record.result;
         }
       }
 
@@ -187,8 +221,7 @@ export function createDmiSiteCache({ directory = path.resolve('.env.dmi-site-cac
       }
       await write(record, requestUrl);
       if (retryOptions) {
-        const retryAt = Math.max(completedAt + (record.cacheInterval ?? interval), record.notBefore ?? 0);
-        return { ...result, retryAt, throttleCount: record.throttleCount ?? 0 };
+        return { ...result, retryAt: retryAt(record), throttleCount: record.throttleCount ?? 0 };
       }
       return result;
     } finally {
