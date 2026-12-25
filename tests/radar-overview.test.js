@@ -32,6 +32,7 @@ test('henter og deler RainViewer-tidslinjen og bevarer seneste tidspunkt', async
   const [first, second] = await Promise.all([fetchTimeline(), fetchTimeline()]);
   assert.deepEqual(first, second);
   assert.deepEqual(first.frames, [frames[0], frames[2], frames[4]]);
+  assert.equal(first.retrievedAt, new Date(now).toISOString());
   await fetchTimeline();
   assert.equal(calls, 1);
 });
@@ -64,10 +65,12 @@ test('genbruger RainViewer-tidslinjen fra SQLite efter genstart indtil den udlø
     }
   });
   const first = createRainviewerClient(fetcher, () => time, { archive });
-  await first();
+  const original = await first();
   const restarted = createRainviewerClient(fetcher, () => time, { archive });
   time += 299_999;
-  assert.deepEqual((await restarted()).frames, [frames[0], frames[2], frames[4]]);
+  const cached = await restarted();
+  assert.deepEqual(cached.frames, [frames[0], frames[2], frames[4]]);
+  assert.equal(cached.retrievedAt, original.retrievedAt);
   assert.equal(calls, 1);
   time++;
   await restarted();
@@ -208,11 +211,13 @@ test('cacher og genvaliderer MET Norways GIF efter udløb', async (t) => {
   const [first, second] = await Promise.all([fetchRadar(), fetchRadar()]);
   assert.deepEqual(first.image, image);
   assert.deepEqual(first, second);
+  assert.equal(first.retrievedAt, new Date(now).toISOString());
   await fetchRadar();
   assert.equal(calls, 1);
   time += 5 * 60 * 1000;
   const revalidated = await fetchRadar();
   assert.deepEqual(revalidated.image, image);
+  assert.equal(revalidated.retrievedAt, first.retrievedAt);
   assert.equal(calls, 2);
 });
 

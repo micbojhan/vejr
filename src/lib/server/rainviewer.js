@@ -41,7 +41,7 @@ export function createRainviewerClient(fetchImpl = fetch, now = () => Date.now()
             throw new Error('RainViewers arkiverede hentetidspunkt er ugyldigt');
           }
           if (now() - fetchedAt < cacheDuration) {
-            const result = parseTimeline(JSON.parse(snapshot.payloadJson), now());
+            const result = { ...parseTimeline(JSON.parse(snapshot.payloadJson), now()), retrievedAt: snapshot.fetchedAt };
             cached = result;
             cachedAt = fetchedAt;
             return result;
@@ -54,7 +54,12 @@ export function createRainviewerClient(fetchImpl = fetch, now = () => Date.now()
       });
       if (!response.ok) throw new Error(`RainViewer svarede med HTTP ${response.status}`);
       const data = await response.json();
-      const result = parseTimeline(data, now());
+      const sourceTime = response.headers.get('x-weather-source-fetched-at');
+      const result = {
+        ...parseTimeline(data, now()),
+        retrievedAt: sourceTime && Number.isFinite(Date.parse(sourceTime)) ? sourceTime
+          : archiveOnly ? null : new Date(now()).toISOString()
+      };
       if (!archiveOnly) {
         cached = result;
         cachedAt = now();

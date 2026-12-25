@@ -1,3 +1,9 @@
+<script module>
+  export function preservesFramesAfterFailedRefresh(previousFrames, loadedFrames) {
+    return previousFrames.length > 0 && loadedFrames.length === 0;
+  }
+</script>
+
 <script>
   import { onMount } from 'svelte';
   import { DMI_ANIMATION_INTERVAL_MS, preloadSatelliteFrames } from './satellite-player.js';
@@ -27,7 +33,8 @@
   $effect(() => {
     onTimelineChange?.({
       times: frames.map((item) => item.time), index, playing, loading: loading || frameError,
-      source: alt, dataRetrievedAt: null, select: selectTimelineIndex, toggle, refresh: loadFrames
+      source: alt, dataRetrievedAt: Number.isSafeInteger(frame?.time) ? frame.time : null,
+      select: selectTimelineIndex, toggle, refresh: loadFrames
     });
   });
 
@@ -100,6 +107,9 @@
         }
       });
       if (destroyed || request.signal.aborted) return;
+      if (preservesFramesAfterFailedRefresh(frames, loaded.loaded)) {
+        throw new Error('DMI-billederne kunne ikke opdateres');
+      }
       images = loaded.loaded.map((item) => item.image);
       frames = loaded.loaded.map((item) => item.frame);
       failed = loaded.failed;
@@ -153,7 +163,7 @@
     <output for={`${type}-image-time`}>{displayTime(frame.time)}</output>
   </div>{/if}
   {#if loading}<p class="note" role="status">Opdaterer DMI-billeder …</p>{/if}
-  {#if !onTimelineChange}<p class="note">Datahentning: ukendt.</p>{/if}
+  {#if !onTimelineChange}<p class="note">Billeddata hentet: {Number.isSafeInteger(frame.time) ? displayTime(frame.time) : 'ukendt'}.</p>{/if}
   {#if frameError}<p class="notice" role="status">Billedet kunne ikke vises.</p>{/if}
 {:else if loading}
   <p class="note" role="status">Henter arkiverede DMI-billeder …</p>
@@ -162,7 +172,7 @@
 {/if}
 {#if error}<p class="notice" role="status">DMI-billedet kunne ikke {frame ? 'opdateres; tidligere billeder vises stadig' : 'hentes fra det lokale arkiv'}: {error}.</p>{/if}
 {#if failed}<p class="notice" role="status">{failed} kortbillede(r) kunne ikke indlæses og er udeladt.</p>{/if}
-{#if !onTimelineChange && !frame}<p class="note">Datahentning: ukendt.</p>{/if}
+{#if !onTimelineChange && !frame}<p class="note">Billeddata hentet: ukendt.</p>{/if}
 
 <style>
   .weather-image { display: block; width: 100%; max-height: 420px; object-fit: contain; background: #edf4f7; margin: .5rem 0; }
