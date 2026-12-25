@@ -43,7 +43,8 @@ function parseRadarFrames(xml, now) {
 
   const result = { observations: [], forecast: [], errors: [] };
   try {
-    const observed = times(extents('prectype')).filter((item) => item.value <= now);
+    const observed = times(extents('prectype'))
+      .filter((item) => item.value <= now && now - item.value <= frameRetention);
     const latest = observed.at(-1);
     if (!latest || now - latest.value > maxSourceAge) {
       throw new Error('DMI mangler et aktuelt observationstidspunkt for radarkortet');

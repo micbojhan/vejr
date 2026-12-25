@@ -1,7 +1,8 @@
 import { json } from '@sveltejs/kit';
 import { dmiMapImageStore, getDmiMapImageContentType } from '../../../../../lib/server/dmi-map-images.js';
 
-const kinds = new Set(['satellite', 'pressure', 'climate', 'radar']);
+const kinds = new Set(['satellite', 'pressure', 'climate', 'radar', 'base-osm', 'base-states']);
+const frameKinds = new Set(['satellite', 'pressure', 'radar']);
 
 function missing() {
   return new Response('DMI-kortbilledet er ikke arkiveret.', {
@@ -25,7 +26,7 @@ export async function GET({ params }) {
   if (!kinds.has(type)) return new Response('Ukendt DMI-korttype.', { status: 404 });
   try {
     if (key === 'frames') {
-      if (type === 'climate') return new Response('Daglige klimakort har ikke en billedtidslinje.', { status: 404 });
+      if (!frameKinds.has(type)) return new Response('Denne korttype har ikke en billedtidslinje.', { status: 404 });
       return json({ frames: await dmiMapImageStore.listRecent(type) }, {
         headers: { 'Cache-Control': 'no-store' }
       });
@@ -35,7 +36,7 @@ export async function GET({ params }) {
       return latest ? imageResponse(latest.image) : missing();
     }
     const frame = /^frame-(\d{1,15})$/.exec(key);
-    if (frame && type !== 'climate') {
+    if (frame && frameKinds.has(type)) {
       const id = Number(frame[1]);
       if (!Number.isSafeInteger(id)) return new Response('Ugyldigt billed-id.', { status: 400 });
       const image = await dmiMapImageStore.get(id, type);

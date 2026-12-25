@@ -78,7 +78,15 @@ function identity(input, strict = false) {
     return undefined;
   }
 
-  if (hostname === 'api.met.no') {
+  if (hostname === 'weather-broker-cdn.api.bbci.co.uk') {
+    const match = /^\/en\/forecast\/aggregated\/(\d+)$/.exec(pathname);
+    if (!match || params.size) return undefined;
+    source = 'bbc';
+    resource = 'forecast';
+    cityRequired = true;
+    city = knownCities.find((item) => item.bbcId === match[1])?.id;
+    if (!city) return undefined;
+  } else if (hostname === 'api.met.no') {
     const match = /^\/weatherapi\/(locationforecast|subseasonal)\/(?:2\.0|1\.0)\/complete$/.exec(pathname);
     if (!match) return undefined;
     source = 'met';

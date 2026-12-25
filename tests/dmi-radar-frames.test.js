@@ -93,6 +93,27 @@ test('retrieves all advertised observation and forecast times beyond 90 minutes'
   assert.equal(requests.length, 7);
 });
 
+test('does not request radar observations older than 24 hours', async () => {
+  const now = Date.parse('2026-12-24T20:00:00Z');
+  const observations = [now - 25 * 60 * 60_000, now - 24 * 60 * 60_000, now];
+  const requests = [];
+  const collect = createDmiRadarFrameCollector({
+    now: () => now,
+    store: {
+      cleanup: async () => {}, has: async () => false, hasForecast: async () => true,
+      save: async () => ({ saved: true })
+    },
+    getCapabilities: async () => ({ xml: capabilities(now, observations, [now + 5 * 60_000]) }),
+    wait: async () => {},
+    fetchImpl: async (url) => {
+      requests.push(Date.parse(new URL(url).searchParams.get('TIME')));
+      return new Response(png(), { headers: { 'Content-Type': 'image/png' } });
+    }
+  });
+  assert.deepEqual(await collect(), { saved: 2, attempts: 2 });
+  assert.deepEqual(requests, [now, now - 24 * 60 * 60_000]);
+});
+
 test('shutdown saves the active radar frame and starts no further requests', async (t) => {
   const dir = await directory(t);
   const now = Date.parse('2026-12-19T13:00:00Z');

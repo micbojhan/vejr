@@ -63,7 +63,7 @@ function fixtures() {
   };
   for (const [method, source] of [
     ['fetchIconForecast', 'icon'], ['fetchMetModel', 'met-model'], ['fetchDmiForecast', 'dmi-model'],
-    ['fetchKnmiForecast', 'knmi'], ['fetchUkmoForecast', 'ukmo']
+    ['fetchKnmiForecast', 'knmi'], ['fetchUkmoForecast', 'ukmo'], ['fetchBbcForecast', 'bbc']
   ]) {
     clients[method] = async (place) => {
       calls.push([source, place.id]);
@@ -211,6 +211,18 @@ test('saves the full MET forecast rather than only the plotted points', async ()
   assert.deepEqual(met.points, complete);
 });
 
+test('preserves archived BBC points but reports a failed refresh as a failed job', async () => {
+  const fixture = fixtures();
+  fixture.options.places = [cities.aarhus];
+  fixture.clients.fetchBbcForecast = async () => ({ ...forecast, staleError: 'BBC svarede med HTTP 503' });
+  const records = [];
+  fixture.options.status = { record: async (...entry) => records.push(entry) };
+  await createWeatherCollector(fixture.options).runOnce();
+  assert.ok(fixture.saved.some((entry) => entry.forecasts?.[0]?.source === 'bbc'));
+  assert.equal(records.find(([key]) => key === 'collector-aarhus-bbc')[1], false);
+  assert.ok(fixture.errors.some(([message]) => message.includes('HTTP 503')));
+});
+
 test('collects global sources for Hurghada without DMI or Nordic-only jobs', async () => {
   const fixture = fixtures();
   fixture.options.places = [cities.hurghada];
@@ -231,12 +243,12 @@ test('collects global sources for Hurghada without DMI or Nordic-only jobs', asy
   };
   await createWeatherCollector(fixture.options).runOnce();
   assert.deepEqual(fixture.calls.map(([name]) => name).sort(),
-    ['met', 'yr', 'met-long', 'additional', 'additional-global', 'icon', 'ukmo'].sort());
+    ['met', 'yr', 'met-long', 'additional', 'additional-global', 'icon', 'ukmo', 'bbc'].sort());
   assert.deepEqual(additional, [['hurghada', { dmi: false, yr: true }]]);
   assert.deepEqual(globals, [{ dmi: false, yr: true }]);
   assert.equal(archivedMaps, 0);
   assert.deepEqual(fixture.saved.map(({ city, forecasts }) => [city, forecasts[0].source]).sort(),
-    [['hurghada', 'met'], ['hurghada', 'yr'], ['hurghada', 'icon'], ['hurghada', 'ukmo']].sort());
+    [['hurghada', 'met'], ['hurghada', 'yr'], ['hurghada', 'icon'], ['hurghada', 'ukmo'], ['hurghada', 'bbc']].sort());
   assert.deepEqual(fixture.errors, []);
   fixture.options.places = [cities.aarhus, cities.hurghada];
   fixture.options.mapEnabled = false;
@@ -257,7 +269,7 @@ test('mixed Danish and Hurghada collection keeps Danish DMI feeds only for Danis
     ['hurghada', { dmi: false, yr: true }]
   ]);
   assert.deepEqual(globals, [{ dmi: true, yr: true }]);
-  for (const name of ['met', 'yr', 'met-long']) {
+  for (const name of ['met', 'yr', 'met-long', 'bbc']) {
     assert.deepEqual(fixture.calls.filter(([job]) => job === name).map(([, id]) => id).sort(), ['aarhus', 'hurghada']);
   }
   for (const name of ['dmi', 'dmi-model', 'climate', 'climate-details', 'met-model', 'knmi']) {
@@ -467,9 +479,9 @@ test('repeats image collection independently while the regular provider round is
   const mainCycle = timers[0].callback();
   try {
     await started;
-    assert.equal(imageCollections, 3);
+    assert.equal(imageCollections, 5);
     await timers[1].callback();
-    assert.equal(imageCollections, 6);
+    assert.equal(imageCollections, 10);
   } finally {
     releaseMain();
     await mainCycle;
@@ -491,7 +503,7 @@ test('a cached legacy image group does not suppress independent current-image jo
   fixture.options.mapClient = { area: async () => {}, capabilities: async () => {}, forecast: async () => {} };
   fixture.options.nextMapLocation = async () => newDmiMapIds[0];
   await createWeatherCollector(fixture.options).runOnce();
-  assert.deepEqual(kinds, ['pressure', 'radar', 'satellite']);
+  assert.deepEqual(kinds, ['pressure', 'radar', 'satellite', 'base-osm', 'base-states']);
   assert.deepEqual(fixture.errors, []);
 });
 
@@ -757,7 +769,7 @@ test('limits independent image jobs to two workers', async () => {
   await collector.runOnce();
   assert.equal(maximum, 2);
   assert.equal(active, 0);
-  assert.equal(calls, 26);
+  assert.equal(calls, 28);
 });
 
 test('rotates all new map locations across restarts, caches each resource and archives only actual responses', async (t) => {
@@ -868,7 +880,7 @@ test('logs unavailable map services, continues other resources and spreads map r
     wait: async (ms) => waits.push(ms), random: () => 0.5
   }).runOnce();
   assert.equal(collected.length, dmiMapAreas.length + 20);
-  assert.equal(waits.filter((delay) => delay === 10_000).length, 59);
+  assert.equal(waits.filter((delay) => delay === 10_000).length, 61);
   assert.ok(fixture.errors.some(([message]) => message.includes('HTTP 503')));
   assert.ok(fixture.errors.some(([message]) => message.includes('XML unavailable')));
   assert.ok(fixture.errors.some(([message]) => message.includes('forecast offline')));

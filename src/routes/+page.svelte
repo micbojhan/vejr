@@ -42,6 +42,9 @@
   let europeanForecasts = $state(null);
   let europeanError = $state(null);
   let europeanLoading = $state(true);
+  let bbcForecast = $state(null);
+  let bbcError = $state(null);
+  let bbcLoading = $state(true);
   let climate = $state(null);
   let climateError = $state(null);
   let climateLoading = $state(true);
@@ -60,14 +63,14 @@
   }
   let historyErrors = $derived([
     weather?.historyError, yrSite?.historyError, dmiSite?.historyError, iconForecast?.historyError,
-    metModel?.historyError, dmiModel?.historyError, europeanForecasts?.historyError, climate?.historyError
+    metModel?.historyError, dmiModel?.historyError, europeanForecasts?.historyError, bbcForecast?.historyError, climate?.historyError
   ].filter(Boolean));
   let forecastSources = $derived.by(() => {
     const fetched = {
       yr: yrSite?.forecast?.retrievedAt, dmi: dmiSite?.forecast?.retrievedAt,
       'met-model': metModel?.retrievedAt, icon: iconForecast?.retrievedAt,
       'dmi-model': dmiModel?.retrievedAt, knmi: europeanForecasts?.knmi?.data?.retrievedAt,
-      ukmo: europeanForecasts?.ukmo?.data?.retrievedAt
+      ukmo: europeanForecasts?.ukmo?.data?.retrievedAt, bbc: bbcForecast?.retrievedAt
     };
     return createForecastSources({
       yrForecast: yrSite?.forecast?.data?.points,
@@ -77,7 +80,8 @@
       dmiForecast: dmiSite?.forecast?.data?.points,
       dmiModelForecast: dmiModel?.points,
       knmiForecast: europeanForecasts?.knmi?.data?.points,
-      ukmoForecast: europeanForecasts?.ukmo?.data?.points
+      ukmoForecast: europeanForecasts?.ukmo?.data?.points,
+      bbcForecast: bbcForecast?.points
     }).map((source) => ({
       ...source, points: source.points.map((point) => ({ ...point, retrievedAt: fetched[source.id] }))
     }));
@@ -90,7 +94,7 @@
     { id: 'ukmo', label: 'Met Office', data: europeanForecasts?.ukmo?.data }
   ].filter((source) => source.data?.daily?.length || source.data?.dailyError));
   let forecastLoading = $derived((!weather && !error) || yrLoading || dmiLoading || iconLoading ||
-    dmiModelLoading || metModelLoading || europeanLoading);
+    dmiModelLoading || metModelLoading || europeanLoading || bbcLoading);
   let forecastErrors = $derived([
     (error || weather?.forecastError) && `MET Norway: ${error || weather.forecastError}`,
     (yrError || yrSite?.forecast?.error) && `Yr: ${yrError || yrSite.forecast.error}`,
@@ -100,7 +104,8 @@
     dmiModelError && `DMI HARMONIE: ${dmiModelError}`,
     europeanError && `Europæiske modeller: ${europeanError}`,
     europeanForecasts?.knmi?.error && `KNMI: ${europeanForecasts.knmi.error}`,
-    europeanForecasts?.ukmo?.error && `Met Office: ${europeanForecasts.ukmo.error}`
+    europeanForecasts?.ukmo?.error && `Met Office: ${europeanForecasts.ukmo.error}`,
+    (bbcError || bbcForecast?.staleError) && `BBC Weather: ${bbcError || bbcForecast.staleError}`
   ].filter(Boolean));
   let failedMaps = $state([]);
   let hasDmiCoverage = $derived(city.coverage?.dmi !== false);
@@ -248,6 +253,19 @@
       }
     }
 
+    async function loadBbcForecast() {
+      try {
+        const response = await fetch(`/api/bbc-forecast?city=${encodeURIComponent(city.id)}`);
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
+        bbcForecast = result;
+      } catch (cause) {
+        bbcError = cause instanceof Error ? cause.message : 'Ukendt fejl';
+      } finally {
+        bbcLoading = false;
+      }
+    }
+
     async function loadClimate() {
       try {
         const response = await fetch(`/api/dmi-climate?city=${encodeURIComponent(city.id)}`);
@@ -340,6 +358,8 @@
     else metModelLoading = false;
     if (city.coverage?.knmi !== false || city.coverage?.ukmo !== false) loadEuropeanForecasts();
     else europeanLoading = false;
+    if (city.bbcId) loadBbcForecast();
+    else bbcLoading = false;
     loadHistoricalForecast();
     loadGraphHistory();
     const graphHistoryTimer = setInterval(loadGraphHistory, 15 * 60_000);
@@ -470,8 +490,45 @@
         ukmoError={europeanForecasts?.ukmo?.error}
         {europeanError}
         {europeanLoading}
+        bbcError={bbcError || bbcForecast?.staleError}
+        {bbcLoading}
       />
     </div>
+
+    {#if city.bbcId}
+      <article class="card full">
+        <div class="card-header"><h2>BBC Weather – {city.name}</h2><small>Byprognose</small></div>
+        <div class="card-body">
+          {#if bbcError}
+            <p class="error" role="status">{bbcError}</p>
+          {:else if bbcLoading}
+            <p role="status">Henter BBC Weather...</p>
+          {:else if bbcForecast?.points?.length}
+            {#if bbcForecast.staleError}
+              <p class="error" role="status">Viser gemt BBC-prognose fra {formatPeriod(bbcForecast.retrievedAt)}. Ny hentning fejlede: {bbcForecast.staleError}</p>
+            {/if}
+            <p>Tilgængelige prognosetidspunkter i lokal tid. Nedbørsrisiko er ikke en nedbørsmængde.</p>
+            <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions Enable keyboard scrolling in the forecast region. -->
+            <div class="forecast" role="region" aria-label="BBC Weather prognose" tabindex="0" onkeydown={scrollHourlyForecast}>
+              {#each bbcForecast.points.filter((point) => Date.parse(point.time) >= Math.floor(Date.now() / 3600000) * 3600000) as point (point.time)}
+                <article class="forecast-item">
+                  <time datetime={point.time}>{formatPeriod(point.time)}</time>
+                  <strong>{formatNumber(point.temperature, 0)} °C</strong>
+                  <span>Føles som {formatNumber(point.apparentTemperature, 0)} °C</span>
+                  <span>Vind {formatNumber(point.windSpeed)} m/s</span>
+                  <span>Vindstød {formatNumber(point.windGust)} m/s</span>
+                  <span>Luftfugtighed {formatNumber(point.humidity, 0)} %</span>
+                  <span>Nedbørsrisiko {formatNumber(point.precipitationProbability, 0)} %</span>
+                </article>
+              {/each}
+            </div>
+            <p>Kilde: <a href={`https://www.bbc.com/weather/${city.bbcId}`}>BBC Weather</a>.</p>
+          {:else}
+            <p role="status">Ingen BBC-prognose er tilgængelig.</p>
+          {/if}
+        </div>
+      </article>
+    {/if}
 
     <article class="card full">
       <div class="card-header"><h2>21-dages prognose</h2><small>MET Norway</small></div>

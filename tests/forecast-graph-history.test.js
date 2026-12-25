@@ -72,7 +72,7 @@ test('reads per-source historical forecasts, preserving gaps, fields and strict 
   assert.equal(values.icon, null);
   assert.equal(values.knmi, null);
   assert.equal(result.metrics.length, 7);
-  assert.equal(result.sources.length, 8);
+  assert.equal(result.sources.length, 9);
   const current = result.points.at(-1);
   assert.equal(current.time, '2026-01-02T02:00:00.000Z');
   assert.equal(current.values.yr.metrics.temperature, 77);

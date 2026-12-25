@@ -13,6 +13,8 @@
   let images = [];
   let index = $state(0);
   let zoomIndex = $state(0);
+  let background = $state('none');
+  let backgroundError = $state(false);
   let playing = $state(false);
   let autoplay = true;
   let loading = $state(true);
@@ -144,6 +146,12 @@
     <select id="dmi-wms-layer" value={layer} onchange={(event) => { layer = event.currentTarget.value; loadFrames(); }}>
       {#each dmiWmsLayers as option}<option value={option.id}>{option.label}</option>{/each}
     </select>
+    <label for="dmi-wms-background">Baggrund</label>
+    <select id="dmi-wms-background" value={background} onchange={(event) => { background = event.currentTarget.value; backgroundError = false; }}>
+      <option value="none">Ingen</option>
+      <option value="osm">Kort og grænser</option>
+      <option value="states">Grænser</option>
+    </select>
     <span>Zoom</span>
     <button aria-label="Zoom ud" disabled={zoomIndex === 0} onclick={() => zoomIndex--}>−</button>
     <output aria-label="Zoomniveau">{zoomLevels[zoomIndex]}×</output>
@@ -153,7 +161,13 @@
     <p class="note" aria-label="Antal kortbilleder">Billede {index + 1} af {frames.length}</p>
     <div class="viewport" role="region" aria-label={`DMI-kort med ${city.name} markeret`}>
       <div class="map" style:transform={`scale(${zoomLevels[zoomIndex]})`} style:transform-origin={`${selectedPosition.x}% ${selectedPosition.y}%`}>
-        <img src={frame.url} alt={`DMI ${dmiWmsLayers.find((item) => item.id === layer)?.label}, ${displayTime(frame.time)}`} onerror={() => { stop(); imageError = true; }} />
+        {#if background === 'osm'}
+          <img class="background" src="/api/dmi-map-images/base-osm/latest" alt="" onerror={() => backgroundError = true} />
+        {/if}
+        <img class={{ 'with-background': background === 'osm' && !backgroundError }} src={frame.url} alt={`DMI ${dmiWmsLayers.find((item) => item.id === layer)?.label}, ${displayTime(frame.time)}`} onerror={() => { stop(); imageError = true; }} />
+        {#if background !== 'none'}
+          <img class="boundaries" src="/api/dmi-map-images/base-states/latest" alt="" onerror={() => backgroundError = true} />
+        {/if}
         {#each markers as marker (marker.id)}
           <div class={['marker', { selected: marker.id === city.id }]} style:left={`${marker.position.x}%`} style:top={`${marker.position.y}%`} style:transform={`translate(-50%, -50%) scale(${1 / zoomLevels[zoomIndex]})`} title={marker.name} aria-label={marker.name}>
             {#if marker.id === city.id}<span>{marker.name}</span>{/if}
@@ -179,6 +193,8 @@
   {/if}
   {#if error}<p class="notice" role="status">DMI-kortets tidslinje kunne ikke hentes: {error}.</p>{/if}
   {#if failed}<p class="notice" role="status">{failed} kortbillede(r) kunne ikke indlæses og er udeladt.</p>{/if}
+  {#if backgroundError}<p class="notice" role="status">DMI's baggrundskort er endnu ikke tilgængeligt i det lokale arkiv.</p>{/if}
+  {#if background === 'osm'}<p class="note">Baggrundskort: DMI / <a href="https://www.openstreetmap.org/copyright">OpenStreetMap-bidragsydere</a>. Vejrlaget vises delvist gennemsigtigt.</p>{/if}
   <p class="note">DMI’s kortlag arkiveres i 24 timer. Alle gemte tidspunkter vises i tidsrækkefølge; prognosebilleder viser også modelkørslen. Manglende billeder indsamles gradvist i baggrunden. Kilde: <a href="https://www.dmi.dk/">DMI</a>.</p>
 </div>
 
@@ -189,9 +205,13 @@
   .viewport { width: min(100%, 512px); aspect-ratio: 1; overflow: hidden; background: #edf4f7; margin: .5rem auto; }
   .map { width: 100%; height: 100%; position: relative; }
   .map img { display: block; width: 100%; height: 100%; }
-  .marker { position: absolute; width: 11px; height: 11px; border: 2px solid white; border-radius: 50%; background: #dc2626; }
+  .map img.background, .map img.boundaries { position: absolute; inset: 0; pointer-events: none; }
+  .map img.background { z-index: 0; }
+  .map img.with-background { position: relative; opacity: .75; }
+  .map img.boundaries { z-index: 1; }
+  .marker { position: absolute; z-index: 2; width: 11px; height: 11px; border: 2px solid white; border-radius: 50%; background: #dc2626; }
   .marker span { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); color: #fff; background: #15273d; padding: 1px 4px; border-radius: 3px; white-space: nowrap; font-size: .75rem; }
-  .marker.selected { z-index: 1; }
+  .marker.selected { z-index: 3; }
   .note { color: #b7c8dc; font-size: .85rem; }
   .notice { color: #ffd78c; }
   button, select { padding: .5rem .75rem; border: 1px solid #a9d8ff; border-radius: 6px; background: #15273d; color: #edf5ff; }

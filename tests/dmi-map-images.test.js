@@ -167,6 +167,35 @@ test('collects a newly added image independently of cached pressure results', as
   await assert.rejects(client.collectCurrentMaps(undefined, 'unknown'), /Invalid current map image type/);
 });
 
+test('collects both DMI background layers for the existing map bounds and reuses them for 24 hours', async (t) => {
+  let time = Date.parse('2026-12-24T20:00:00Z');
+  const dir = await directory(t);
+  const store = createDmiMapImageStore({ directory: dir, now: () => time });
+  const requests = [];
+  const client = createDmiMapImageClient({
+    now: () => time, store,
+    cache: createDmiSiteCache({ directory: dir, now: () => time }),
+    wait: async () => {},
+    fetchImpl: async (value) => {
+      requests.push(new URL(value));
+      return new Response(png(), { headers: { 'Content-Type': 'image/png' } });
+    }
+  });
+  for (const kind of ['base-osm', 'base-states']) {
+    await client.collectCurrentMaps(undefined, kind);
+    await client.collectCurrentMaps(undefined, kind);
+    assert.ok(await store.latest(kind, 'current'));
+  }
+  assert.equal(requests.length, 2);
+  assert.deepEqual(requests.map((url) => url.searchParams.get('LAYERS')), ['osm_dmidk', 'states_dmidk']);
+  assert.ok(requests.every((url) => url.pathname === '/mapcache/' &&
+    url.searchParams.get('BBOX') === '-300000,-4050000,400000,-3350000' &&
+    url.searchParams.get('SRS') === 'EPSG:3575'));
+  time += 24 * 60 * 60_000 + 1;
+  await client.collectCurrentMaps(undefined, 'base-osm');
+  assert.equal(requests.length, 3);
+});
+
 test('a missing daily product is retried only after the persistent six-hour cooldown', async (t) => {
   const dir = await directory(t);
   let now = Date.parse('2026-12-19T13:00:00Z');

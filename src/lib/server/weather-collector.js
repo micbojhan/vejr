@@ -2,6 +2,7 @@ import path from 'node:path';
 import { cities } from '../cities.js';
 import { stations } from '../stations.js';
 import { collectAdditionalCityFeeds, collectAdditionalGlobalFeeds } from './additional-weather-feeds.js';
+import { fetchBbcForecast } from './bbc-forecast.js';
 import { collectionStatus } from './collection-status.js';
 import { createDmiSiteCache } from './dmi-site-cache.js';
 import { getDiskRetention } from './disk-retention.js';
@@ -40,7 +41,7 @@ export function createWeatherCollector({
   status = cache ? undefined : collectionStatus,
   clients = {
     collectAdditionalCityFeeds, collectAdditionalGlobalFeeds, collectDmiClimateDetails, collectDmiStationMetadata,
-    getDmiClimate, getDmiSite, getYrSite, fetchDmiForecast, fetchKnmiForecast,
+    getDmiClimate, getDmiSite, getYrSite, fetchBbcForecast, fetchDmiForecast, fetchKnmiForecast,
     fetchUkmoForecast, fetchIconForecast, fetchMetModel, fetchDmiObservations,
     fetchLongForecast: (city) => fetchLongForecast(undefined, city),
     collectDmiMapImage, collectDmiClimateMaps,
@@ -184,6 +185,11 @@ export function createWeatherCollector({
     ['dmi-model', async (city) => saveForecast(city, 'dmi-model', await clients.fetchDmiForecast(city))],
     ['knmi', async (city) => saveForecast(city, 'knmi', await clients.fetchKnmiForecast(city))],
     ['ukmo', async (city) => saveForecast(city, 'ukmo', await clients.fetchUkmoForecast(city))],
+    ['bbc', async (city) => {
+      const forecast = await clients.fetchBbcForecast(city);
+      await saveForecast(city, 'bbc', forecast);
+      if (forecast.staleError) throw new Error(`BBC-prognosen er fra arkivet: ${forecast.staleError}`);
+    }],
     ['climate', collectClimate],
     ['climate-details', async (city) => { await clients.collectDmiClimateDetails(city.id, () => stopped); }],
     ['additional', async (city) => {
@@ -202,6 +208,7 @@ export function createWeatherCollector({
     if (name === 'met-model' && coverage.metNordic === false) return false;
     if (name === 'knmi' && coverage.knmi === false) return false;
     if (name === 'ukmo' && coverage.ukmo === false) return false;
+    if (name === 'bbc' && !city.bbcId) return false;
     return true;
   }
 
@@ -248,7 +255,7 @@ export function createWeatherCollector({
           return false;
         }
         const scheduled = [];
-        for (const kind of ['pressure', 'radar', 'satellite']) {
+        for (const kind of ['pressure', 'radar', 'satellite', 'base-osm', 'base-states']) {
           scheduled.push([`collector-dmi-map-${kind}`,
             (policy) => clients.collectDmiMapImage(policy, shouldStop, kind)]);
         }

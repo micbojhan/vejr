@@ -287,6 +287,7 @@
       </details>
     {/if}
     <p class="note">Kommuneværdier: <a href="https://www.dmi.dk/friedata/dokumentation/climate-data">DMI klimadata</a>. Prognoser: <a href="https://www.yr.no/">Yr</a>, <a href="https://api.met.no/">MET Norway</a>, <a href="https://www.dmi.dk/">DMI</a>, DWD, <a href="https://www.knmi.nl/">KNMI</a> og <a href="https://www.metoffice.gov.uk/">Met Office</a>; modeller leveres af <a href="https://open-meteo.com/">Open-Meteo</a>. Data er bearbejdet. MET Norway, KNMI og Open-Meteo: <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. Powered by Met Office data: <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>; bearbejdelser baseret på Met Office-data skal deles på samme eller kompatible vilkår.</p>
+    {#if city.bbcId}<p class="note">Prognose fra <a href={`https://www.bbc.com/weather/${city.bbcId}`}>BBC Weather</a>.</p>{/if}
   </div>
 </section>
 

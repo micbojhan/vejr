@@ -106,6 +106,9 @@ test('kilderne matcher sammenligningsdiagrammet og udelader tomme kilder', () =>
     { id: 'ukmo', label: 'Met Office', color: '#ff806e', points }
   ]);
   assert.deepEqual(createForecastSources({ metForecast: [], iconForecast: points }).map(({ id }) => id), ['icon']);
+  assert.deepEqual(createForecastSources({ bbcForecast: points }), [
+    { id: 'bbc', label: 'BBC Weather', color: '#ffe2a0', points }
+  ]);
 });
 
 test('valgfri slutning er eksklusiv og standardvinduet er stadig 24 timer', () => {

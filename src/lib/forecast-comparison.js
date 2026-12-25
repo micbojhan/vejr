@@ -16,12 +16,13 @@ export const forecastSourceStyles = {
   dmi: { label: 'DMI', color: '#b294ff' },
   'dmi-model': { label: 'DMI HARMONIE', color: '#e68cff' },
   knmi: { label: 'KNMI HARMONIE', color: '#f0d264' },
-  ukmo: { label: 'Met Office', color: '#ff806e' }
+  ukmo: { label: 'Met Office', color: '#ff806e' },
+  bbc: { label: 'BBC Weather', color: '#ffe2a0' }
 };
 
 export function createForecastSources({
   yrForecast, metForecast, metModelForecast, iconForecast,
-  dmiForecast, dmiModelForecast, knmiForecast, ukmoForecast
+  dmiForecast, dmiModelForecast, knmiForecast, ukmoForecast, bbcForecast
 } = {}) {
   return [
     ...(yrForecast?.length ? [{ id: 'yr', ...forecastSourceStyles.yr, points: yrForecast }] : []),
@@ -31,7 +32,8 @@ export function createForecastSources({
     ...(dmiForecast?.length ? [{ id: 'dmi', ...forecastSourceStyles.dmi, points: dmiForecast }] : []),
     ...(dmiModelForecast?.length ? [{ id: 'dmi-model', ...forecastSourceStyles['dmi-model'], points: dmiModelForecast, duplicateOf: ['dmi'] }] : []),
     ...(knmiForecast?.length ? [{ id: 'knmi', ...forecastSourceStyles.knmi, points: knmiForecast }] : []),
-    ...(ukmoForecast?.length ? [{ id: 'ukmo', ...forecastSourceStyles.ukmo, points: ukmoForecast }] : [])
+    ...(ukmoForecast?.length ? [{ id: 'ukmo', ...forecastSourceStyles.ukmo, points: ukmoForecast }] : []),
+    ...(bbcForecast?.length ? [{ id: 'bbc', ...forecastSourceStyles.bbc, points: bbcForecast }] : [])
   ];
 }
 

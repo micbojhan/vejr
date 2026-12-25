@@ -16,8 +16,15 @@ const currentMaps = Object.freeze({
   radar: `${dmiOrigin}/dmidk_byvejrWS/rest/image/gif/Radar/`,
   satellite: `${dmiOrigin}/dmidk_byvejrWS/rest/image/png/polarsat`
 });
+const backgroundMaps = Object.freeze(Object.fromEntries(
+  ['osm', 'states'].map((layer) => [`base-${layer}`, `${dmiOrigin}/mapcache/?${new URLSearchParams({
+    REQUEST: 'GetMap', SERVICE: 'WMS', VERSION: '1.1.1', FORMAT: 'image/png', STYLES: '',
+    TRANSPARENT: 'TRUE', LAYERS: `${layer}_dmidk`, WIDTH: '512', HEIGHT: '512',
+    SRS: 'EPSG:3575', BBOX: '-300000,-4050000,400000,-3350000'
+  })}`])
+));
 const climateIds = new Set(climateMapIds);
-const validKinds = new Set(['satellite', 'pressure', 'climate', 'radar']);
+const validKinds = new Set(['satellite', 'pressure', 'climate', 'radar', ...Object.keys(backgroundMaps)]);
 
 function validateKey(kind, key) {
   if (!validKinds.has(kind)) throw new TypeError('Invalid map image type');
@@ -237,15 +244,18 @@ export function createDmiMapImageClient({
   }
 
   async function collectCurrentMaps(shouldStop = () => false, selectedKind) {
-    if (selectedKind !== undefined && !Object.hasOwn(currentMaps, selectedKind)) {
+    if (selectedKind !== undefined && !Object.hasOwn(currentMaps, selectedKind) &&
+        !Object.hasOwn(backgroundMaps, selectedKind)) {
       throw new TypeError('Invalid current map image type');
     }
     await store.cleanup();
     const failures = [];
-    for (const [kind, url] of Object.entries(currentMaps)) {
+    const maps = selectedKind && Object.hasOwn(backgroundMaps, selectedKind) ? backgroundMaps : currentMaps;
+    for (const [kind, url] of Object.entries(maps)) {
       if (selectedKind !== undefined && selectedKind !== kind) continue;
       if (shouldStop()) throw new Error('DMI map collection interrupted by shutdown');
       try {
+        if (Object.hasOwn(backgroundMaps, kind) && await store.has(kind, 'current')) continue;
         const result = await cache(`collector-dmi-image-${kind}`, async (policy) => {
           policy.setMinimumDelay(currentMapInterval);
           policy.setRequestUrl?.(url);

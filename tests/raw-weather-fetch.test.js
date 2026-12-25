@@ -17,6 +17,31 @@ import { fetchRadarTimeline } from '../src/lib/server/rainviewer.js';
 
 const fetchedAt = '2026-12-19T12:34:56.000Z';
 
+test('archives BBC forecast JSON per verified city and replays it without a network request', async () => {
+  const saved = [];
+  let live = true;
+  const archive = {
+    save: async (record) => saved.push(record),
+    latest: async ({ source, resource, city }) => {
+      const record = saved.find((item) => item.source === source && item.resource === resource && item.city === city);
+      return record && { payloadJson: JSON.stringify(record.payload), fetchedAt: record.fetchedAt };
+    }
+  };
+  const wrapped = createArchivedWeatherFetch({
+    archive, archiveOnly: () => !live, now: () => Date.parse(fetchedAt),
+    fetchImpl: async () => Response.json({ forecasts: [{ sample: 1 }] })
+  });
+  const url = 'https://weather-broker-cdn.api.bbci.co.uk/en/forecast/aggregated/2624652';
+  assert.equal((await wrapped(url)).status, 200);
+  assert.deepEqual(saved.map(({ source, resource, city, requestUrl, payload }) =>
+    ({ source, resource, city, requestUrl, payload })), [{
+    source: 'bbc', resource: 'forecast', city: 'aarhus', requestUrl: url, payload: { forecasts: [{ sample: 1 }] }
+  }]);
+  live = false;
+  assert.deepEqual(await (await wrapped(url)).json(), { forecasts: [{ sample: 1 }] });
+  assert.equal((await wrapped('https://weather-broker-cdn.api.bbci.co.uk/en/forecast/aggregated/361291')).status, 503);
+});
+
 test('station metadata archive identities separate observation type and page', async () => {
   const saved = [];
   const wrapped = createArchivedWeatherFetch({
@@ -108,7 +133,8 @@ test('development uses exact latest SQLite archives and never calls the network,
     ['https://opendataapi.dmi.dk/v2/metObs/collections/observation/items?stationId=06072&parameterId=temp_dry&api_key=SECRET', 'dmi-observation', 'observation-06072-temp_dry', null],
     ['https://opendataapi.dmi.dk/v2/climateData/collections/municipalityValue/items?municipalityId=0710&parameterId=mean_temp&timeResolution=day&offset=200', 'dmi-climate', 'municipality-0710-mean_temp-day-offset-200', null],
     ['https://www.dmi.dk/NinJo2DmiDk/ninjo2dmidk?cmd=llj&id=2624652', 'dmi-site', 'forecast', 'aarhus'],
-    ['https://www.yr.no/api/v0/locations/2-2614030/forecast', 'yr', 'forecast', 'silkeborg']
+    ['https://www.yr.no/api/v0/locations/2-2614030/forecast', 'yr', 'forecast', 'silkeborg'],
+    ['https://weather-broker-cdn.api.bbci.co.uk/en/forecast/aggregated/2624652', 'bbc', 'forecast', 'aarhus']
   ];
   for (const [url, source, resource, city] of examples) {
     await archive.save({ source, resource, city, fetchedAt, payload: { version: 1 } });
@@ -125,6 +151,8 @@ test('development uses exact latest SQLite archives and never calls the network,
     examples[4][0].replace('offset=200', 'offset=400'),
     examples[4][0].replace('offset=200', 'offset=bad'),
     'https://www.yr.no/api/v0/locations/2-123/forecast',
+    'https://weather-broker-cdn.api.bbci.co.uk/en/forecast/aggregated/2614030',
+    'https://weather-broker-cdn.api.bbci.co.uk/en/forecast/aggregated/2624652?other=1',
     'https://example.com/weather.json?api_key=SECRET'
   ]) {
     const response = await wrapped(url);
