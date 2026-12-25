@@ -121,14 +121,26 @@ export function createDmiSiteClient({ fetchImpl = (...args) => fetch(...args), c
       return { error: 'DMI cache unavailable; upstream request refused' };
     }
   }
-  return async function getDmiSite(cityId, { forecastOnly = false } = {}) {
+  return async function getDmiSite(cityId, { forecastOnly = false, resource: selected } = {}) {
     if (typeof cityId !== 'string' || !Object.hasOwn(cities, cityId)) throw new Error('Unknown city');
-    const id = cities[cityId].yrId;
-    const forecast = resource(`forecast-${id}`, `${origin}/NinJo2DmiDk/ninjo2dmidk?cmd=llj&id=${id}`, (data) => parseDmiSiteForecast(data, id));
-    if (forecastOnly) {
-      const result = await forecast;
-      return { forecast: verifiedForecast(result) };
+    const choices = ['forecast', 'location', 'warnings', 'sea-observations', 'sea-forecast'];
+    if (selected !== undefined && (!choices.includes(selected) || (forecastOnly && selected !== 'forecast'))) {
+      throw new TypeError('Unknown DMI resource');
     }
+    if (selected?.startsWith('sea-') && cityId !== 'aarhus') throw new TypeError('Sea-level data is available only for Aarhus Harbour');
+    const id = cities[cityId].yrId;
+    if (selected || forecastOnly) {
+      const name = selected ?? 'forecast';
+      if (name === 'forecast') return { forecast: verifiedForecast(await resource(`forecast-${id}`, `${origin}/NinJo2DmiDk/ninjo2dmidk?cmd=llj&id=${id}`, (data) => parseDmiSiteForecast(data, id))) };
+      if (name === 'location') return { location: await resource(`location-${id}`, `${origin}/dmidk_byvejrWS/rest/json/id/${id}`, parseDmiSiteLocation) };
+      if (name === 'warnings') return { warnings: await resource(`warnings-${id}`, `${origin}/dmidk_byvejrWS/rest/texts/varsler/geonameid/${id}`, parseDmiSiteWarnings) };
+      const type = name === 'sea-observations' ? 'obs' : 'fcst';
+      const key = type === 'obs' ? 'observations' : 'forecast';
+      const value = await resource(`sea-${type}-22331`, `${origin}/NinJo2DmiDk/ninjo2dmidk?cmd=odj&stations=22331&datatype=${type}`,
+        (data) => parseDmiSiteSeaLevel(data, type));
+      return { seaLevel: { data: { station: 'Aarhus Harbour', stationId: '22331', unit: 'cm', datum: 'DVR90', [key]: value } } };
+    }
+    const forecast = resource(`forecast-${id}`, `${origin}/NinJo2DmiDk/ninjo2dmidk?cmd=llj&id=${id}`, (data) => parseDmiSiteForecast(data, id));
     const location = resource(`location-${id}`, `${origin}/dmidk_byvejrWS/rest/json/id/${id}`, parseDmiSiteLocation);
     const warnings = resource(`warnings-${id}`, `${origin}/dmidk_byvejrWS/rest/texts/varsler/geonameid/${id}`, parseDmiSiteWarnings);
     const seaLevel = cityId === 'aarhus' ? Promise.all(['obs', 'fcst'].map((type) =>

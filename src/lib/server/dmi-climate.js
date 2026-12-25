@@ -238,12 +238,14 @@ export function createDmiClimateClient({
     }
   }
 
-  async function getDmiClimate(cityId) {
+  async function getDmiClimate(cityId, { resource: selected } = {}) {
+    if (selected !== undefined && !uiParameters.includes(selected)) throw new TypeError('Unknown DMI climate resource');
     if (typeof cityId !== 'string' || !Object.hasOwn(municipalities, cityId)) {
       return { error: 'DMI-klimadata er endnu ikke tilknyttet denne by.' };
     }
     const municipality = municipalities[cityId];
     const municipalityId = municipality.id;
+    if (selected) return { municipality, [selected]: await resource(municipalityId, selected) };
     const [mean_temp, acc_precip, mean_wind_speed] = await Promise.all([
       resource(municipalityId, 'mean_temp'),
       resource(municipalityId, 'acc_precip'),

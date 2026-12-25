@@ -200,14 +200,25 @@ export function createYrSiteClient({
     }
   }
 
-  return async function getYrSite(cityId, { forecastOnly = false } = {}) {
+  return async function getYrSite(cityId, { forecastOnly = false, resource: selected } = {}) {
     if (typeof cityId !== 'string' || !Object.hasOwn(cities, cityId)) throw new Error('Unknown city');
+    if (selected !== undefined && (!['forecast', 'location', 'warnings', 'celestial'].includes(selected) ||
+        (forecastOnly && selected !== 'forecast'))) throw new TypeError('Unknown Yr resource');
     const id = cities[cityId].yrId;
+    if (selected && selected !== 'forecast') {
+      if (selected === 'location') return { location: await resource(id, 'location', '?language=nb', (payload) => parseYrSiteLocation(payload, id)) };
+      if (selected === 'warnings') return { warnings: await resource(id, 'warnings', '/warnings?language=nb', parseYrSiteWarnings) };
+      const celestial = isLiveWeatherContext()
+        ? await resource(id, 'celestial', '/celestialeventsmultipledays', (payload) => parseYrSiteCelestial(payload, cities[cityId].timeZone))
+        : await getArchivedYrCelestial(cityId, cities[cityId].timeZone, archive);
+      return { celestial };
+    }
     const forecastRequest = resource(id, 'forecast', '/forecast', parseYrSiteForecast);
-    const celestialRequest = forecastOnly ? null : isLiveWeatherContext()
+    const onlyForecast = forecastOnly || selected === 'forecast';
+    const celestialRequest = onlyForecast ? null : isLiveWeatherContext()
       ? resource(id, 'celestial', '/celestialeventsmultipledays', (payload) => parseYrSiteCelestial(payload, cities[cityId].timeZone))
       : getArchivedYrCelestial(cityId, cities[cityId].timeZone, archive);
-    const [forecast, location, warnings, celestial] = await Promise.all(forecastOnly
+    const [forecast, location, warnings, celestial] = await Promise.all(onlyForecast
       ? [forecastRequest]
       : [
         forecastRequest,
@@ -223,7 +234,7 @@ export function createYrSiteClient({
         projected = { error: error instanceof Error ? error.message : 'Invalid Yr forecast' };
       }
     }
-    if (forecastOnly) return { forecast: projected };
+    if (onlyForecast) return { forecast: projected };
     return {
       forecast: projected,
       location,

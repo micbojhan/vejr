@@ -35,8 +35,17 @@ test('klimaruten gemmer kommuneværdier og genbruger cache uden at bruge projekt
   const { GET } = await import('../src/routes/api/dmi-climate/+server.js');
   const event = (query) => ({ url: new URL(`http://localhost/${query}`) });
   assert.equal((await GET(event('?city=unknown'))).status, 400);
+  for (const query of ['?city=aarhus&resource=unknown', '?city=aarhus&resource=mean_temp&resource=acc_precip']) {
+    assert.equal((await GET(event(query))).status, 400);
+  }
   assert.equal(requests, 0);
 
+  for (const [index, resource] of ['mean_temp', 'acc_precip', 'mean_wind_speed'].entries()) {
+    const selected = await (await GET(event(`?city=aarhus&resource=${resource}`))).json();
+    assert.deepEqual(Object.keys(selected).sort(), [resource, 'municipality'].sort());
+    assert.equal(selected[resource].data.parameterId, resource);
+    assert.equal(requests, index + 1);
+  }
   const responses = await Promise.all([GET(event('?city=aarhus')), GET(event('?city=aarhus'))]);
   const result = await responses[0].json();
   assert.deepEqual(result.municipality, { id: '0751', name: 'Aarhus' });

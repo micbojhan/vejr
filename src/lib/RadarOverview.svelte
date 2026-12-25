@@ -59,7 +59,7 @@
   let metRadarController;
   let metRadarMetadataController;
   let animationTimer;
-  let pending = false;
+  let pending = $state(false);
   let initializing = false;
   let destroyed = false;
   reportWeatherErrors('radar', () => [
@@ -75,7 +75,7 @@
   $effect(() => {
     onTimelineChange?.({
       times: (timeline?.frames ?? []).map((frame) => frame.time * 1000),
-      index, playing, loading: !timeline || radarTileError,
+      index, playing, loading: !timeline || radarTileError || pending,
       source: 'RainViewer · radarobservation', dataRetrievedAt: null,
       select: selectTimelineIndex, toggle: toggleAnimation, refresh: loadTimeline
     });
@@ -361,7 +361,6 @@
   <p>Se nedbøren bevæge sig mod Danmark på et samlet europæisk radarkort. Kortet viser <strong>tidligere observationer</strong>, ikke en prognose.</p>
   <p class="note">RainViewer samler radarer fra flere lande og angiver blandt andre DMI, Meteorologisk institutt og tyske DWD som kilder. Dækningen kan variere; mørke områder angiver manglende radardækning. Kortets tidspunkt er billedets genereringstid, ikke nødvendigvis måletiden for alle radarer.</p>
   <div class="radar-map" bind:this={mapElement} role="region" aria-label={`Europæisk radarkort med ${city.name} markeret`}></div>
-  {#if !onTimelineChange}<p class="note">RainViewer-datahentning: ukendt.</p>{/if}
   <p class="note">RainViewer-tidslinje hentet: {timelineRetrievedAt === null
     ? 'ukendt'
     : displayRetrievedAt(timelineRetrievedAt)}. Flisernes hentetid: ukendt.</p>

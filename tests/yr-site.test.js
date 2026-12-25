@@ -64,6 +64,39 @@ test('forecast is structurally checked without interpreting its fields', () => {
   }
 });
 
+test('selective Yr resources isolate upstream requests and celestial archive reads', async () => {
+  const calls = [];
+  const archiveCalls = [];
+  const cache = async (key, load) => {
+    calls.push(key);
+    return { data: await load({ setRequestUrl() {} }), retrievedAt: '2026-12-20T00:00:00Z' };
+  };
+  const client = createYrSiteClient({ cache, now: afterHold, fetchImpl: async (url) =>
+    Response.json(url.includes('/forecast') ? forecast : url.includes('/warnings') ? warnings : location('2624652')),
+    archive: { latest: async ({ resource }) => {
+      archiveCalls.push(resource);
+      return resource === 'celestial' ? { fetchedAt: '2026-12-20T00:00:00Z', payloadJson: JSON.stringify(celestial) } : null;
+    } }
+  });
+  for (const resource of ['forecast', 'location', 'warnings']) {
+    calls.length = 0;
+    const result = await client('aarhus', { resource });
+    assert.deepEqual(calls, [`${resource}-2624652`]);
+    assert.deepEqual(Object.keys(result), [resource]);
+    assert.deepEqual(archiveCalls, []);
+  }
+  calls.length = 0;
+  const result = await client('aarhus', { resource: 'celestial' });
+  assert.deepEqual(calls, []);
+  assert.deepEqual(archiveCalls, ['celestial', 'celestial-single-day']);
+  assert.ok(result.celestial.data);
+  assert.equal(result.celestial.retrievedAt, undefined);
+  await assert.rejects(client('aarhus', { resource: 'unknown' }), /Unknown Yr resource/);
+  for (const query of ['?city=aarhus&resource=unknown', '?city=aarhus&resource=forecast&resource=warnings']) {
+    assert.equal((await GET({ url: new URL(`http://localhost/${query}`) })).status, 400);
+  }
+});
+
 test('projects only valid hourly intervals and never fabricates missing values', () => {
   const rows = [
     { start: '2026-03-29T01:00:00+01:00', end: '2026-03-29T03:00:00+02:00',

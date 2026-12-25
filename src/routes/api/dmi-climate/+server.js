@@ -10,7 +10,11 @@ export async function GET({ url }) {
     return json({ error: 'DMI-data er ikke tilgængelige for denne by.' }, { status: 400, headers: { 'Cache-Control': 'no-store' } });
   }
 
-  const climate = await getDmiClimate(city.id);
+  const resources = url.searchParams.getAll('resource');
+  if (resources.length > 1 || (resources.length && !['mean_temp', 'acc_precip', 'mean_wind_speed'].includes(resources[0]))) {
+    return json({ error: 'Ukendt DMI-klimaressource.' }, { status: 400, headers: { 'Cache-Control': 'no-store' } });
+  }
+  const climate = await getDmiClimate(city.id, { resource: resources[0] });
   const observations = ['mean_temp', 'acc_precip', 'mean_wind_speed'].flatMap((parameter) => {
     const result = climate[parameter];
     if (!result?.data?.points.length) return [];

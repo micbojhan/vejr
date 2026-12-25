@@ -8,7 +8,7 @@
   let permission = $state('unsupported');
   let notificationError = $state(null);
   let notified = false;
-  let pending = false;
+  let pending = $state(false);
   let controller;
   let destroyed = false;
   reportWeatherErrors('rain-alert', () => [

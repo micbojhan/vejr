@@ -37,7 +37,7 @@
   let selectedIndex = $state(0);
   let imageError = $state(false);
   let controller;
-  let pending = false;
+  let pending = $state(false);
   let destroyed = false;
   reportWeatherErrors('precipitation-nowcast', () => [
     error && `Radarfremskrivning: ${error}`,

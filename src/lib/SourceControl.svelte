@@ -1,5 +1,5 @@
 <script>
-  let { label, items = [], loading = false, error = null, refresh, timeZone = 'Europe/Copenhagen' } = $props();
+  let { label, items = [], loading = false, error = null, refresh, timeZone = 'Europe/Copenhagen', note = null } = $props();
 
   function time(value) {
     if (typeof value !== 'string' || !Number.isFinite(Date.parse(value))) return null;
@@ -20,6 +20,7 @@
       {#if item.error}<span class="warning"> · {item.error}{item.retained ? ' (seneste gode data vises)' : ''}</span>{/if}
     </div>
   {/each}
+  {#if note}<div>{note}</div>{/if}
   {#if error}<div class="warning" role="status">{error} · seneste gode data beholdes, hvis de findes</div>{/if}
 </div>
 

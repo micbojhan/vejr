@@ -44,7 +44,7 @@ function harness() {
     'metModel', 'metModelError', 'europeanForecasts', 'europeanError', 'globalForecasts', 'globalError',
     'bbcForecast', 'bbcError', 'climate', 'climateError', 'historicalForecast', 'historicalError',
     'graphHistory', 'graphHistoryError', 'actualHistory', 'actualHistoryError', 'sourceResults', 'controls',
-    'failedMaps', 'refreshModel', 'loadOlderHistory', 'ensembleLoading', 'iconLoading', 'dmiLoading', 'yrLoading',
+    'failedMaps', 'refreshModel', 'refreshResource', 'loadOlderHistory', 'ensembleLoading', 'iconLoading', 'dmiLoading', 'yrLoading',
     'dmiModelLoading', 'metModelLoading', 'europeanLoading', 'globalLoading', 'bbcLoading', 'climateLoading',
     'historicalLoading', 'graphHistoryLoading', 'actualHistoryLoading']) ctx[name] = null;
   new Function('ctx', `with (ctx) { ${effect} }`)(ctx);
@@ -107,6 +107,77 @@ test('single-model refresh retains failed data and ignores obsolete city respons
   resolve(response({ forecastAll: [{ time: 'old-city' }], dailyForecast: [] }));
   await pending;
   assert.notEqual(ctx.weather.forecastAll[0].time, 'old-city');
+});
+
+test('selective site and climate refreshes preserve siblings and failed sea-level data', async () => {
+  const { ctx, calls, setHandler } = harness();
+  const cleanup = ctx.effect();
+  await tick(); await tick();
+  ctx.yrSite = { forecast: { data: { points: [1] } }, warnings: { data: { warnings: [] }, retrievedAt: 'old' } };
+  ctx.dmiSite = { forecast: { data: { points: [1] } }, location: { data: {} }, warnings: { data: {} },
+    seaLevel: { data: { observations: { data: { values: [1] }, retrievedAt: 'old' },
+      forecast: { data: { values: [2] }, retrievedAt: 'other' } } } };
+  ctx.climate = { municipality: { id: '0751' }, mean_temp: { data: { points: [1] } },
+    acc_precip: { data: { points: [2] } } };
+  setHandler((url) => {
+    const resource = url.searchParams.get('resource');
+    if (resource === 'warnings') return response({ warnings: { error: 'offline' } });
+    if (resource === 'sea-observations') return response({ seaLevel: { data: { observations: { error: 'offline' } } } });
+    if (resource === 'mean_temp') return response({ municipality: { id: '0751' }, mean_temp: { data: { points: [3] } } });
+    return null;
+  });
+  await ctx.refreshResource('yr', 'warnings');
+  assert.equal(calls.at(-1).pathname, '/api/yr-site');
+  assert.equal(calls.at(-1).searchParams.get('resource'), 'warnings');
+  assert.deepEqual(ctx.yrSite.forecast.data.points, [1]);
+  assert.equal(ctx.yrSite.warnings.retrievedAt, 'old');
+  assert.equal(ctx.sourceResults.yr.warnings.error, 'offline');
+  await ctx.refreshResource('dmi', 'sea-observations');
+  assert.equal(calls.at(-1).searchParams.get('resource'), 'sea-observations');
+  assert.deepEqual(ctx.dmiSite.seaLevel.data.observations.data.values, [1]);
+  assert.deepEqual(ctx.dmiSite.seaLevel.data.forecast.data.values, [2]);
+  assert.equal(ctx.sourceResults.dmi.seaLevel.data.observations.error, 'offline');
+  ctx.sourceResults.dmi.seaLevel = { error: 'both unavailable' };
+  setHandler((url) => url.searchParams.get('resource') === 'sea-forecast'
+    ? response({ seaLevel: { data: { forecast: { data: { values: [4] } } } } }) : null);
+  await ctx.refreshResource('dmi', 'sea-forecast');
+  assert.equal(ctx.sourceResults.dmi.seaLevel.data.observations.error, 'both unavailable');
+  assert.deepEqual(ctx.dmiSite.seaLevel.data.forecast.data.values, [4]);
+  ctx.dmiSite = null;
+  await ctx.refreshResource('dmi', 'sea-forecast');
+  assert.equal(ctx.dmiSite.location.error, 'Ikke hentet');
+  assert.equal(ctx.dmiSite.seaLevel.data.observations.error, 'Ikke hentet');
+  setHandler((url) => url.searchParams.get('resource') === 'mean_temp'
+    ? response({ municipality: { id: '0751' }, mean_temp: { data: { points: [3] } } }) : null);
+  await ctx.refreshResource('climate', 'mean_temp');
+  assert.equal(calls.at(-1).pathname, '/api/dmi-climate');
+  assert.deepEqual(ctx.climate.mean_temp.data.points, [3]);
+  assert.deepEqual(ctx.climate.acc_precip.data.points, [2]);
+  setHandler(() => response({ error: 'offline' }, 503));
+  await ctx.refreshResource('climate', 'mean_temp');
+  assert.equal(ctx.controls['climate:mean_temp'].error, 'offline');
+  assert.deepEqual(ctx.climate.mean_temp.data.points, [3]);
+  cleanup();
+});
+
+test('selective resource requests ignore old-city responses and concurrent clicks', async () => {
+  const { ctx, calls, setHandler } = harness();
+  const cleanup = ctx.effect();
+  await tick(); await tick();
+  let resolve;
+  setHandler((url) => url.searchParams.get('resource') === 'location'
+    ? new Promise((done) => { resolve = done; }) : null);
+  const pending = ctx.refreshResource('yr', 'location');
+  await ctx.refreshResource('yr', 'location');
+  assert.equal(calls.filter((url) => url.searchParams.get('resource') === 'location').length, 1);
+  ctx.city = { id: 'silkeborg' };
+  cleanup();
+  const cleanupNext = ctx.effect();
+  await tick(); await tick();
+  resolve(response({ location: { data: { name: 'old-city' } } }));
+  await pending;
+  assert.notEqual(ctx.yrSite?.location?.data?.name, 'old-city');
+  cleanupNext();
 });
 
 test('source control distinguishes unknown timestamps and retained failures', async () => {

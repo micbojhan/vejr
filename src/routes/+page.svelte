@@ -78,6 +78,7 @@
   let controls = $state({});
   let sourceResults = $state({});
   let refreshModel = $state(() => {});
+  let refreshResource = $state(() => {});
   let loadOlderHistory = () => {};
   function requestOlderHistory(period) {
     if (period.startsWith('past')) loadOlderHistory();
@@ -210,13 +211,19 @@
   ];
   const globalModels = [['gfs', 'gfs', 'NOAA GFS'], ['gem', 'gem', 'Canada GEM'],
     ['jma', 'jma', 'JMA GSM'], ['cma', 'cma', 'CMA GRAPES Global']];
+  const climateResources = [['mean_temp', 'DMI temperatur'], ['acc_precip', 'DMI nedbør'], ['mean_wind_speed', 'DMI vind']];
+  const dmiResources = [['forecast', 'DMI prognose'], ['location', 'DMI regionaludsigt og sol'],
+    ['warnings', 'DMI varsler'], ['sea-observations', 'DMI vandstandsmålinger'], ['sea-forecast', 'DMI vandstandsprognose']];
+  const yrResources = [['forecast', 'Yr prognose'], ['location', 'Yr sted'], ['warnings', 'Yr varsler'], ['celestial', 'Yr sol og måne (arkiv)']];
   function resourceItem(label, raw, value) {
     return { label, time: value?.data?.retrievedAt ?? value?.retrievedAt,
       unavailable: raw?.unavailable, error: raw?.error ?? raw?.staleError,
       retained: Boolean((raw?.error || raw?.staleError) && (value?.data || value?.points)) };
   }
-  function siteItems(id, value, names) {
-    return names.map(([key, label]) => resourceItem(label, sourceResults[id]?.[key], value?.[key]));
+  function selectedResource(value, id) {
+    if (id === 'sea-observations') return value?.seaLevel?.data?.observations ?? (value?.seaLevel?.error ? value.seaLevel : undefined);
+    if (id === 'sea-forecast') return value?.seaLevel?.data?.forecast ?? (value?.seaLevel?.error ? value.seaLevel : undefined);
+    return value?.[id];
   }
 
   const formatNumber = (value, decimals = 1) =>
@@ -302,6 +309,13 @@
           if (query.includes('part=forecast')) delete previous.forecastError;
           if (query.includes('part=observations')) { delete previous.observationError; delete previous.observationErrors; }
           sourceResults[id] = { ...previous, ...result };
+        } else if (id === 'dmi' && query && result.seaLevel?.data) {
+          const previousSea = sourceResults[id]?.seaLevel;
+          const previousData = previousSea?.data ?? (previousSea?.error
+            ? { observations: { error: previousSea.error }, forecast: { error: previousSea.error } } : {});
+          sourceResults[id] = { ...sourceResults[id], ...result, seaLevel: {
+            ...result.seaLevel, data: { ...previousData, ...result.seaLevel.data }
+          } };
         } else {
           sourceResults[id] = query ? { ...sourceResults[id], ...result } : result;
         }
@@ -324,6 +338,21 @@
         }
       }
       return merged;
+    };
+    const mergeSelected = (previous, next, group, resource) => {
+      const missing = { error: 'Ikke hentet' };
+      const base = group === 'dmi'
+        ? { forecast: missing, location: missing, warnings: missing, seaLevel: missing, ...previous }
+        : { ...previous };
+      if (!next.error) delete base.error;
+      if (group === 'dmi' && resource.startsWith('sea-') && next.seaLevel?.data) {
+        const key = resource === 'sea-observations' ? 'observations' : 'forecast';
+        const old = base.seaLevel?.data ?? { observations: missing, forecast: missing };
+        return { ...base, seaLevel: { ...next.seaLevel, data: {
+          ...old, ...next.seaLevel.data, [key]: mergeResources(old[key], next.seaLevel.data[key])
+        } } };
+      }
+      return { ...base, ...mergeResources(base, next) };
     };
     const mergeWeather = (next) => {
       const merged = { observations: {}, forecast: [], forecastExtended: [], forecastAll: [], dailyForecast: [], ...weather, ...next };
@@ -384,6 +413,16 @@
     const loadGlobalForecasts = load('global', 'global-forecasts', (v) => globalForecasts = v, (v) => globalError = v, (v) => globalLoading = v, (v) => mergeResources(globalForecasts, v));
     const loadBbcForecast = load('bbc', 'bbc-forecast', (v) => bbcForecast = v, (v) => bbcError = v, (v) => bbcLoading = v);
     const loadClimate = load('climate', 'dmi-climate', (v) => climate = v, (v) => climateError = v, (v) => climateLoading = v, (v) => mergeResources(climate, v));
+    const loadResource = (group, resource) => () => {
+      const previous = group === 'dmi' ? dmiSite : group === 'yr' ? yrSite : climate;
+      const path = group === 'dmi' ? 'dmi-site' : group === 'yr' ? 'yr-site' : 'dmi-climate';
+      return request(group, path, (value) => {
+        if (group === 'dmi') dmiSite = value;
+        else if (group === 'yr') yrSite = value;
+        else climate = value;
+      }, fail(`${group}:${resource}`), busy(group),
+      (value) => mergeSelected(previous, value, group, resource), `&resource=${encodeURIComponent(resource)}`);
+    };
     const loadModel = (group, id) => () => {
       const european = group === 'european';
       const previous = european ? europeanForecasts : globalForecasts;
@@ -469,6 +508,7 @@
       controls.graph = { refresh: loadGraphHistory };
       controls.actual = { refresh: loadActualHistory };
       refreshModel = (group, id) => loadModel(group, id)();
+      refreshResource = (group, id) => loadResource(group, id)();
       loadWeather();
       loadLongForecast();
       loadEnsembleForecast();
@@ -680,30 +720,42 @@
     <div class="comparison">
       <TodayTomorrow {city} sources={forecastSources} {climate} {climateLoading} {climateError} {forecastLoading} {forecastErrors} {historicalForecast} {historicalLoading} {historicalError} onchartkeydown={scrollHourlyForecast} />
       {#if hasDmiCoverage}
-        <SourceControl label="DMI kommuneværdier (samlet)" timeZone={city.timeZone} {...controls.climate}
-        error={controls.climate?.error || sourceResults.climate?.error}
-          items={siteItems('climate', climate, [['mean_temp', 'Temperatur'], ['acc_precip', 'Nedbør'], ['mean_wind_speed', 'Vind']])} />
+        {#if controls.climate?.error || sourceResults.climate?.error}<p role="status">DMI kommuneværdier: {controls.climate?.error || sourceResults.climate?.error}</p>{/if}
+        <div class="source-grid">
+        {#each climateResources as [id, label] (id)}
+          <SourceControl {label} timeZone={city.timeZone} loading={controls.climate?.loading}
+            error={controls[`climate:${id}`]?.error} refresh={() => refreshResource('climate', id)}
+            items={[resourceItem(label, sourceResults.climate?.[id], climate?.[id])]} />
+        {/each}
+        </div>
         <DmiClimate {city} {climate} loading={climateLoading && !climate} error={climate ? null : climateError} />
       {/if}
     </div>
 
     {#if hasDmiSite}
       <div class="comparison">
-        <SourceControl label="DMI webdata (samlet)" timeZone={city.timeZone} {...controls.dmi}
-          error={controls.dmi?.error || sourceResults.dmi?.error}
-          items={[...siteItems('dmi', dmiSite, [['forecast', 'Prognose'], ['location', 'Regionaludsigt og sol'], ['warnings', 'Varsler']]),
-            ...(city.id === 'aarhus' ? [
-              resourceItem('Vandstandsmålinger', sourceResults.dmi?.seaLevel?.data?.observations ?? sourceResults.dmi?.seaLevel, dmiSite?.seaLevel?.data?.observations),
-              resourceItem('Vandstandsprognose', sourceResults.dmi?.seaLevel?.data?.forecast ?? sourceResults.dmi?.seaLevel, dmiSite?.seaLevel?.data?.forecast)
-            ] : [])]} />
+        {#if controls.dmi?.error || sourceResults.dmi?.error}<p role="status">DMI webdata: {controls.dmi?.error || sourceResults.dmi?.error}</p>{/if}
+        <div class="source-grid">
+          {#each dmiResources.filter(([id]) => !id.startsWith('sea-') || city.id === 'aarhus') as [id, label] (id)}
+            <SourceControl {label} timeZone={city.timeZone} loading={controls.dmi?.loading}
+              error={controls[`dmi:${id}`]?.error} refresh={() => refreshResource('dmi', id)}
+              items={[resourceItem(label, selectedResource(sourceResults.dmi, id), selectedResource(dmiSite, id))]} />
+          {/each}
+        </div>
         <DmiOverview {city} site={dmiSite} loading={dmiLoading && !dmiSite} error={dmiSite ? null : dmiError} {today} />
       </div>
     {/if}
 
     <div class="comparison">
-      <SourceControl label="Yr webdata (samlet)" timeZone={city.timeZone} {...controls.yr}
-        error={controls.yr?.error || sourceResults.yr?.error}
-        items={siteItems('yr', yrSite, [['forecast', 'Prognose'], ['location', 'Sted'], ['warnings', 'Varsler'], ['celestial', 'Sol og måne']])} />
+      {#if controls.yr?.error || sourceResults.yr?.error}<p role="status">Yr webdata: {controls.yr?.error || sourceResults.yr?.error}</p>{/if}
+      <div class="source-grid">
+        {#each yrResources as [id, label] (id)}
+          <SourceControl {label} timeZone={city.timeZone} loading={controls.yr?.loading}
+            error={controls[`yr:${id}`]?.error} refresh={() => refreshResource('yr', id)}
+            items={[resourceItem(label, sourceResults.yr?.[id], yrSite?.[id])]}
+            note={id === 'celestial' ? 'Genlæser arkivet, ikke Yr direkte. Hentetider findes pr. hændelse i oversigten.' : null} />
+        {/each}
+      </div>
       <YrOverview {city} site={yrSite} loading={yrLoading && !yrSite} error={yrSite ? null : yrError} />
     </div>
 

@@ -65,6 +65,35 @@ test('validates location, warning, and sea-level schemas', () => {
   assert.throws(() => parseDmiSiteSeaLevel([{ ...sea('obs')[0], stationId: '1' }], 'obs'), /schema/);
 });
 
+test('selective DMI resources request only the chosen upstream endpoint', async () => {
+  const calls = [];
+  const cache = async (key, load) => {
+    calls.push(key);
+    return { data: await load({ setRequestUrl() {} }), retrievedAt: '2026-03-29T00:00:00Z' };
+  };
+  const client = createDmiSiteClient({ cache, fetchImpl: async (url) => {
+    const body = url.includes('datatype=obs') ? sea('obs') : url.includes('datatype=fcst') ? sea('fcst')
+      : url.includes('cmd=llj') ? forecast : url.includes('varsler') ? { warnings: [] } : location;
+    return Response.json(body);
+  } });
+  for (const [resource, expected] of [['forecast', 'forecast-2624652'], ['location', 'location-2624652'],
+    ['warnings', 'warnings-2624652'], ['sea-observations', 'sea-obs-22331'], ['sea-forecast', 'sea-fcst-22331']]) {
+    calls.length = 0;
+    const result = await client('aarhus', { resource });
+    assert.deepEqual(calls, [expected]);
+    if (resource.startsWith('sea-')) {
+      const key = resource === 'sea-observations' ? 'observations' : 'forecast';
+      assert.deepEqual(Object.keys(result.seaLevel.data).filter((name) => ['forecast', 'observations'].includes(name)), [key]);
+    } else assert.deepEqual(Object.keys(result), [resource]);
+  }
+  await assert.rejects(client('silkeborg', { resource: 'sea-forecast' }), /only for Aarhus/);
+  await assert.rejects(client('aarhus', { resource: 'unknown' }), /Unknown DMI resource/);
+  for (const query of ['?city=aarhus&resource=unknown', '?city=aarhus&resource=forecast&resource=location',
+    '?city=silkeborg&resource=sea-observations']) {
+    assert.equal((await GET({ url: new URL(`http://localhost/${query}`) })).status, 400);
+  }
+});
+
 test('joins concurrent requests, persists successes and failures, and respects exact interval', async (t) => {
   const dir = await directory(t);
   let now = Date.parse('2026-03-29T00:00:00Z');
