@@ -723,12 +723,41 @@ test('preserves radar Retry-After across collection rounds', async (t) => {
   await createSatellite().runOnce();
   time += 15 * 60_000;
   await createSatellite().runOnce();
-  assert.equal(satelliteCalls, 1);
-  assert.equal(radarCalls, 0);
+  assert.equal(satelliteCalls, 2);
+  assert.equal(radarCalls, 2);
   time += 45 * 60_000;
   await createSatellite().runOnce();
-  assert.equal(satelliteCalls, 2);
-  assert.equal(radarCalls, 0);
+  assert.equal(satelliteCalls, 4);
+  assert.equal(radarCalls, 3);
+});
+
+test('limits independent image jobs to two workers', async () => {
+  const fixture = fixtures();
+  let active = 0;
+  let maximum = 0;
+  let calls = 0;
+  async function collect() {
+    active++;
+    maximum = Math.max(maximum, active);
+    calls++;
+    await new Promise((resolve) => setImmediate(resolve));
+    active--;
+    return { saved: 0, attempts: 0 };
+  }
+  fixture.clients.collectDmiMapImage = collect;
+  fixture.clients.collectDmiRadarFrame = collect;
+  fixture.clients.collectDmiSatelliteFrames = collect;
+  fixture.clients.collectDmiWmsFrames = collect;
+  fixture.clients.collectDmiClimateMaps = collect;
+  const collector = createWeatherCollector({
+    ...fixture.options, mapEnabled: true, mapSpacing: 0, wait: async () => {},
+    mapClient: { area: async () => {}, capabilities: async () => {}, forecast: async () => {} },
+    nextMapLocation: async () => newDmiMapIds[0]
+  });
+  await collector.runOnce();
+  assert.equal(maximum, 2);
+  assert.equal(active, 0);
+  assert.equal(calls, 26);
 });
 
 test('rotates all new map locations across restarts, caches each resource and archives only actual responses', async (t) => {

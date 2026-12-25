@@ -71,14 +71,17 @@
     const request = new AbortController();
     controller = request;
     const requestedLayer = layer;
+    const previousUrl = frame?.url.startsWith(`/api/dmi-wms-frames/${requestedLayer}/`) ? frame.url : undefined;
     stop();
     loading = true;
     error = null;
     failed = 0;
     imageError = false;
     progress = '';
-    frames = [];
-    images = [];
+    if (!previousUrl) {
+      frames = [];
+      images = [];
+    }
     try {
       const response = await fetch(`/api/dmi-wms-frames/${requestedLayer}`, { signal: request.signal });
       const result = await response.json();
@@ -89,16 +92,18 @@
         onProgress: (done, total) => { if (!request.signal.aborted) progress = `${done} af ${total}`; },
         onFrame: ({ frame: loadedFrame, image }) => {
           if (request.signal.aborted || destroyed) return;
+          if (previousUrl) return;
           images.push(image);
-          frames = [...frames, loadedFrame].sort((a, b) => a.capturedAt - b.capturedAt);
+          frames = [...frames, loadedFrame].sort((a, b) => a.time - b.time || a.referenceTime - b.referenceTime);
           index = frames.length - 1;
         }
       });
       if (request.signal.aborted || destroyed) return;
       images = preloaded.loaded.map((item) => item.image);
-      frames = preloaded.loaded.map((item) => item.frame).sort((a, b) => a.capturedAt - b.capturedAt);
+      frames = preloaded.loaded.map((item) => item.frame).sort((a, b) => a.time - b.time || a.referenceTime - b.referenceTime);
       failed = preloaded.failed;
-      index = Math.max(0, frames.length - 1);
+      const previousIndex = frames.findIndex((item) => item.url === previousUrl);
+      index = previousIndex >= 0 ? previousIndex : Math.max(0, frames.length - 1);
     } catch (cause) {
       if (!request.signal.aborted && !destroyed) {
         error = cause instanceof Error ? cause.message : 'Ukendt fejl ved DMI-kortet';
@@ -145,6 +150,7 @@
     <button aria-label="Zoom ind" disabled={zoomIndex === zoomLevels.length - 1} onclick={() => zoomIndex++}>+</button>
   </div>
   {#if frame}
+    <p class="note" aria-label="Antal kortbilleder">Billede {index + 1} af {frames.length}</p>
     <div class="viewport" role="region" aria-label={`DMI-kort med ${city.name} markeret`}>
       <div class="map" style:transform={`scale(${zoomLevels[zoomIndex]})`} style:transform-origin={`${selectedPosition.x}% ${selectedPosition.y}%`}>
         <img src={frame.url} alt={`DMI ${dmiWmsLayers.find((item) => item.id === layer)?.label}, ${displayTime(frame.time)}`} onerror={() => { stop(); imageError = true; }} />
@@ -173,7 +179,7 @@
   {/if}
   {#if error}<p class="notice" role="status">DMI-kortets tidslinje kunne ikke hentes: {error}.</p>{/if}
   {#if failed}<p class="notice" role="status">{failed} kortbillede(r) kunne ikke indlæses og er udeladt.</p>{/if}
-  <p class="note">DMI’s kortlag arkiveres i 24 timer. Prognosekortene viser det tidspunkt, der ligger nærmest nu fra den seneste modelkørsel. Kilde: <a href="https://www.dmi.dk/">DMI</a>.</p>
+  <p class="note">DMI’s kortlag arkiveres i 24 timer. Alle gemte tidspunkter vises i tidsrækkefølge; prognosebilleder viser også modelkørslen. Manglende billeder indsamles gradvist i baggrunden. Kilde: <a href="https://www.dmi.dk/">DMI</a>.</p>
 </div>
 
 <style>

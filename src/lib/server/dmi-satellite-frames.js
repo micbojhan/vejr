@@ -9,7 +9,7 @@ import { isWeatherArchiveOnly } from './raw-weather-fetch.js';
 export const satelliteLayers = Object.freeze(['msg_hrv', 'msg_ir', 'cloud_top', 'sattest', 'hr_overview']);
 const retention = 24 * 60 * 60_000;
 const maxSourceAge = 60 * 60_000;
-const maxFramesPerLayer = 5;
+const maxFramesPerLayer = 24;
 const maxImageBytes = 2 * 1024 * 1024;
 const serviceUrl = 'https://www.dmi.dk/ZoombareKort/map';
 
@@ -179,7 +179,7 @@ export function createDmiSatelliteFrameCollector({
         for (const frame of frames) {
           if (!(await store.has(layer, frame.value))) missing.push(frame);
         }
-        for (const frame of missing.slice(-maxFramesPerLayer)) {
+        for (const frame of missing.slice(-maxFramesPerLayer).reverse()) {
           if (attempts) await wait(spacing * (1 + random() * 2));
           if (shouldStop()) throw new Error('DMI satellite collection interrupted by shutdown');
           attempts++;

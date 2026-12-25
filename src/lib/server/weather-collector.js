@@ -239,32 +239,42 @@ export function createWeatherCollector({
     imageRunFinished = new Promise((resolve) => { finishRun = resolve; });
     try {
       await runWithLiveWeather(async () => {
+        let throttled = false;
+        const shouldStop = () => stopped || throttled;
         async function collect(key, run) {
           const delay = Math.max(spacing, mapSpacing);
           if (delay > 0) await wait(delay * (1 + random() * 2));
-          if (!stopped) return runJob(key, run);
+          if (!shouldStop()) return runJob(key, run);
           return false;
         }
+        const scheduled = [];
         for (const kind of ['pressure', 'radar', 'satellite']) {
-          const throttled = await collect(`collector-dmi-map-${kind}`,
-            (policy) => clients.collectDmiMapImage(policy, () => stopped, kind));
-          if (throttled || stopped) return;
+          scheduled.push([`collector-dmi-map-${kind}`,
+            (policy) => clients.collectDmiMapImage(policy, shouldStop, kind)]);
         }
-        await collect('collector-dmi-climate-maps', () => clients.collectDmiClimateMaps(() => stopped));
+        for (const layer of ['radar', 'opera']) {
+          scheduled.push([`collector-dmi-wms-${layer}`,
+            (policy) => clients.collectDmiWmsFrames(policy, shouldStop, layer)]);
+        }
+        scheduled.push(['collector-dmi-radar-frame',
+          (policy) => clients.collectDmiRadarFrame(policy, shouldStop)]);
         for (const layer of satelliteLayers) {
           const key = `collector-dmi-satellite-${layer.replaceAll('_', '-')}`;
-          const satelliteThrottled = await collect(key,
-            (policy) => clients.collectDmiSatelliteFrames(policy, () => stopped, layer));
-          if (satelliteThrottled || stopped) return;
+          scheduled.push([key, (policy) => clients.collectDmiSatelliteFrames(policy, shouldStop, layer)]);
         }
-        for (const { id: layer } of dmiWmsLayers) {
+        for (const { id: layer } of dmiWmsLayers.filter(({ id }) => !['radar', 'opera'].includes(id))) {
           const key = `collector-dmi-wms-${layer.replaceAll('_', '-')}`;
-          const wmsThrottled = await collect(key,
-            (policy) => clients.collectDmiWmsFrames(policy, () => stopped, layer));
-          if (wmsThrottled || stopped) return;
+          scheduled.push([key, (policy) => clients.collectDmiWmsFrames(policy, shouldStop, layer)]);
         }
-        await collect('collector-dmi-radar-frame',
-          (policy) => clients.collectDmiRadarFrame(policy, () => stopped));
+        scheduled.push(['collector-dmi-climate-maps', () => clients.collectDmiClimateMaps(shouldStop)]);
+        let next = 0;
+        async function worker() {
+          while (next < scheduled.length && !shouldStop()) {
+            const [key, run] = scheduled[next++];
+            if (await collect(key, run)) throttled = true;
+          }
+        }
+        await Promise.all([worker(), worker()]);
       });
       return true;
     } finally {

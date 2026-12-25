@@ -68,14 +68,17 @@
     const request = new AbortController();
     controller = request;
     const requestedLayer = layer;
+    const previousUrl = frame?.url.startsWith(`/api/dmi-satellite-frames/${requestedLayer}/`) ? frame.url : undefined;
     stop();
     loading = true;
     error = null;
     failed = 0;
     imageError = false;
     progress = '';
-    frames = [];
-    images = [];
+    if (!previousUrl) {
+      frames = [];
+      images = [];
+    }
     try {
       const response = await fetch(`/api/dmi-satellite-frames/${requestedLayer}`, { signal: request.signal });
       const result = await response.json();
@@ -86,6 +89,7 @@
         onProgress: (done, total) => { if (!request.signal.aborted) progress = `${done} af ${total}`; },
         onFrame: ({ frame: loadedFrame, image }) => {
           if (request.signal.aborted || destroyed) return;
+          if (previousUrl) return;
           images.push(image);
           frames = [...frames, loadedFrame].sort((a, b) => a.time - b.time);
           index = frames.length - 1;
@@ -95,7 +99,8 @@
       images = preloaded.loaded.map((item) => item.image);
       frames = preloaded.loaded.map((item) => item.frame);
       failed = preloaded.failed;
-      index = Math.max(0, frames.length - 1);
+      const previousIndex = frames.findIndex((item) => item.url === previousUrl);
+      index = previousIndex >= 0 ? previousIndex : Math.max(0, frames.length - 1);
     } catch (cause) {
       if (!request.signal.aborted && !destroyed) {
         error = cause instanceof Error ? cause.message : 'Ukendt fejl ved satellitkortet';
@@ -142,6 +147,7 @@
     <button aria-label="Zoom ind" disabled={zoomIndex === zoomLevels.length - 1} onclick={() => zoomIndex++}>+</button>
   </div>
   {#if frame}
+    <p class="note" aria-label="Antal satellitbilleder">Billede {index + 1} af {frames.length}</p>
     <div class="viewport" role="region" aria-label={`DMI-satellitkort med ${city.name} markeret`}>
       <div class="map" style:transform={`scale(${zoomLevels[zoomIndex]})`} style:transform-origin={`${selectedPosition.x}% ${selectedPosition.y}%`}>
         <img src={frame.url} alt={`DMI satellit, ${displayTime(frame.time)}`} onerror={() => { stop(); imageError = true; }} />

@@ -11,6 +11,7 @@ const retention = 24 * 60 * 60_000;
 const maxSourceAge = 60 * 60_000;
 const maxReferenceAge = 12 * 60 * 60_000;
 const maxImageBytes = 2 * 1024 * 1024;
+const maxFramesPerLayer = 24;
 const serviceUrl = 'https://www.dmi.dk/ZoombareKort/map';
 const bbox = '-300000,-4050000,400000,-3350000';
 
@@ -59,7 +60,7 @@ function layerExtents(root, name) {
   return Array.isArray(value) ? value : [value];
 }
 
-function parseLayerFrame(root, layer, now) {
+function parseLayerFrames(root, layer, now) {
   const values = layerExtents(root, layer).find((item) => item?.['@_name'] === 'time')?.['#text'];
   if (typeof values !== 'string') throw new Error('DMI mangler WMS-tidspunkter');
   const times = [...new Set(values.split(',').map((item) => Date.parse(item.trim()))
@@ -70,7 +71,8 @@ function parseLayerFrame(root, layer, now) {
     const time = times.filter((value) => value <= now).at(-1);
     if (!time) throw new Error('DMI mangler gyldige observationstidspunkter');
     if (now - time > maxSourceAge) throw new Error('DMI’s WMS-observation er for gammel');
-    return { time, referenceTime: 0 };
+    return times.filter((value) => value <= now && now - value <= retention)
+      .map((time) => ({ time, referenceTime: 0 }));
   }
 
   const reference = layerExtents(root, layer)
@@ -81,9 +83,7 @@ function parseLayerFrame(root, layer, now) {
   }
   const forecastTimes = times.filter((time) => time >= referenceTime);
   if (!forecastTimes.length) throw new Error('DMI mangler WMS-prognosetidspunkter');
-  const time = forecastTimes.reduce((best, candidate) =>
-    Math.abs(candidate - now) < Math.abs(best - now) ? candidate : best);
-  return { time, referenceTime };
+  return forecastTimes.map((time) => ({ time, referenceTime }));
 }
 
 export function createDmiWmsFrameStore({ directory = path.resolve('.env.dmi-wms-frames'), now = Date.now } = {}) {
@@ -163,7 +163,7 @@ export function createDmiWmsFrameStore({ directory = path.resolve('.env.dmi-wms-
     return database((db) => {
       prune(db, cutoff);
       return db.prepare(`SELECT source_time, reference_time, captured_at FROM dmi_wms_frames
-        WHERE layer = ? AND captured_at >= ? ORDER BY captured_at, source_time, reference_time`)
+        WHERE layer = ? AND captured_at >= ? ORDER BY source_time, reference_time, captured_at`)
         .all(layer, cutoff).map(({ source_time: time, reference_time: referenceTime, captured_at: capturedAt }) => ({
           time,
           referenceTime,
@@ -208,38 +208,51 @@ export function createDmiWmsFrameCollector({
     for (const layer of layers) {
       if (shouldStop()) throw new Error('DMI WMS collection interrupted by shutdown');
       try {
-        const frame = parseLayerFrame(root, layer, now());
-        if (await store.has(layer, frame.time, frame.referenceTime)) continue;
-        if (attempts) await wait(spacing * (1 + random()));
-        if (shouldStop()) throw new Error('DMI WMS collection interrupted by shutdown');
-        attempts++;
-        const url = new URL(serviceUrl);
-        url.search = new URLSearchParams({
-          SERVICE: 'WMS', VERSION: '1.1.1', REQUEST: 'GetMap', FORMAT: 'image/png',
-          TRANSPARENT: 'false', TIME: new Date(frame.time).toISOString(),
-          ...(frame.referenceTime ? { REFERENCE_TIME: new Date(frame.referenceTime).toISOString() } : {}),
-          LAYERS: layer, WIDTH: '512', HEIGHT: '512', SRS: 'EPSG:3575', BBOX: bbox
-        });
-        policy?.setRequestUrl?.(url);
-        const response = await fetchImpl(url, {
-          headers: { Accept: 'image/png' }, signal: AbortSignal.timeout(10_000), redirect: 'error'
-        });
-        if (response.status === 429 || response.status === 503) {
-          const retryAfter = response.headers.get('retry-after');
-          if (retryAfter && /^\d+$/.test(retryAfter)) policy?.setMinimumDelay(Number(retryAfter) * 1000);
-          else if (retryAfter && Number.isFinite(Date.parse(retryAfter))) policy?.setExpiresAt(Date.parse(retryAfter));
-          const error = new Error(`DMI afviste WMS-forespørgslen midlertidigt (HTTP ${response.status})`);
-          error.throttled = true;
-          throw error;
+        const frames = parseLayerFrames(root, layer, now());
+        const missing = [];
+        for (const frame of frames) {
+          if (!(await store.has(layer, frame.time, frame.referenceTime))) missing.push(frame);
         }
-        const length = Number(response.headers.get('content-length'));
-        if (!response.ok || !response.headers.get('content-type')?.toLowerCase().startsWith('image/png') ||
-            (Number.isFinite(length) && length > maxImageBytes)) {
-          throw new Error(`DMI returnerede ikke et gyldigt WMS-billede (HTTP ${response.status})`);
+        const batch = observationLayers.has(layer)
+          ? missing.slice(-maxFramesPerLayer).reverse()
+          : missing.slice(0, maxFramesPerLayer);
+        for (const frame of batch) {
+          try {
+            if (attempts) await wait(spacing * (1 + random()));
+            if (shouldStop()) throw new Error('DMI WMS collection interrupted by shutdown');
+            attempts++;
+            const url = new URL(serviceUrl);
+            url.search = new URLSearchParams({
+              SERVICE: 'WMS', VERSION: '1.1.1', REQUEST: 'GetMap', FORMAT: 'image/png',
+              TRANSPARENT: 'false', TIME: new Date(frame.time).toISOString(),
+              ...(frame.referenceTime ? { REFERENCE_TIME: new Date(frame.referenceTime).toISOString() } : {}),
+              LAYERS: layer, WIDTH: '512', HEIGHT: '512', SRS: 'EPSG:3575', BBOX: bbox
+            });
+            policy?.setRequestUrl?.(url);
+            const response = await fetchImpl(url, {
+              headers: { Accept: 'image/png' }, signal: AbortSignal.timeout(10_000), redirect: 'error'
+            });
+            if (response.status === 429 || response.status === 503) {
+              const retryAfter = response.headers.get('retry-after');
+              if (retryAfter && /^\d+$/.test(retryAfter)) policy?.setMinimumDelay(Number(retryAfter) * 1000);
+              else if (retryAfter && Number.isFinite(Date.parse(retryAfter))) policy?.setExpiresAt(Date.parse(retryAfter));
+              const error = new Error(`DMI afviste WMS-forespørgslen midlertidigt (HTTP ${response.status})`);
+              error.throttled = true;
+              throw error;
+            }
+            const length = Number(response.headers.get('content-length'));
+            if (!response.ok || !response.headers.get('content-type')?.toLowerCase().startsWith('image/png') ||
+                (Number.isFinite(length) && length > maxImageBytes)) {
+              throw new Error(`DMI returnerede ikke et gyldigt WMS-billede (HTTP ${response.status})`);
+            }
+            const image = validatePng(Buffer.from(await response.arrayBuffer()));
+            const result = await store.save({ layer, ...frame, capturedAt: now(), image });
+            if (result.saved) saved++;
+          } catch (error) {
+            if (shouldStop() || error.throttled) throw error;
+            failures.push(`${layer} ${new Date(frame.time).toISOString()}: ${error instanceof Error ? error.message : String(error)}`);
+          }
         }
-        const image = validatePng(Buffer.from(await response.arrayBuffer()));
-        const result = await store.save({ layer, ...frame, capturedAt: now(), image });
-        if (result.saved) saved++;
       } catch (error) {
         if (shouldStop()) throw new Error('DMI WMS collection interrupted by shutdown');
         if (error.throttled) throw error;

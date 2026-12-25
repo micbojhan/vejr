@@ -51,7 +51,7 @@ test('stores DMI WMS frames per layer and model run for 24 hours', async (t) => 
   assert.deepEqual(await store.cleanup(), { deleted: 2 });
 });
 
-test('collects only the nearest current forecast frame and deduplicates it', async (t) => {
+test('collects every advertised forecast time, including future frames, and deduplicates them', async (t) => {
   const now = Date.parse('2026-12-24T20:00:00Z');
   const store = createDmiWmsFrameStore({ directory: await directory(t), now: () => now });
   const requests = [];
@@ -65,14 +65,16 @@ test('collects only the nearest current forecast frame and deduplicates it', asy
     }
   });
   const future = now + 30 * 60_000;
-  assert.deepEqual(await collect(undefined, undefined, 'precip_eu'), { saved: 1, attempts: 1 });
+  assert.deepEqual(await collect(undefined, undefined, 'precip_eu'), { saved: 3, attempts: 3 });
   assert.equal(requests[0].url.searchParams.get('LAYERS'), 'precip_eu');
-  assert.equal(requests[0].url.searchParams.get('TIME'), new Date(future).toISOString());
+  assert.deepEqual(requests.map(({ url }) => url.searchParams.get('TIME')), [
+    now - 60 * 60_000, future, now + 60 * 60_000
+  ].map((time) => new Date(time).toISOString()));
   assert.equal(requests[0].url.searchParams.get('REFERENCE_TIME'), new Date(now - 2 * 60 * 60_000).toISOString());
   assert.equal(requests[0].url.searchParams.get('BBOX'), '-300000,-4050000,400000,-3350000');
   assert.equal(requests[0].options.redirect, 'error');
   assert.deepEqual(await collect(undefined, undefined, 'precip_eu'), { saved: 0, attempts: 0 });
-  assert.equal(requests.length, 1);
+  assert.equal(requests.length, 3);
 });
 
 test('collects observations without model reference times and rejects stale forecasts', async (t) => {
@@ -87,8 +89,8 @@ test('collects observations without model reference times and rejects stale fore
       return new Response(png(), { headers: { 'Content-Type': 'image/png' } });
     }
   });
-  assert.deepEqual(await collect(undefined, undefined, 'radar'), { saved: 1, attempts: 1 });
-  assert.equal(time, new Date(now).toISOString());
+  assert.deepEqual(await collect(undefined, undefined, 'radar'), { saved: 3, attempts: 3 });
+  assert.equal(time, new Date(now - 60 * 60_000).toISOString());
   const stale = capabilities(now).replace(
     new Date(now - 2 * 60 * 60_000).toISOString(),
     new Date(now - 13 * 60 * 60_000).toISOString()
@@ -98,6 +100,56 @@ test('collects observations without model reference times and rejects stale fore
     getCapabilities: async () => ({ xml: stale }), fetchImpl: async () => { throw new Error('unexpected request'); }
   });
   await assert.rejects(rejectStale(undefined, undefined, 'precip_eu'), /aktuel WMS-prognose/);
+});
+
+test('backfills at most 24 missing observations per round, newest first, and lists by source time', async (t) => {
+  const now = Date.parse('2026-12-24T20:00:00Z');
+  const store = createDmiWmsFrameStore({ directory: await directory(t), now: () => now });
+  const times = Array.from({ length: 50 }, (_, index) => now - index * 5 * 60_000);
+  const metadata = `<WMT_MS_Capabilities><Capability><Layer><Layer><Name>radar</Name>
+    <Extent name="time">${[...times, now + 60_000, now - 25 * 60 * 60_000]
+      .map((time) => new Date(time).toISOString()).join(',')}</Extent>
+    </Layer></Layer></Capability></WMT_MS_Capabilities>`;
+  const requested = [];
+  const collect = createDmiWmsFrameCollector({
+    now: () => now, store, archiveOnly: () => false, wait: async () => {},
+    getCapabilities: async () => ({ xml: metadata }),
+    fetchImpl: async (url) => {
+      requested.push(Date.parse(new URL(url).searchParams.get('TIME')));
+      return new Response(png(), { headers: { 'Content-Type': 'image/png' } });
+    }
+  });
+  assert.deepEqual(await collect(undefined, undefined, 'radar'), { saved: 24, attempts: 24 });
+  assert.deepEqual(requested, times.slice(0, 24));
+  assert.deepEqual(await collect(undefined, undefined, 'radar'), { saved: 24, attempts: 24 });
+  assert.deepEqual(await collect(undefined, undefined, 'radar'), { saved: 2, attempts: 2 });
+  assert.deepEqual((await store.listRecent('radar')).map(({ time }) => time), [...times].reverse());
+  assert.deepEqual(await collect(undefined, undefined, 'radar'), { saved: 0, attempts: 0 });
+});
+
+test('preserves successful WMS frames after one image fails and honors provider throttling', async (t) => {
+  const now = Date.parse('2026-12-24T20:00:00Z');
+  const store = createDmiWmsFrameStore({ directory: await directory(t), now: () => now });
+  let calls = 0;
+  const options = { now: () => now, store, archiveOnly: () => false, wait: async () => {},
+    getCapabilities: async () => ({ xml: capabilities(now) }) };
+  const collect = createDmiWmsFrameCollector({
+    ...options,
+    fetchImpl: async () => {
+      calls++;
+      return new Response(calls === 2 ? 'invalid' : png(), { headers: { 'Content-Type': 'image/png' } });
+    }
+  });
+  await assert.rejects(collect(undefined, undefined, 'radar'), /Ugyldigt DMI WMS-billede/);
+  assert.equal(calls, 3);
+  assert.equal((await store.listRecent('radar')).length, 2);
+  let delay;
+  const throttled = createDmiWmsFrameCollector({
+    ...options,
+    fetchImpl: async () => new Response('', { status: 429, headers: { 'Retry-After': '3600' } })
+  });
+  await assert.rejects(throttled({ setMinimumDelay: (value) => { delay = value; } }, undefined, 'radar'), /HTTP 429/);
+  assert.equal(delay, 3_600_000);
 });
 
 test('local routes list and serve archived WMS frames without upstream requests', async (t) => {

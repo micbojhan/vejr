@@ -50,7 +50,7 @@ test('archives per-layer observation times, deduplicates, sorts and expires by c
   assert.equal(await store.get('msg_ir', now - 1), null);
 });
 
-test('backfills up to five recent nonfuture frames per layer with fixed WMS requests', async (t) => {
+test('backfills recent nonfuture frames per layer with fixed WMS requests', async (t) => {
   const now = Date.parse('2026-12-19T13:00:00Z');
   const store = createDmiSatelliteFrameStore({ directory: await directory(t), now: () => now });
   const requests = [], waits = [];
@@ -79,6 +79,30 @@ test('backfills up to five recent nonfuture frames per layer with fixed WMS requ
   }
   assert.deepEqual(await collect(), { saved: 0, attempts: 0 });
   assert.equal(requests.length, 10);
+});
+
+test('backfills an entire advertised satellite sequence over bounded rounds without duplicate downloads', async (t) => {
+  const now = Date.parse('2026-12-24T20:00:00Z');
+  const store = createDmiSatelliteFrameStore({ directory: await directory(t), now: () => now });
+  const times = Array.from({ length: 60 }, (_, index) => now - index * 5 * 60_000);
+  const metadata = `<WMT_MS_Capabilities><Capability><Layer><Layer><Name>msg_ir</Name>
+    <Extent name="time">${times.map((time) => new Date(time).toISOString()).join(',')}</Extent>
+    </Layer></Layer></Capability></WMT_MS_Capabilities>`;
+  const requested = [];
+  const collect = createDmiSatelliteFrameCollector({
+    now: () => now, store, archiveOnly: () => false, wait: async () => {},
+    getCapabilities: async () => ({ xml: metadata }),
+    fetchImpl: async (url) => {
+      requested.push(Date.parse(new URL(url).searchParams.get('TIME')));
+      return new Response(png(), { headers: { 'Content-Type': 'image/png' } });
+    }
+  });
+  assert.deepEqual(await collect(undefined, undefined, 'msg_ir'), { saved: 24, attempts: 24 });
+  assert.deepEqual(requested, times.slice(0, 24));
+  assert.deepEqual(await collect(undefined, undefined, 'msg_ir'), { saved: 24, attempts: 24 });
+  assert.deepEqual(await collect(undefined, undefined, 'msg_ir'), { saved: 12, attempts: 12 });
+  assert.deepEqual((await store.listRecent('msg_ir')).map(({ time }) => time), [...times].reverse());
+  assert.deepEqual(await collect(undefined, undefined, 'msg_ir'), { saved: 0, attempts: 0 });
 });
 
 test('collects one satellite layer for its independent job key', async (t) => {

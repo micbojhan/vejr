@@ -57,6 +57,7 @@
     stop();
     const request = new AbortController();
     controller = request;
+    const previousUrl = frame?.url;
     try {
       const response = await fetch(`/api/dmi-map-images/${type}/frames`, { signal: request.signal });
       const result = await response.json();
@@ -70,6 +71,7 @@
         signal: request.signal,
         onFrame: ({ frame: loadedFrame, image }) => {
           if (destroyed || request.signal.aborted) return;
+          if (previousUrl) return;
           images.push(image);
           frames = [...frames.filter((item) => item.id !== loadedFrame.id), loadedFrame]
             .sort((a, b) => a.time - b.time);
@@ -80,14 +82,14 @@
       images = loaded.loaded.map((item) => item.image);
       frames = loaded.loaded.map((item) => item.frame);
       failed = loaded.failed;
-      index = Math.max(0, frames.length - 1);
+      const previousIndex = frames.findIndex((item) => item.url === previousUrl);
+      index = previousIndex >= 0 ? previousIndex : Math.max(0, frames.length - 1);
       error = null;
       frameError = false;
       if (frames.length < 2) stop();
     } catch (cause) {
       if (!destroyed && !request.signal.aborted) {
         stop();
-        frames = [];
         error = cause instanceof Error ? cause.message : 'Ukendt fejl ved DMI-kortbilledet.';
       }
     } finally {
@@ -120,9 +122,7 @@
   });
 </script>
 
-{#if error}
-  <p class="notice" role="status">DMI-billedet kunne ikke hentes fra det lokale arkiv: {error}.</p>
-{:else if frame}
+{#if frame}
   <img class="weather-image" src={frame.url} alt={`${alt} · ${displayTime(frame.time)}`} onerror={() => { stop(); frameError = true; }} />
   <div class="controls">
     <button onclick={toggle} disabled={loading || frameError || frames.length < 2}>{playing ? 'Pause' : 'Afspil'}</button>
@@ -133,9 +133,10 @@
   {#if frameError}<p class="notice" role="status">Billedet kunne ikke vises.</p>{/if}
 {:else if loading}
   <p class="note" role="status">Henter arkiverede DMI-billeder …</p>
-{:else}
+{:else if !error}
   <p class="note" role="status">Der er endnu ikke arkiveret DMI-billeder. Indsamlingen gemmer ét nyt billede cirka hvert 15. minut i 24 timer.</p>
 {/if}
+{#if error}<p class="notice" role="status">DMI-billedet kunne ikke hentes fra det lokale arkiv: {error}.</p>{/if}
 {#if failed}<p class="notice" role="status">{failed} kortbillede(r) kunne ikke indlæses og er udeladt.</p>{/if}
 
 <style>

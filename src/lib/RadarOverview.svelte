@@ -124,6 +124,7 @@
     stopDmiAnimation();
     const request = new AbortController();
     dmiController = request;
+    const previousUrl = dmiFrames[dmiFrameIndex]?.url;
     try {
       const response = await fetch('/api/dmi-radar-frames', { signal: request.signal });
       const result = await response.json();
@@ -134,6 +135,7 @@
         signal: request.signal,
         onFrame: ({ frame, image }) => {
           if (destroyed || request.signal.aborted) return;
+          if (previousUrl) return;
           dmiImages.push(image);
           dmiFrames = [...dmiFrames.filter((item) => item.url !== frame.url), frame]
             .sort((a, b) => a.time - b.time);
@@ -145,7 +147,9 @@
       dmiFrames = loaded.loaded.map((item) => item.frame);
       dmiFailed = loaded.failed;
       const lastObservation = dmiFrames.findLastIndex((frame) => frame.kind === 'observation');
-      dmiFrameIndex = lastObservation >= 0 ? lastObservation : Math.max(0, dmiFrames.length - 1);
+      const previousIndex = dmiFrames.findIndex((frame) => frame.url === previousUrl);
+      dmiFrameIndex = previousIndex >= 0 ? previousIndex :
+        lastObservation >= 0 ? lastObservation : Math.max(0, dmiFrames.length - 1);
       dmiFrameImageError = false;
       dmiFramesError = null;
       if (dmiFrames.length < 2) stopDmiAnimation();
@@ -170,10 +174,12 @@
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
       if (destroyed || document.hidden) return;
+      const previousPath = timeline?.frames[index]?.path;
       stop();
       timeline = result;
       error = null;
-      showFrame(result.frames.length - 1);
+      const previousIndex = result.frames.findIndex((frame) => frame.path === previousPath);
+      showFrame(previousIndex >= 0 ? previousIndex : result.frames.length - 1);
       startAnimation();
     } catch (cause) {
       if (!destroyed) {
