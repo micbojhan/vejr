@@ -3,6 +3,7 @@ import test from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { runWithLiveWeather } from '../src/lib/server/raw-weather-fetch.js';
 import {
   createBbcMapStore,
   createBbcMapsService,
@@ -51,7 +52,22 @@ test('validates public map products and ignores the non-product timeslider entry
       ...mapIndex['uk-radar'],
       timeseries: [{ ...mapIndex['uk-radar'].timeseries[0], tileUrl: 'https://example.com/{z}/{x}/{y}.png' }]
     }
-  }), /unsupported map tile address/);
+  }), /no supported map products/);
+});
+
+test('omits unsupported products without discarding valid products', async (t) => {
+  const dir = await directory(t);
+  const index = structuredClone(mapIndex);
+  index['uk-broken'] = { timeseries: [] };
+  const service = createBbcMapsService({
+    store: createBbcMapStore({ directory: dir }), archiveOnly: () => false,
+    fetchImpl: async () => Response.json(index)
+  });
+  const fresh = await service.getIndex();
+  assert.deepEqual(fresh.products.map((product) => product.id), ['uk-radar']);
+  assert.deepEqual(fresh.omitted, ['uk-broken']);
+  const cached = await service.getIndex();
+  assert.deepEqual(cached.omitted, ['uk-broken']);
 });
 
 test('archives JSON snapshots for 30 days and expires images after 24 hours', async (t) => {
@@ -262,6 +278,36 @@ test('marks fallback JSON as stale and development serves the archive without ne
   await assert.rejects(archived.getObservations(['456']), /arkiv/);
 });
 
+test('development JSON access is archive-only except in the live collection context', async (t) => {
+  const dir = await directory(t);
+  const previous = process.env.NODE_ENV;
+  process.env.NODE_ENV = 'development';
+  t.after(() => {
+    if (previous === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previous;
+  });
+  let requests = 0;
+  const service = createBbcMapsService({
+    store: createBbcMapStore({ directory: dir }),
+    fetchImpl: async (input) => {
+      requests++;
+      return new URL(input).pathname.endsWith('/maps/index')
+        ? Response.json(mapIndex) : Response.json({ type: 'FeatureCollection', features: [] });
+    }
+  });
+  await assert.rejects(service.getIndex(), /arkiv/);
+  await assert.rejects(service.getObservations(['123']), /arkiv/);
+  assert.equal(requests, 0);
+  await runWithLiveWeather(async () => {
+    await service.getIndex();
+    await service.getObservations(['123']);
+  });
+  assert.equal(requests, 2);
+  assert.equal((await service.getIndex()).archiveOnly, true);
+  assert.equal((await service.getObservations(['123'])).archiveOnly, true);
+  assert.equal(requests, 2);
+});
+
 test('archives the complete sanitized raw index, including timeslider', async (t) => {
   const dir = await directory(t);
   const index = structuredClone(mapIndex);
@@ -328,6 +374,27 @@ test('tile routes share persistent rate limiting and per-product failure cooldow
   assert.deepEqual((await service().getBaseTile(5, 15, 21)).image, png());
   time += 31 * 60_000;
   assert.deepEqual((await service().getMapTile('uk-radar', key, 5, 7, 10)).image, png());
+});
+
+test('queued simultaneous tile requests stop when the first request is throttled', async (t) => {
+  const dir = await directory(t);
+  let requests = 0;
+  const service = createBbcMapsService({
+    store: createBbcMapStore({ directory: dir }), archiveOnly: () => false,
+    fetchImpl: async (input) => {
+      if (new URL(input).pathname.endsWith('/maps/index')) return Response.json(mapIndex);
+      requests++;
+      return new Response('', { status: 429, headers: { 'Retry-After': '1800' } });
+    }
+  });
+  const key = validateBbcMapIndex(mapIndex)[0].timeseries[0].key;
+  const results = await Promise.allSettled([
+    service.getMapTile('uk-radar', key, 5, 7, 10),
+    service.getMapTile('uk-radar', key, 5, 8, 10),
+    service.getBaseTile(5, 15, 21)
+  ]);
+  assert.ok(results.every((result) => result.status === 'rejected' && result.reason.status === 429));
+  assert.equal(requests, 1);
 });
 
 test('keeps per-frame tile progress when a new frame enters the index', async (t) => {

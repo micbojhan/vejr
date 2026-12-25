@@ -15,6 +15,7 @@
   let fetchedAt = $state(null);
   let indexStale = $state(false);
   let indexArchiveOnly = $state(false);
+  let omittedProducts = $state([]);
   let observationsError = $state(null);
   let observationsStale = $state(false);
   let observationsArchiveOnly = $state(false);
@@ -65,7 +66,7 @@
   }
 
   function start() {
-    if (!autoplay || playing || destroyed || document.hidden || tileError ||
+    if (!autoplay || playing || destroyed || document.hidden ||
         !selectedProduct || selectedProduct.timeseries.length < 2) return;
     playing = true;
     animationTimer = setInterval(() => {
@@ -77,7 +78,6 @@
 
   function updateWeatherLayer() {
     if (!map || !selectedProduct || !selectedFrame) return;
-    tileError = false;
     if (loadingLayer) map.removeLayer(loadingLayer);
     map.setMinZoom(selectedProduct.minZoom);
     map.setMaxZoom(selectedProduct.maxZoom);
@@ -104,6 +104,8 @@
     loadingLayer = layer;
     loadingTiles = true;
     let failed = false;
+    let loaded = 0;
+    layer.on('tileload', () => { loaded++; });
     layer.on('tileerror', () => {
       failed = true;
       if (weatherLayer === layer) { tileError = true; stop(); }
@@ -112,7 +114,7 @@
       if (loadingLayer !== layer) return;
       loadingTiles = false;
       loadingLayer = undefined;
-      if (failed) {
+      if (failed && !loaded) {
         map.removeLayer(layer);
         tileError = true;
         stop();
@@ -121,6 +123,7 @@
       if (weatherLayer) map.removeLayer(weatherLayer);
       weatherLayer = layer;
       displayedTimestamp = selectedFrame?.timestamp ?? null;
+      tileError = failed;
       layer.setOpacity(0.82);
       start();
     });
@@ -199,6 +202,9 @@
     } catch (cause) {
       if (!request.signal.aborted && !destroyed) {
         observationLayer?.clearLayers();
+        observationsStale = false;
+        observationsArchiveOnly = false;
+        observationsFetchedAt = null;
         observationsError = cause instanceof Error ? cause.message : 'Observationerne kunne ikke hentes.';
       }
     }
@@ -227,6 +233,9 @@
       fetchedAt = Number.isFinite(Date.parse(result.fetchedAt)) ? result.fetchedAt : null;
       indexStale = result.stale === true;
       indexArchiveOnly = result.archiveOnly === true;
+      omittedProducts = Array.isArray(result.omitted)
+        ? result.omitted.filter((id) => typeof id === 'string' && /^[a-z0-9-]{1,54}$/.test(id))
+        : [];
       error = null;
       if (!selectedProductId || !products.some((product) => product.id === selectedProductId)) {
         const preferred = products.find((product) => product.id === 'world-cloud-prec-fog')?.id ??
@@ -338,6 +347,7 @@
   <p class="attribution">Kortfliser og kortdata fra BBC. Dækning og tidspunkter varierer mellem produkterne.</p>
   {#if fetchedAt}<p class="note">Kortindeks hentet {displayTime(fetchedAt)}{indexArchiveOnly ? ' · fra arkiv' : ''}.</p>{/if}
   {#if indexStale}<p class="notice" role="status">Et ældre kortindeks fra arkivet anvendes; det kan være forældet.</p>{/if}
+  {#if omittedProducts.length}<p class="notice" role="status">Ugyldige eller ukendte kortprodukter er udeladt: {omittedProducts.join(', ')}.</p>{/if}
   {#if observationsStale}<p class="notice" role="status">Ældre observationer fra arkivet anvendes{observationsFetchedAt ? ` (hentet ${displayTime(observationsFetchedAt)})` : ''}; de kan være forældede.</p>
   {:else if observationsArchiveOnly && observationsFetchedAt}<p class="note">Observationer fra arkiv, hentet {displayTime(observationsFetchedAt)}.</p>{/if}
   {#if loading}<p class="note" role="status">Henter BBC-kortdata …</p>{/if}

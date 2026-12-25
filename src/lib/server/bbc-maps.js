@@ -101,26 +101,44 @@ function validateProduct(productId, product) {
   };
 }
 
-export function validateBbcMapIndex(payload) {
+function parseBbcMapIndex(payload) {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
     throw new Error('BBC returned an invalid map index');
   }
   const entries = Object.entries(payload).filter(([id]) => id !== 'timeslider');
   if (!entries.length || entries.length > 100) throw new Error('BBC returned an invalid map index');
-  return entries.map(([id, product]) => validateProduct(id, product));
+  const products = [];
+  const omitted = [];
+  for (const [id, product] of entries) {
+    try { products.push(validateProduct(id, product)); }
+    catch {
+      omitted.push(/^[a-z0-9-]{1,54}$/.test(id) ? id : 'ukendt');
+    }
+  }
+  if (!products.length) throw new Error('BBC returned no supported map products');
+  return { products, omitted };
+}
+
+export function validateBbcMapIndex(payload) {
+  return parseBbcMapIndex(payload).products;
 }
 
 function validateStoredIndex(payload) {
-  if (!Array.isArray(payload) || !payload.length || payload.length > 100) {
+  const products = Array.isArray(payload) ? payload : payload?.products;
+  const omitted = Array.isArray(payload) ? [] : payload?.omitted;
+  if (!Array.isArray(products) || !products.length || products.length > 100 ||
+      !Array.isArray(omitted) || omitted.length > 100 ||
+      omitted.some((id) => typeof id !== 'string' || !/^[a-z0-9-]{1,54}$/.test(id))) {
     throw new Error('Corrupt BBC map index archive');
   }
-  return payload.map((product) => {
+  const checkedProducts = products.map((product) => {
     const checked = validateProduct(product?.id, product);
     if (checked.timeseries.some((frame, i) => frame.key !== product.timeseries[i]?.key)) {
       throw new Error('Corrupt BBC map index archive');
     }
     return checked;
   });
+  return { products: checkedProducts, omitted };
 }
 
 function validateObservations(payload) {
@@ -465,7 +483,7 @@ export function createBbcMapsService({
   }
 
   async function loadIndex() {
-    return loadJson('index', indexUrl, indexFreshMs, validateBbcMapIndex, validateStoredIndex);
+    return loadJson('index', indexUrl, indexFreshMs, parseBbcMapIndex, validateStoredIndex);
   }
 
   async function getIndex() {
@@ -474,7 +492,8 @@ export function createBbcMapsService({
       fetchedAt: new Date(result.archivedAt).toISOString(),
       stale: result.stale,
       archiveOnly: Boolean(result.archiveOnly),
-      products: result.payload.map(({ id, region, timeseries, tileType, minZoom, minNativeZoom, maxZoom, boundingBox }) => ({
+      omitted: result.payload.omitted,
+      products: result.payload.products.map(({ id, region, timeseries, tileType, minZoom, minNativeZoom, maxZoom, boundingBox }) => ({
         id, region,
         timeseries: timeseries.map(({ timestamp, key }) => ({ timestamp, key })),
         tileType, minZoom, minNativeZoom, maxZoom,
@@ -496,7 +515,7 @@ export function createBbcMapsService({
   }
 
   async function getMapTile(productId, frameKey, z, x, y) {
-    const { payload: products } = await loadIndex();
+    const { payload: { products } } = await loadIndex();
     const product = products.find((candidate) => candidate.id === productId);
     if (!product) throw new TypeError('Unknown BBC map product');
     const frame = checkTileCoordinates(product, frameKey, z, x, y);
@@ -544,11 +563,14 @@ export function createBbcMapsService({
     collecting = (async () => {
       await store.cleanup();
       if (shouldStop()) return { attempted: 0, saved: 0, errors: [], stopped: true };
-      const { payload: products } = await loadIndex();
-      const errors = [];
+      const { payload: { products, omitted }, stale: indexStale } = await loadIndex();
+      const errors = indexStale ? ['index:stale'] : [];
+      if (omitted.length) errors.push(`index:omitted:${omitted.length}`);
       for (const id of ids) {
         if (shouldStop()) break;
-        try { await getObservations([id]); }
+        try {
+          if ((await getObservations([id])).stale) errors.push(`observations:${id}:stale`);
+        }
         catch { errors.push(`observations:${id}`); }
       }
       const cursors = await Promise.all(products.map(async (product) => {
@@ -654,7 +676,8 @@ export const bbcMaps = createBbcMapsService({ store: bbcMapStore });
 export const getBbcMapsIndex = (...args) => bbcMaps.getIndex(...args);
 export const getBbcMapObservations = (...args) => bbcMaps.getObservations(...args);
 /**
- * Schedule independently of UI requests: await collectBbcMaps({ maxTiles: 12, locations: ['2624652'], shouldStop }).
+ * Schedule independently of UI requests: await runWithLiveWeather(() =>
+ *   collectBbcMaps({ maxTiles: 12, locations: ['2624652'], shouldStop })).
  * maxTiles defaults to 12 (1–100); locations is an optional array of up to 10 BBC IDs;
  * shouldStop is an optional synchronous function. Returns { attempted, saved, errors, stopped };
  * index failures without an archived fallback throw. `attempted` counts queue entries, including cached tiles.
@@ -662,10 +685,11 @@ export const getBbcMapObservations = (...args) => bbcMaps.getObservations(...arg
  * Each call refreshes due JSON and advances persisted, per-product round-robin tile queues. UK coverage is
  * the advertised bounding box at minimum native zoom; world coverage is at zoom 2 (or the minimum native
  * zoom). Other areas/zooms and the basemap are fetched on demand. A failed product cools down for at least
- * 15 minutes; HTTP 429 pauses all collector tile requests, respecting Retry-After up to 24 hours.
+ * 15 minutes; HTTP 429 pauses uncached tile requests (including API routes), respecting Retry-After up to 24 hours.
  *
  * SQLite retains successful sanitized index/observation JSON snapshots for 30 days and tile images for at
  * most 24 hours; the 8,000-tile/256 MiB cap can evict images sooner. Cleanup runs on archive access.
- * The latest unexpired JSON may be served on upstream failure, with its original fetchedAt timestamp.
+ * The latest unexpired JSON may be served on upstream failure with stale: true and its original fetchedAt.
+ * In development JSON reads are archive-only unless called inside runWithLiveWeather.
  */
 export const collectBbcMaps = (...args) => bbcMaps.collect(...args);
