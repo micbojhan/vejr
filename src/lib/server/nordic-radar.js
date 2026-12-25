@@ -35,6 +35,7 @@ export function createNordicRadarClient(fetchImpl = fetch, now = () => Date.now(
       return {
         payload: image.toString('base64'),
         lastModified: response.status === 304 ? response.headers.get('Last-Modified') ?? previous.lastModified : response.headers.get('Last-Modified'),
+        retrievedAt: response.status === 304 ? previous?.retrievedAt ?? null : new Date(now()).toISOString(),
         expiresAt: Math.max(now() + minimumCacheTime, Number.isNaN(expires) ? 0 : expires)
       };
     });
@@ -44,7 +45,11 @@ export function createNordicRadarClient(fetchImpl = fetch, now = () => Date.now(
         (image.subarray(0, 6).toString('ascii') !== 'GIF89a' && image.subarray(0, 6).toString('ascii') !== 'GIF87a')) {
       throw new Error('MET cache contains an invalid radar image');
     }
-    return { image, lastModified: record.lastModified, expiresAt: record.expiresAt };
+    return {
+      image, lastModified: record.lastModified, expiresAt: record.expiresAt,
+      retrievedAt: typeof record.retrievedAt === 'string' && Number.isFinite(Date.parse(record.retrievedAt))
+        ? record.retrievedAt : null
+    };
   };
 }
 

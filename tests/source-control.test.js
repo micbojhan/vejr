@@ -71,6 +71,12 @@ test('independent weather refresh preserves other data, prevents duplicate reque
   await ctx.controls.forecast.refresh();
   assert.equal(ctx.weather.forecastAll[0].time, 'new');
   assert.equal(ctx.controls.forecast.error, 'offline');
+  setHandler((url) => url.searchParams.get('part') === 'observations'
+    ? response({ observations: {}, updatedAt: '2026-01-03T00:00:00Z', observationError: 'offline' }) : null);
+  await ctx.controls.observations.refresh();
+  assert.equal(ctx.weather.observations.temp_dry.value, 5);
+  assert.equal(ctx.weather.updatedAt, null);
+  assert.equal(ctx.weather.forecastAll[0].time, 'new');
   cleanup();
 });
 
@@ -85,6 +91,11 @@ test('single-model refresh retains failed data and ignores obsolete city respons
   assert.equal(ctx.europeanForecasts.knmi.data.retrievedAt, '2026-01-01T01:00:00Z');
   assert.equal(ctx.europeanForecasts.ukmo.data.retrievedAt, '2026-01-01T02:00:00Z');
   assert.equal(ctx.sourceResults.european.knmi.error, 'offline');
+  ctx.climate = { mean_temp: { data: { points: [{ value: 5 }] } } };
+  setHandler((url) => url.pathname === '/api/dmi-climate' ? response({ error: 'offline' }) : null);
+  await ctx.controls.climate.refresh();
+  assert.equal(ctx.climate.mean_temp.data.points[0].value, 5);
+  assert.equal(ctx.sourceResults.climate.error, 'offline');
   let resolve;
   setHandler((url) => url.searchParams.get('part') === 'forecast'
     ? new Promise((done) => { resolve = done; }) : null);

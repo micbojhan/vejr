@@ -316,7 +316,7 @@
     // Keep a successful resource when a grouped response reports a later failure.
     const mergeResources = (previous, next) => {
       if (!previous || !next || typeof next !== 'object' || Array.isArray(next)) return next;
-      if (next.error && !next.data && previous.data) return { ...previous };
+      if (next.error && !next.data) return { ...previous };
       const merged = { ...next };
       for (const key of Object.keys(next)) {
         if (next[key] && typeof next[key] === 'object' && !Array.isArray(next[key])) {
@@ -338,7 +338,8 @@
       }
       if (next.observationError) {
         merged.observations = { ...next.observations };
-        for (const key of Object.keys(next.observationErrors ?? {})) {
+        const failed = next.observationErrors ? Object.keys(next.observationErrors) : Object.keys(weather.observations ?? {});
+        for (const key of failed) {
           if (weather.observations?.[key]) {
             merged.observations[key] = weather.observations[key];
             merged.updatedAt = null;
@@ -680,6 +681,7 @@
       <TodayTomorrow {city} sources={forecastSources} {climate} {climateLoading} {climateError} {forecastLoading} {forecastErrors} {historicalForecast} {historicalLoading} {historicalError} onchartkeydown={scrollHourlyForecast} />
       {#if hasDmiCoverage}
         <SourceControl label="DMI kommuneværdier (samlet)" timeZone={city.timeZone} {...controls.climate}
+        error={controls.climate?.error || sourceResults.climate?.error}
           items={siteItems('climate', climate, [['mean_temp', 'Temperatur'], ['acc_precip', 'Nedbør'], ['mean_wind_speed', 'Vind']])} />
         <DmiClimate {city} {climate} loading={climateLoading && !climate} error={climate ? null : climateError} />
       {/if}
@@ -688,6 +690,7 @@
     {#if hasDmiSite}
       <div class="comparison">
         <SourceControl label="DMI webdata (samlet)" timeZone={city.timeZone} {...controls.dmi}
+          error={controls.dmi?.error || sourceResults.dmi?.error}
           items={[...siteItems('dmi', dmiSite, [['forecast', 'Prognose'], ['location', 'Regionaludsigt og sol'], ['warnings', 'Varsler']]),
             ...(city.id === 'aarhus' ? [
               resourceItem('Vandstandsmålinger', sourceResults.dmi?.seaLevel?.data?.observations ?? sourceResults.dmi?.seaLevel, dmiSite?.seaLevel?.data?.observations),
@@ -699,6 +702,7 @@
 
     <div class="comparison">
       <SourceControl label="Yr webdata (samlet)" timeZone={city.timeZone} {...controls.yr}
+        error={controls.yr?.error || sourceResults.yr?.error}
         items={siteItems('yr', yrSite, [['forecast', 'Prognose'], ['location', 'Sted'], ['warnings', 'Varsler'], ['celestial', 'Sol og måne']])} />
       <YrOverview {city} site={yrSite} loading={yrLoading && !yrSite} error={yrSite ? null : yrError} />
     </div>

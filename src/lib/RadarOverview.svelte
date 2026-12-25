@@ -30,6 +30,7 @@
   let radarLayer;
   let leaflet;
   let timeline = $state(null);
+  let timelineRetrievedAt = $state(null);
   let index = $state(0);
   let playing = $state(false);
   let autoplay = !Number.isFinite(requestedTime);
@@ -50,6 +51,13 @@
   let dmiRefreshing = $state(false);
   let dmiAnimationTimer;
   let metError = $state(false);
+  let metRadarLoading = $state(false);
+  let metRadarLoaded = $state(false);
+  let metRadarUrl = $state('/api/nordic-radar');
+  let metRadarRetrievedAt = $state(null);
+  let metRadarObjectUrl;
+  let metRadarController;
+  let metRadarMetadataController;
   let animationTimer;
   let pending = false;
   let initializing = false;
@@ -85,6 +93,19 @@
   const displayDmiFrameTime = (milliseconds) => new Date(milliseconds).toLocaleString('da-DK', {
     timeZone: 'Europe/Copenhagen', weekday: 'short', hour: '2-digit', minute: '2-digit'
   });
+  const displayRetrievedAt = (milliseconds) => new Date(milliseconds).toLocaleString('da-DK', {
+    timeZone: 'Europe/Copenhagen', weekday: 'short', day: 'numeric', month: 'short',
+    hour: '2-digit', minute: '2-digit'
+  });
+  async function fetchMetRadarRetrievedAt(signal) {
+    try {
+      const response = await fetch('/api/nordic-radar', { method: 'HEAD', signal });
+      const value = response.headers.get('X-Weather-Source-Fetched-At');
+      return response.ok && Number.isFinite(Date.parse(value)) ? Date.parse(value) : null;
+    } catch {
+      return null;
+    }
+  }
   const dmiFrameLabel = (frame) => `${frame.kind === 'forecast' ? 'Fremskrivning (prognose)' : 'Observation'} – ${displayDmiFrameTime(frame.time)}`;
 
   function showFrame(nextIndex) {
@@ -207,6 +228,8 @@
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
       if (destroyed || document.hidden) return;
+      timelineRetrievedAt = Number.isFinite(Date.parse(result.retrievedAt))
+        ? Date.parse(result.retrievedAt) : null;
       const previousPath = timeline?.frames[index]?.path;
       stop();
       timeline = result;
@@ -225,7 +248,40 @@
     }
   }
 
+  async function refreshMetRadar() {
+    if (metRadarLoading || destroyed) return;
+    metRadarLoading = true;
+    metRadarMetadataController?.abort();
+    const request = new AbortController();
+    metRadarController = request;
+    try {
+      const retrievedAt = await fetchMetRadarRetrievedAt(request.signal);
+      const response = await fetch('/api/nordic-radar', { signal: request.signal });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const image = await response.blob();
+      if (destroyed || request.signal.aborted) return;
+      const objectUrl = URL.createObjectURL(image);
+      if (metRadarObjectUrl) URL.revokeObjectURL(metRadarObjectUrl);
+      metRadarObjectUrl = objectUrl;
+      metRadarUrl = objectUrl;
+      metRadarLoaded = true;
+      metRadarRetrievedAt = retrievedAt;
+      metError = false;
+    } catch {
+      if (!request.signal.aborted && !destroyed) metError = true;
+    } finally {
+      if (metRadarController === request) metRadarController = undefined;
+      if (!destroyed && !request.signal.aborted) metRadarLoading = false;
+    }
+  }
+
   onMount(() => {
+    metRadarMetadataController = new AbortController();
+    const metadataRequest = metRadarMetadataController;
+    fetchMetRadarRetrievedAt(metadataRequest.signal).then((retrievedAt) => {
+      if (!destroyed && !metadataRequest.signal.aborted) metRadarRetrievedAt = retrievedAt;
+    });
+
     async function initialize() {
       if (initializing || map || document.hidden) return;
       initializing = true;
@@ -287,12 +343,15 @@
     return () => {
       destroyed = true;
       dmiController?.abort();
+      metRadarController?.abort();
+      metRadarMetadataController?.abort();
       stop();
       stopDmiAnimation();
       clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisibilityChange);
       map?.remove();
       dmiImages = [];
+      if (metRadarObjectUrl) URL.revokeObjectURL(metRadarObjectUrl);
     };
   });
 </script>
@@ -303,6 +362,9 @@
   <p class="note">RainViewer samler radarer fra flere lande og angiver blandt andre DMI, Meteorologisk institutt og tyske DWD som kilder. Dækningen kan variere; mørke områder angiver manglende radardækning. Kortets tidspunkt er billedets genereringstid, ikke nødvendigvis måletiden for alle radarer.</p>
   <div class="radar-map" bind:this={mapElement} role="region" aria-label={`Europæisk radarkort med ${city.name} markeret`}></div>
   {#if !onTimelineChange}<p class="note">RainViewer-datahentning: ukendt.</p>{/if}
+  <p class="note">RainViewer-tidslinje hentet: {timelineRetrievedAt === null
+    ? 'ukendt'
+    : displayRetrievedAt(timelineRetrievedAt)}. Flisernes hentetid: ukendt.</p>
   {#if !onTimelineChange}<div class="controls">
     <button onclick={loadTimeline} disabled={pending}>Opdater RainViewer-radar</button>
     <button onclick={toggleAnimation} disabled={!timeline}>{playing ? 'Pause' : 'Afspil'}</button>
@@ -355,7 +417,16 @@
     <article>
       <h4>MET Norway – nordisk radar</h4>
       <p class="note">Animation af de seneste cirka tre timers observationer.</p>
-      {#if metError}<p class="notice">MET Norways radaranimation kunne ikke hentes.</p>{:else}<img src="/api/nordic-radar" alt="MET Norways animerede nordiske radarkort" loading="lazy" onerror={() => metError = true} />{/if}
+      <p class="note">MET-GIF hentet: {metRadarRetrievedAt === null
+        ? 'ukendt'
+        : displayRetrievedAt(metRadarRetrievedAt)}.</p>
+      <button onclick={refreshMetRadar} disabled={metRadarLoading}>
+        {metRadarLoading ? 'Opdaterer MET-radar …' : 'Opdater MET-radar'}
+      </button>
+      {#if metError}<p class="notice" role="status">MET Norways radar kunne ikke {metRadarLoaded ? 'opdateres; tidligere animation vises stadig' : 'hentes'}.</p>{/if}
+      <img src={metRadarUrl} alt="MET Norways animerede nordiske radarkort" loading="lazy"
+        onload={() => { metRadarLoaded = true; metError = false; }}
+        onerror={() => metError = true} />
       <a href={`https://www.yr.no/nb/kart/radar/2-${city.yrId}`}>Åbn Yr’s nedbørskort for {city.name}</a>
       <p class="note">På Yr kan du vælge “Nå” for observationer og korttidsfremskrivning eller “3 dager” for nedbørsprognosen. Det er en separat visning fra MET-animationen ovenfor.</p>
     </article>

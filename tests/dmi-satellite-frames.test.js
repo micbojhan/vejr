@@ -30,13 +30,13 @@ test('archives per-layer observation times, deduplicates, sorts and expires by c
   let now = Date.parse('2026-12-19T13:00:00Z');
   const store = createDmiSatelliteFrameStore({ directory: await directory(t), now: () => now });
   const image = png();
-  await store.save({ layer: 'msg_ir', time: now, image });
-  assert.deepEqual(await store.save({ layer: 'msg_ir', time: now, image }), { saved: false });
-  await store.save({ layer: 'msg_ir', time: now - 1, image });
+  await store.save({ layer: 'msg_ir', time: now, capturedAt: now, image });
+  assert.deepEqual(await store.save({ layer: 'msg_ir', time: now, capturedAt: now, image }), { saved: false });
+  await store.save({ layer: 'msg_ir', time: now - 1, capturedAt: now, image });
   await store.save({ layer: 'msg_hrv', time: now, image });
   assert.deepEqual(await store.listRecent('msg_ir'), [
-    { time: now - 1, url: `/api/dmi-satellite-frames/msg_ir/${now - 1}` },
-    { time: now, url: `/api/dmi-satellite-frames/msg_ir/${now}` }
+    { time: now - 1, capturedAt: now, url: `/api/dmi-satellite-frames/msg_ir/${now - 1}` },
+    { time: now, capturedAt: now, url: `/api/dmi-satellite-frames/msg_ir/${now}` }
   ]);
   assert.deepEqual(await store.get('msg_hrv', now), image);
   assert.equal(await store.get('sattest', now), null);
@@ -197,9 +197,9 @@ test('local routes list and serve archived frames with validation and no upstrea
     const { GET: list } = await import(${JSON.stringify(listUrl)});
     const { GET: image } = await import(${JSON.stringify(imageUrl)});
     const time = Date.now();
-    await store.save({ layer: 'msg_ir', time, image: PNG.sync.write(new PNG({ width: 512, height: 512 })) });
+    await store.save({ layer: 'msg_ir', time, capturedAt: time, image: PNG.sync.write(new PNG({ width: 512, height: 512 })) });
     const result = await list({ params: { layer: 'msg_ir' } });
-    assert.deepEqual(await result.json(), { frames: [{ time, url: '/api/dmi-satellite-frames/msg_ir/' + time }] });
+    assert.deepEqual(await result.json(), { frames: [{ time, capturedAt: time, url: '/api/dmi-satellite-frames/msg_ir/' + time }] });
     assert.equal((await list({ params: { layer: 'bad' } })).status, 400);
     const response = await image({ params: { layer: 'msg_ir', time: String(time) } });
     assert.equal(response.status, 200);
