@@ -14,8 +14,9 @@ export async function GET() {
     });
   }
 
-  export async function HEAD() {
-    const response = await GET();
-    return new Response(null, { status: response.status, headers: response.headers });
-  }
+}
+
+export async function HEAD() {
+  const response = await GET();
+  return new Response(null, { status: response.status, headers: response.headers });
 }
