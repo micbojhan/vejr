@@ -95,9 +95,12 @@
     {#if !points.length}
       <p role="status">Ingen anvendelige værdier for denne kilde på den valgte lokale dag.</p>
     {:else}
-      <p class="note">Cirklerne viser skydække fra tom (0 %) til fyldt, ikke vejrtype eller dagslys. Nedbør gælder den følgende time. Vindpile peger med vinden; grader angiver retningen, vinden kommer fra. Manglende værdier er ikke nul.</p>
-      <p class="note">Skravering i nedbørsruden: ukendt eller ikke dokumenteret nedbør. Ingen søjle uden skravering betyder kendt 0 mm. Søjler afklippes ved dagens grænser; værdien gælder hele den oprindelige time.</p>
-      <p class="note">Peg, klik eller tryk på grafen for at vælge nærmeste tidspunkt, eller brug skyderen.</p>
+      <p class="note">Skravering: ukendt nedbør · vælg et tidspunkt i grafen eller på skyderen.</p>
+      <details>
+        <summary>Sådan læses grafen</summary>
+        <p class="note">Cirklerne viser skydække fra tom (0 %) til fyldt, ikke vejrtype eller dagslys. Nedbør gælder den følgende time. Vindpile peger med vinden; grader angiver retningen, vinden kommer fra. Manglende værdier er ikke nul.</p>
+        <p class="note">Skravering i nedbørsruden: ukendt eller ikke dokumenteret nedbør. Ingen søjle uden skravering betyder kendt 0 mm. Søjler afklippes ved dagens grænser; værdien gælder hele den oprindelige time.</p>
+      </details>
       <div class="scroll">
         <svg viewBox="0 0 1160 425" role="img" aria-labelledby="chart-title chart-desc"
           onpointerdown={(event) => pointer.down(event)}

@@ -373,8 +373,11 @@
           {#if chart.graph}
             {#if chart.key === 'temperature'}
               {#if temperatureComparison?.points.length}
-                <p class="note">Blå bånd viser laveste–højeste timevise temperatur blandt de viste individuelle modelkilder; hvert tidspunkt kræver mindst 2 faktiske modelværdier. Orange markering betyder forskel på mindst {largeTemperatureDifferenceThreshold} °C. Dette er en forskel mellem modelprognoser – ikke sandsynlighed eller GEFS-ensemblets spredning; observationer, BBC, GEFS og periodegennemsnit indgår ikke.
-                  {temperatureComparison.points.some((point) => point.largeDifference) ? ` ${temperatureComparison.points.filter((point) => point.largeDifference).length} tidspunkter har denne forskel.` : ' Ingen viste tidspunkter når tærsklen.'}</p>
+                <p class="note">Blåt: modelspænd · orange: forskel på mindst {largeTemperatureDifferenceThreshold} °C.</p>
+                <details><summary>Om modelspændet</summary>
+                  <p class="note">Båndet viser laveste–højeste timevise temperatur blandt de viste individuelle modelkilder; hvert tidspunkt kræver mindst 2 faktiske modelværdier. Det er en forskel mellem modelprognoser – ikke sandsynlighed eller GEFS-ensemblets spredning; observationer, BBC, GEFS og periodegennemsnit indgår ikke.
+                    {temperatureComparison.points.some((point) => point.largeDifference) ? ` ${temperatureComparison.points.filter((point) => point.largeDifference).length} tidspunkter har stor forskel.` : ' Ingen viste tidspunkter når tærsklen.'}</p>
+                </details>
               {:else if buckets}
                 <p class="note">Modelinterval vises ikke for samlede perioder; båndet kræver timevise individuelle modelpunkter.</p>
               {:else}
@@ -388,7 +391,10 @@
             {/if}
             {#if chart.key === 'windSpeed'}
               {#if windComparison?.points.length}
-                <p class="note">Vindbåndet viser laveste–højeste timevise vindhastighed ved 10 m i m/s blandt kilder, hvor Open-Meteos svarkontrol bekræfter både tidsstempel og enheden m/s; hvert tidspunkt kræver mindst 2 faktiske modelværdier. Orange markering betyder forskel på mindst {largeWindDifferenceThreshold} m/s (18 km/t). Yr, MET Norways API, DMI-site, observationer, BBC og GEFS-ensemble indgår ikke, da vindhøjde/enheder ikke er verificeret af samme kontrol. Modelspænd er uenighed mellem prognoser – ikke et usikkerheds- eller sandsynlighedsinterval.</p>
+                <p class="note">Blåt: modelspænd · orange: forskel på mindst {largeWindDifferenceThreshold} m/s.</p>
+                <details><summary>Om modelspændet</summary>
+                  <p class="note">Vindbåndet viser laveste–højeste timevise vindhastighed ved 10 m i m/s blandt kilder, hvor Open-Meteos svarkontrol bekræfter både tidsstempel og enheden m/s; hvert tidspunkt kræver mindst 2 faktiske modelværdier. Yr, MET Norways API, DMI-site, observationer, BBC og GEFS-ensemble indgår ikke, da vindhøjde/enheder ikke er verificeret af samme kontrol. Modelspænd er uenighed mellem prognoser – ikke et usikkerheds- eller sandsynlighedsinterval.</p>
+                </details>
               {:else if buckets}
                 <p class="note">Vindspænd vises ikke for samlede perioder; sammenligningen kræver samtidige timeværdier.</p>
               {:else}
@@ -396,7 +402,7 @@
               {/if}
             {/if}
             {#if chart.key === 'precipitation'}
-              <p class="note">Der vises ikke nedbørsspænd: kildernes akkumuleringsintervaller og mængdeenheder kan variere, så værdierne er ikke nødvendigvis sammenlignelige for samme tidsrum. Eksisterende kurver og tabel bevares.</p>
+              <p class="note">Intet nedbørsspænd: kildernes intervaller og enheder kan variere.</p>
             {/if}
             {#if chart.comparison}
               <div class="accuracy-summary">
@@ -481,7 +487,7 @@
                   aria-live={pinnedTime === cursorTime ? 'polite' : 'off'}>{buckets ? 'Periodeværdier (samlet for det viste tidsrum)' : 'Værdier ved præcis samme tidspunkt'} {chart.bbcOnly ? dateTime(cursorRows[chartIndex].time) : pointTime(cursorRows[chartIndex].time)} · {chart.sources.filter((source) => !hiddenSources.includes(source.id)).flatMap((source) => {
                     const value = cursorRows[chartIndex].values[source.id]?.[chart.key];
                     return Number.isFinite(value) ? [`${comparisonSourceLabel(source)}: ${number(value)} ${chart.unit}`] : [];
-                  }).join(' · ') || 'Ingen tilgængelige værdier'}{!chart.bbcOnly && !buckets && Number.isFinite(cursorRows[chartIndex].average[chart.key]) ? ` · Gennemsnit: ${number(cursorRows[chartIndex].average[chart.key])} ${chart.unit}` : ''}{#if cursorRanges[chartIndex]} · Modelspænd: {cursorRanges[chartIndex].count} kilder, {number(cursorRanges[chartIndex].low)}–{number(cursorRanges[chartIndex].high)} {chart.unit} (forskel {number(cursorRanges[chartIndex].difference)} {chart.unit}){cursorRanges[chartIndex].largeDifference ? ` · stor forskel (mindst ${chart.key === 'temperature' ? largeTemperatureDifferenceThreshold : largeWindDifferenceThreshold} ${chart.unit})` : ''}{:else if ['temperature', 'windSpeed'].includes(chart.key) && !buckets} · Intet fælles modelspænd ved dette tidspunkt{/if}. Ingen værdier interpoleres.</p>
+                  }).join(' · ') || 'Ingen tilgængelige værdier'}{!chart.bbcOnly && !buckets && Number.isFinite(cursorRows[chartIndex].average[chart.key]) ? ` · Gennemsnit: ${number(cursorRows[chartIndex].average[chart.key])} ${chart.unit}` : ''}{#if cursorRanges[chartIndex]}{' · '}Modelspænd: {cursorRanges[chartIndex].count} kilder, {number(cursorRanges[chartIndex].low)}–{number(cursorRanges[chartIndex].high)} {chart.unit} (forskel {number(cursorRanges[chartIndex].difference)} {chart.unit}){cursorRanges[chartIndex].largeDifference ? ` · stor forskel (mindst ${chart.key === 'temperature' ? largeTemperatureDifferenceThreshold : largeWindDifferenceThreshold} ${chart.unit})` : ''}{:else if ['temperature', 'windSpeed'].includes(chart.key) && !buckets}{' · '}Intet fælles modelspænd ved dette tidspunkt{/if}. Ingen værdier interpoleres.</p>
             {/if}
             {#if selectedPoint?.key === chart.key}<p class="point-detail" role="status">{selectedPoint.text}</p>{/if}
             <details>
