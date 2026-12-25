@@ -243,6 +243,16 @@ export function buildForecastPeriods({ sources = [], now = Date.now(), timeZone 
   };
 }
 
+export function splitForecastDays(buckets, sources, timeZone) {
+  const cal = calendar(timeZone);
+  const data = sourceData(sources);
+  return buckets.flatMap((day) => {
+    const boundaries = [Date.parse(day.start), ...[6, 12, 18].map((hour) => cal.boundary(day.date, hour)), Date.parse(day.end)];
+    return boundaries.slice(0, -1).map((start, index) =>
+      makeBucket(start, boundaries[index + 1], data, { date: day.date }, true));
+  });
+}
+
 export function ensembleNoonTemperatureRanges(buckets, timeZone) {
   const clock = new Intl.DateTimeFormat('en-GB', {
     timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23'

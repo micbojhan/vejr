@@ -169,6 +169,24 @@ test('historiske målinger vises særskilt fra prognoser i grafen', async () => 
   assert.doesNotMatch(body, /class="prominent"><i class="average/);
 });
 
+test('modelsammenligningen opsummerer fejl og beholder kilder synlige', async () => {
+  const body = await renderComponent('../src/lib/ForecastCharts.svelte', false, {
+    city: cities.hurghada, sources: [], graphHistoryError: 'Historikfejl', yrError: 'Yr-fejl'
+  });
+  assert.match(body, /Fejl og datavarsler: 2/);
+  const marker = body.indexOf('id="forecast-fetch-details"');
+  const start = body.lastIndexOf('<details', marker);
+  assert.ok(marker > start && start >= 0);
+  assert.doesNotMatch(body.slice(start, body.indexOf('>', marker)), /\sopen(?:=|\s|>)/);
+  assert.match(body, /Historikfejl/);
+  assert.match(body, /Yr-fejl/);
+  const credit = body.match(/<p class="attribution-compact\b[\s\S]*?<\/p>/)?.[0];
+  assert.ok(credit);
+  assert.match(credit, /BBC Weather/);
+  assert.match(credit, /NOAA GHCNh/);
+  assert.match(credit, /CC BY-SA 4\.0/);
+});
+
 test('nedbør vises som kurver med nulværdier, gennemsnit, målinger og fremhævning', async (t) => {
   const now = Date.parse('2026-12-19T14:30:00Z');
   t.mock.method(Date, 'now', () => now);
@@ -233,6 +251,27 @@ test('grafen viser nærmeste historiske prognose og sammenligningsgrundlaget', a
   const firstActual = temperatureGraph.indexOf('actual-line');
   const lastActual = temperatureGraph.lastIndexOf('actual-line');
   assert.ok(average >= 0 && average < highlight && highlight < firstActual && firstActual < lastActual);
+});
+
+test('uge- og flerdøgnsgrafer viser flere perioder pr. dag uden at opfinde data', async (t) => {
+  t.mock.method(Date, 'now', () => Date.parse('2026-12-25T00:00:00Z'));
+  const props = { city: cities.hurghada, sources: [{
+    id: 'met', label: 'MET', color: '#fff',
+    points: [
+      { time: '2026-12-26T00:00:00Z', temperature: 10 },
+      { time: '2026-12-26T06:00:00Z', temperature: 12 },
+      { time: '2026-12-26T12:00:00Z', temperature: 14 },
+      { time: '2026-12-26T18:00:00Z', temperature: 16 }
+    ]
+  }] };
+  for (const selection of ['7', '14', '21', 'weekThis']) {
+    const body = await renderComponent('../src/lib/ForecastCharts.svelte', false, props, selection);
+    const graph = body.match(/<svg[^>]*aria-label="Temperatur,[\s\S]*?<\/svg>/)?.[0];
+    assert.ok(graph, selection);
+    assert.equal((graph.match(/<circle\b/g) ?? []).length, 4, selection);
+    for (const value of ['10.0', '12.0', '14.0', '16.0']) assert.match(graph, new RegExp(`${value}[^<]*°C`));
+    assert.match(body, /fire seks-timers perioder/);
+  }
 });
 
 test('periodevalg viser lokale datoer og hele ugeakser, også med manglende data', async (t) => {

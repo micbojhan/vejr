@@ -1,7 +1,7 @@
 <script>
   import { onMount } from 'svelte';
   import { combineForecasts, compareHistoricalForecasts, forecastMetrics, forecastSourceStyles, makeAccuracyHighlights, makeForecastGraph } from './forecast-comparison.js';
-  import { buildForecastPeriods, ensembleNoonTemperatureRanges } from './forecast-periods.js';
+  import { buildForecastPeriods, ensembleNoonTemperatureRanges, splitForecastDays } from './forecast-periods.js';
 
   let { city, sources: availableSources, graphHistory, graphHistoryError, graphHistoryLoading, actualHistory, actualHistoryError, actualHistoryLoading, longForecast, dailyForecasts = [], ensembleError, ensembleLoading, yrError, metError, metModelError, iconError, dmiError, dmiModelError, knmiError, ukmoError, ecmwfError, meteoFranceError, chmiError, europeanError, gfsError, gemError, jmaError, cmaError, globalError, bbcError, yrLoading, iconLoading, dmiLoading, dmiModelLoading, metModelLoading, europeanLoading, globalLoading, bbcLoading, historyErrors = [], onPeriodChange } = $props();
 
@@ -43,6 +43,8 @@
     : ['7', '14', '21'].includes(selectedPeriod) ? periods.daily[selectedPeriod]
     : selectedPeriod === 'week2' ? periods.weeks[2] : selectedPeriod === 'week3' ? periods.weeks[3]
     : calendarWeekIndex >= 0 ? periods.calendarWeeks[calendarWeekIndex] : null);
+  let graphBuckets = $derived(buckets && selectedPeriod !== 'threeDays'
+    ? splitForecastDays(buckets, futureSources, city.timeZone) : buckets);
   let ensembleRanges = $derived(ensembleNoonTemperatureRanges(
     ['week2', 'week3'].includes(selectedPeriod) || calendarWeekIndex >= 0 ? buckets : periods.daily[21], city.timeZone));
   const pastPeriodValues = Array.from({ length: 9 }, (_, index) => `past${10 - index}`);
@@ -64,13 +66,13 @@
     : periods[selectedPeriod] ?? periods.centered);
   let domain = $derived(buckets
     ? { start: Date.parse(buckets[0].start), end: Date.parse(buckets.at(-1).end),
-      maxGap: (selectedPeriod === 'threeDays' ? 7 : 25) * 3_600_000 }
+      maxGap: 7 * 3_600_000 }
     : { start: Date.parse(currentPeriod.start), end: Date.parse(currentPeriod.end), hourlyTicks: true });
   let nowX = $derived(60 + (now - domain.start) * 900 / (domain.end - domain.start));
   let selectedSources = $derived(buckets
     ? futureSources.map((source) => ({
       ...source, duplicateOf: [],
-      points: buckets.map((bucket) => ({
+      points: graphBuckets.map((bucket) => ({
         time: bucket.start, ...bucket.sources.find((item) => item.id === source.id)?.means,
         precipitation: bucket.sources.find((item) => item.id === source.id)?.precipitation.total,
         counts: {
@@ -81,7 +83,7 @@
     }))
     : hasHistory ? graphSources : futureSources);
   let rows = $derived.by(() => {
-    if (buckets) return buckets.map((bucket, index) => ({
+    if (graphBuckets) return graphBuckets.map((bucket, index) => ({
       time: bucket.start,
       values: Object.fromEntries(selectedSources.map((source) => [source.id, source.points[index]])),
       average: Object.fromEntries(forecastMetrics.map(({ key }) => [key, null]))
@@ -150,6 +152,10 @@
     hour: '2-digit',
     minute: '2-digit'
   });
+  const pointTime = (time) => {
+    const end = graphBuckets?.find((bucket) => bucket.start === time)?.end;
+    return end ? `${dateTime(time)} – ${dateTime(end)}` : dateTime(time);
+  };
   const actualAge = (source, metric) => {
     const samples = source.points.filter((point) => Number.isFinite(point[metric]) &&
       Date.parse(point.time) >= domain.start && Date.parse(point.time) < domain.end)
@@ -205,6 +211,7 @@
       <p class="note">Før nu vises tidligere gemte prognoser sammen med særskilt markerede faktiske værdier, når de er tilgængelige. DMI-stationsmålinger er rå punktmålinger; kommuneværdier er arealværdier. For Hurghada vises forsinkede stationsmålinger fra lufthavnen HEGN og Open-Meteos IFS-reanalyse. Reanalysen kombinerer observationer med en vejrmodel og er ikke en lokal stationsmåling. Stationen prioriteres i sammenligningen, når der er tilstrækkeligt mange fælles tidspunkter; ellers bruges reanalysen. Referenceværdier indgår ikke i prognosegennemsnittet. Efter nu vises aktuelle prognoser. Manglende data efterlades tomme.</p>
     {:else if buckets}
       <p class="note">Hvert punkt er et simpelt gennemsnit af de tilgængelige prognosepunkter fra samme kilde i perioden. Kildernes antal og tidsafstand kan variere; det er ikke nødvendigvis et repræsentativt tidsvægtet gennemsnit. Der beregnes ikke gennemsnit på tværs af kilder for disse perioder. Nedbør summeres kun, når alle timer i perioden har en gyldig værdi. I dag vises kun fremtidige punkter.</p>
+      {#if selectedPeriod !== 'threeDays'}<p class="note">Uge- og flerdøgnsvisningerne viser fire seks-timers perioder pr. lokal dag, med færre punkter hvor data mangler.</p>{/if}
       {#if calendarWeekIndex >= 0}
         <p class="note">Kalenderuge fra mandag til søndag i {city.timeZone}. Tidligere dage og dage uden tilgængelige prognoser er tomme.</p>
       {/if}
@@ -373,7 +380,7 @@
                     <path d={line.path} class="forecast-line" stroke={line.color} />
                     {#each line.points as point (point.time)}
                       <circle cx={point.x} cy={point.y} r={line.id === 'average' ? 3 : line.id === 'yr' || line.id === 'dmi' ? 2.5 : 1.8} fill={line.color}>
-                        <title>{line.label}: {dateTime(point.time)} – {number(point.value)} {chart.unit}{point.detail ? ` · ${point.detail}` : ''}{point.retrievedAt ? ` · hentet ${dateTime(point.retrievedAt)}` : ''}{point.savedAt ? ` · gemt ${dateTime(point.savedAt)}` : ''}</title>
+                        <title>{line.label}: {pointTime(point.time)} – {number(point.value)} {chart.unit}{point.detail ? ` · ${point.detail}` : ''}{point.retrievedAt ? ` · hentet ${dateTime(point.retrievedAt)}` : ''}{point.savedAt ? ` · gemt ${dateTime(point.savedAt)}` : ''}</title>
                       </circle>
                     {/each}
                   </g>
@@ -405,7 +412,7 @@
                   <tbody>
                     {#each rows as row}
                       <tr>
-                        <th scope="row"><time datetime={row.time}>{dateTime(row.time)}</time>{#if selectedPeriod === 'threeDays'} · {partLabels[buckets.find((bucket) => bucket.start === row.time)?.part]}{/if}</th>
+                        <th scope="row"><time datetime={row.time}>{pointTime(row.time)}</time>{#if selectedPeriod === 'threeDays'} · {partLabels[buckets.find((bucket) => bucket.start === row.time)?.part]}{/if}</th>
                         {#each sources as source (source.id)}
                           <td>{number(row.values[source.id]?.[chart.key])}{#if buckets && row.values[source.id]?.counts?.[chart.key]} <small>({row.values[source.id].counts[chart.key]} punkter)</small>{/if}</td>
                         {/each}

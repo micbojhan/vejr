@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildForecastPeriods, DAY_PARTS, ensembleNoonTemperatureRanges } from '../src/lib/forecast-periods.js';
+import { buildForecastPeriods, DAY_PARTS, ensembleNoonTemperatureRanges, splitForecastDays } from '../src/lib/forecast-periods.js';
 import { cities } from '../src/lib/cities.js';
 
 const hour = 3_600_000;
@@ -105,6 +105,26 @@ test('daily views cover 7, 14 and 21 local dates starting today, including empty
   for (const [index, day] of result.daily[21].entries()) {
     if (index) assert.equal(result.daily[21][index - 1].end, day.start);
   }
+});
+
+test('six-hour local periods retain samples, gaps and precipitation coverage across DST', () => {
+  const points = Array.from({ length: 5 }, (_, i) =>
+    at(iso(Date.parse('2026-03-28T23:00:00Z') + i * hour), { temperature: i, precipitation: 1 }));
+  points.push(at('2026-03-29T04:00:00Z', { temperature: 9 }));
+  const sources = [{ id: 'met', precipitationInterval: 'following-hour', points }];
+  const periods = buildForecastPeriods(options(sources, '2026-03-28T12:00:00Z'));
+  const day = periods.daily[7][1];
+  const parts = splitForecastDays([day], sources, 'Europe/Copenhagen');
+  assert.deepEqual(parts.map(({ start }) => start), [
+    '2026-03-28T23:00:00.000Z', '2026-03-29T04:00:00.000Z',
+    '2026-03-29T10:00:00.000Z', '2026-03-29T16:00:00.000Z'
+  ]);
+  assert.equal(parts.at(-1).end, day.end);
+  assert.equal(parts[0].sources[0].means.temperature, 2);
+  assert.equal(parts[0].sources[0].precipitation.total, 5);
+  assert.equal(parts[1].sources[0].means.temperature, 9);
+  assert.equal(parts[1].sources[0].precipitation.total, null);
+  assert.equal(parts[2].sources[0].means.temperature, null);
 });
 
 test('future individual days and successive weeks use local calendar offsets and half-open boundaries', () => {
