@@ -258,10 +258,12 @@ test('grafen viser nærmeste historiske prognose og sammenligningsgrundlaget', a
   assert.match(body, /<summary[^>]*>Reference og datagrundlag<\/summary>/);
   assert.match(body, /<button[^>]*aria-pressed="false"[^>]*>[\s\S]*?MET Norway<\/button>/);
   assert.match(body, /<button[^>]*aria-pressed="false"[^>]*>[\s\S]*?ICON<\/button>/);
+  assert.match(body, /Peg på en model eller kurve for at fremhæve den/);
   assert.match(body, /class="accuracy-outline\b/);
   assert.match(body, /Ikke nok sammenlignelige historiske data/);
   const temperatureGraph = body.match(/<svg[^>]*aria-label="Temperatur,[\s\S]*?<\/svg>/)?.[0];
   assert.ok(temperatureGraph);
+  assert.equal((temperatureGraph.match(/class="line-hit-area\b/g) ?? []).length, 2);
   assert.equal((temperatureGraph.match(/class="gridline vertical\b/g) ?? []).length, 24);
   assert.equal((temperatureGraph.match(/y="178"[^>]*>\d{2}<\/text>/g) ?? []).length, 24);
   const average = temperatureGraph.indexOf('average-line');

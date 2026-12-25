@@ -8,6 +8,7 @@
   let now = $state(Date.now());
   let selectedPeriod = $state('centered');
   let highlightedSources = $state([]);
+  let hoveredSource = $state(null);
   const duplicateSources = { met: ['yr'], 'met-model': ['yr', 'met'], 'dmi-model': ['dmi'] };
   onMount(() => {
     const timer = setInterval(() => { now = Date.now(); }, 60_000);
@@ -96,6 +97,8 @@
     forecastMetrics.some(({ key }) => Number.isFinite(row.values[source.id]?.[key]))
   )));
   let activeHighlights = $derived(highlightedSources.filter((id) => sources.some((source) => source.id === id)));
+  let visibleHighlights = $derived(hoveredSource && sources.some((source) => source.id === hoveredSource)
+    ? [hoveredSource] : activeHighlights);
   let comparisonRows = $derived(hasHistory
     ? combineForecasts(selectedSources.map((source) => ({ ...source, duplicateOf: [] })), now, domain.end, domain.start)
     : []);
@@ -336,14 +339,14 @@
         <p class="note">Dage i perioden: {buckets.map((bucket) => calendarLabel(bucket.date)).join(' · ')}</p>
       {/if}
     {:else}
-      <p class="legend-hint">Vælg en eller flere modeller for at fremhæve deres kurver.</p>
+      <p class="legend-hint">Peg på en model eller kurve for at fremhæve den. Klik for at fastholde en eller flere modeller.</p>
       <div class="legend" role="group" aria-label="Fremhæv modeller i graferne">
         {#if hasAverage}<span class="prominent"><i class="average"></i>Gennemsnit</span>{/if}
         {#each sources as source (source.id)}
           {#if isActual(source.id)}
             <span class="prominent"><i class="actual" style={`--line-color: ${source.color}`}></i>{source.label}</span>
           {:else}
-            <button type="button" class:selected={activeHighlights.includes(source.id)} aria-pressed={activeHighlights.includes(source.id)} onclick={() => toggleSource(source.id)}>
+            <button type="button" data-source={source.id} class:selected={activeHighlights.includes(source.id)} class:hovered={hoveredSource === source.id} aria-pressed={activeHighlights.includes(source.id)} onpointerenter={(event) => { if (event.pointerType === 'mouse') hoveredSource = source.id; }} onpointerleave={() => { hoveredSource = null; }} onclick={() => toggleSource(source.id)}>
               <i class:highlight={source.id === 'yr' || source.id === 'dmi'} style={`--line-color: ${source.color}`}></i>{source.label}
             </button>
           {/if}
@@ -384,9 +387,11 @@
                   <text x={nowX} y="12" text-anchor="middle" class="now-label">Nu</text>
                 {/if}
                 {#snippet graphLine(line)}
-                  <g class={{ 'average-line': line.id === 'average', 'highlight-line': line.id === 'yr' || line.id === 'dmi', 'actual-line': isActual(line.id), 'selected-line': activeHighlights.includes(line.id), 'muted-line': activeHighlights.length > 0 && line.id !== 'average' && !isActual(line.id) && !activeHighlights.includes(line.id) }}>
+                  <g data-source={line.id} class={{ 'average-line': line.id === 'average', 'highlight-line': line.id === 'yr' || line.id === 'dmi', 'actual-line': isActual(line.id), 'selected-line': visibleHighlights.includes(line.id), 'muted-line': visibleHighlights.length > 0 && line.id !== 'average' && !isActual(line.id) && !visibleHighlights.includes(line.id) }} onpointerenter={(event) => { if (event.pointerType === 'mouse' && line.id !== 'average' && !isActual(line.id)) hoveredSource = line.id; }} onpointerleave={() => { if (hoveredSource === line.id) hoveredSource = null; }}>
                     {#if line.id === 'average'}
                       <path d={line.path} class="average-outline" />
+                    {:else if !isActual(line.id)}
+                      <path d={line.path} class="line-hit-area"><title>{line.label}</title></path>
                     {/if}
                     <path d={line.path} class="forecast-line" stroke={line.color} />
                     {#each line.points as point (point.time)}
@@ -400,7 +405,7 @@
                   {@render graphLine(line)}
                 {/each}
                 {#each chart.highlights as highlight (highlight.id)}
-                  <g class="accuracy-highlight" class:muted-line={activeHighlights.length > 0 && !activeHighlights.includes(highlight.id)}>
+                  <g class="accuracy-highlight" class:muted-line={visibleHighlights.length > 0 && !visibleHighlights.includes(highlight.id)}>
                     <path d={highlight.path} class="accuracy-outline" />
                     <path d={highlight.path} class="accuracy-line" stroke={highlight.color} />
                     {#each highlight.points as point (point.time)}
@@ -558,7 +563,7 @@
   .legend { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin: .4rem 0; }
   .legend span, .legend button { display: inline-flex; align-items: center; gap: .4rem; }
   .legend button, .reset-sources { color: #dceeff; background: #15273d; border: 1px solid #36506b; border-radius: 6px; padding: .35rem .55rem; cursor: pointer; font: inherit; font-size: .85rem; }
-  .legend button.selected { background: #294762; border-color: #b6dfff; }
+  .legend button.selected, .legend button.hovered { background: #294762; border-color: #b6dfff; }
   .reset-sources { margin: .2rem 0; }
   .legend .prominent { font-weight: 700; }
   .legend i { width: 1.5rem; border-top: 1.5px solid var(--line-color); opacity: .7; }
@@ -575,12 +580,14 @@
   .gridline { stroke: #36506b; stroke-width: 1; }
   .gridline.vertical { opacity: .5; }
   .now-line { stroke: #f9d776; stroke-dasharray: 4 4; stroke-width: 1.5; }
+  .accuracy-highlight { pointer-events: none; }
   .accuracy-outline, .accuracy-line { fill: none; stroke-linecap: round; }
   .accuracy-outline { stroke: #ffd34e; stroke-width: 7; }
   .accuracy-line { stroke-width: 3; }
   .accuracy-highlight circle { stroke: #ffd34e; stroke-width: 2; opacity: 1; }
   svg .now-label { fill: #f9d776; }
   .forecast-line { fill: none; stroke-width: 1.25; opacity: .5; }
+  .line-hit-area { fill: none; stroke: transparent; stroke-width: 8; pointer-events: stroke; }
   g:not(.highlight-line):not(.average-line) circle { opacity: .7; }
   .highlight-line .forecast-line { stroke-width: 2.75; opacity: 1; }
   .actual-line .forecast-line { stroke-width: 2.75; stroke-dasharray: 4 3; opacity: 1; }
