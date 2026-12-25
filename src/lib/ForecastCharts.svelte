@@ -51,10 +51,13 @@
   let hasPendingLoads = $derived(Boolean(graphHistoryLoading || (hasHistory && actualHistoryLoading) ||
     yrLoading || iconLoading || dmiLoading || dmiModelLoading || metModelLoading || europeanLoading ||
     globalLoading || ensembleLoading || bbcLoading));
-  let hasFetchErrors = $derived(Boolean(graphHistoryError || (hasHistory && (actualHistoryError || actualHistory?.errors?.length)) ||
-    historyErrors.length || yrError || metError || metModelError || iconError || dmiError ||
-    dmiModelError || europeanError || knmiError || ukmoError || ecmwfError || meteoFranceError ||
-    chmiError || globalError || gfsError || ensembleError || gemError || jmaError || cmaError || bbcError));
+  let fetchErrorCount = $derived([
+    graphHistoryError, hasHistory && actualHistoryError, yrError, metError, metModelError, iconError,
+    dmiError, dmiModelError, europeanError, knmiError, ukmoError, ecmwfError, meteoFranceError,
+    chmiError, globalError, gfsError, ensembleError, gemError, jmaError, cmaError, bbcError
+  ].filter(Boolean).length + historyErrors.length +
+    (hasHistory ? actualHistory?.errors?.length ?? 0 : 0));
+  let hasFetchErrors = $derived(fetchErrorCount > 0);
   let currentPeriod = $derived(pastPeriodValues.includes(selectedPeriod)
     ? periods.pastDays[Number(selectedPeriod.slice(4)) - 1]
     : futurePeriodValues.includes(selectedPeriod) ? periods.futureDays[Number(selectedPeriod.slice(3))]
@@ -265,8 +268,8 @@
     {#if hasPendingLoads || hasFetchErrors}
       <div class="fetch-status">
         {#if hasPendingLoads}<p role="status">Henter prognosedata…</p>{/if}
-        {#if hasFetchErrors}<p class="notice" role="status">Nogle data kunne ikke hentes. Se detaljer nedenfor.</p>{/if}
-        <details id="forecast-fetch-details" open={hasFetchErrors}>
+        {#if hasFetchErrors}<p class="notice" role="status">Fejl og datavarsler: {fetchErrorCount}. Åbn for detaljer.</p>{/if}
+        <details id="forecast-fetch-details">
           <summary>Vis detaljer om hentestatus og fejl</summary>
           {#if graphHistoryLoading}<p role="status">Henter gemt grafhistorik...</p>{/if}
           {#if graphHistoryError}<p class="notice" role="status">Gemt grafhistorik kunne ikke hentes: {graphHistoryError}</p>{/if}
@@ -469,6 +472,23 @@
         <p class="note">MET Norways langtidsprognose er ikke tilgængelig.</p>
       {/if}
     {/if}
+    <p class="attribution-compact">
+      Prognoser: <a href="https://www.yr.no/">Yr</a>, <a href="https://api.met.no/">MET Norway</a>,
+      <a href="https://www.dmi.dk/">DMI</a>, <a href="https://open-meteo.com/en/docs/dwd-api">DWD</a>,
+      <a href="https://www.knmi.nl/">KNMI</a>, <a href="https://www.ecmwf.int/">ECMWF</a>,
+      <a href="https://meteofrance.com/">Météo-France</a>, <a href="https://www.chmi.cz/">CHMI</a> og
+      <a href="https://www.metoffice.gov.uk/">Met Office</a>; flere modeller leveres og bearbejdes af
+      <a href="https://open-meteo.com/">Open-Meteo</a>. Globale modeller: <a href="https://www.weather.gov/">NOAA</a>,
+      <a href="https://weather.gc.ca/">Canadas vejrtjeneste</a> og <a href="https://www.jma.go.jp/">JMA</a>.
+      Licenser: <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a> (ECMWF, MET Norway,
+      KNMI og Open-Meteo); Met Office-data: <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>.
+      Data er bearbejdet og sammenlignet.
+      {#if city.id === 'hurghada'}
+        Historik: <a href="https://registry.opendata.aws/noaa-ghcnh/">NOAA GHCNh, HEGN (CC0)</a> og
+        <a href="https://open-meteo.com/en/docs/historical-weather-api">Open-Meteo / ECMWF IFS-reanalyse (CC BY 4.0)</a>.
+      {/if}
+      {#if city.bbcId}BBC: <a href={`https://www.bbc.com/weather/${city.bbcId}`}>BBC Weather</a>.{/if}
+    </p>
     <details class="attribution-details">
       <summary>Kilder og licenser</summary>
       <p class="attribution">Prognoser fra <a href="https://www.yr.no/">Yr</a>, <a href="https://api.met.no/">MET Norway</a>, <a href="https://www.dmi.dk/">DMI</a>, DWD, <a href="https://www.knmi.nl/">KNMI</a>, <a href="https://www.ecmwf.int/">ECMWF</a>, <a href="https://meteofrance.com/">Météo-France</a>, <a href="https://www.chmi.cz/">CHMI</a> og <a href="https://www.metoffice.gov.uk/">Met Office</a>; modellerne fra DWD, KNMI, ECMWF, Météo-France, CHMI og Met Office leveres og bearbejdes af <a href="https://open-meteo.com/">Open-Meteo</a>. Data er bearbejdet og sammenlignet. ECMWF, MET Norway, KNMI og Open-Meteo: <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. Powered by Met Office data: <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>; beregninger baseret på Met Office-data skal deles på samme eller kompatible vilkår.</p>
@@ -483,11 +503,12 @@
   section { border: 1px solid #253a55; border-radius: 14px; background: #101d2f; overflow: hidden; }
   .heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; padding: .9rem 1rem; border-bottom: 1px solid #253a55; }
   h2 { margin: 0; }
-  .heading span, .note, .attribution { color: #b7c8dc; }
+  .heading span, .note, .attribution, .attribution-compact { color: #b7c8dc; }
   .body { padding: 1rem; }
   .period-control { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: center; gap: .5rem; max-width: 34rem; }
   select { width: 100%; min-width: 0; padding: .55rem; color: #eef6ff; background: #15273d; border: 1px solid #536d89; border-radius: 6px; }
   .note, .attribution { font-size: .85rem; }
+  .attribution-compact { margin: 1rem 0 .4rem; padding-top: .75rem; border-top: 1px solid #253a55; font-size: .75rem; line-height: 1.5; }
   .accuracy { color: #ffe294; font-size: .85rem; }
   .source-details, .method-details, .attribution-details { color: #b7c8dc; font-size: .9rem; }
   .method-details, .source-details, .attribution-details, .fetch-status { margin-top: .75rem; }
