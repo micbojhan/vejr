@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { openMeteoCache } from '../src/lib/server/open-meteo-cache.js';
 import { createIconClient } from '../src/lib/server/icon.js';
 import { createMetModelClient } from '../src/lib/server/met-model.js';
 import { rawWeatherHistory } from '../src/lib/server/raw-weather-history.js';
@@ -59,6 +60,7 @@ test('begge API-endpoints leverer timeprognose og dailyError fra arkiv uden netv
     else process.env.NODE_ENV = previousEnv;
   });
   t.mock.method(globalThis, 'fetch', async () => { throw new Error('Uventet netværkskald'); });
+  t.mock.method(openMeteoCache, 'get', () => undefined);
   const resources = [];
   t.mock.method(rawWeatherHistory, 'latest', async ({ resource }) => {
     resources.push(resource);

@@ -443,7 +443,7 @@
     {/if}
   </p>
   {#if dev}
-    <p class="archive-notice" role="status">Prognoserne kommer fra gemte databasedata og kan være forældede. Automatisk indsamling sker separat.</p>
+    <p class="archive-notice" role="status">Vejrdata læses først fra databasen. Mangler data, forsøger serveren et livekald og gemmer et gyldigt svar til næste gang. Automatisk indsamling sker separat.</p>
   {/if}
   <Navigation {city} {station} {selectedStation} />
 </header>

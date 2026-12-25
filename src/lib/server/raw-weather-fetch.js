@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { cities } from '../cities.js';
+import { openMeteoCache } from './open-meteo-cache.js';
 import { normalizeArchivedRequestUrl, rawWeatherHistory } from './raw-weather-history.js';
 
 const liveWeatherContext = new AsyncLocalStorage();
@@ -235,7 +236,56 @@ function unavailable() {
   return Response.json({ error: 'Weather archive unavailable' }, { status: 503 });
 }
 
-export function createArchivedWeatherFetch({ fetchImpl = (...args) => fetch(...args), archive = rawWeatherHistory, now = Date.now, archiveOnly = isWeatherArchiveOnly } = {}) {
+export function createArchivedWeatherFetch({
+  fetchImpl = (...args) => fetch(...args),
+  archive = rawWeatherHistory,
+  now = Date.now,
+  archiveOnly = isWeatherArchiveOnly,
+  rateLimitCache = openMeteoCache
+} = {}) {
+  const pendingRequests = new Map();
+
+  async function fetchLive(args, details) {
+    const request = args[0] instanceof Request ? args[0] : undefined;
+    const method = String(args[1]?.method ?? request?.method ?? 'GET').toUpperCase();
+    const requestUrl = request?.url ?? String(args[0]);
+    const key = method === 'GET' ? `${method} ${requestUrl}` : undefined;
+    const pending = key && pendingRequests.get(key);
+    if (pending) return (await pending).clone();
+
+    const liveRequest = (async () => {
+      if (details?.source === 'open-meteo') rateLimitCache.assertAvailable(now());
+      const response = await fetchImpl(...args);
+      if (details?.source === 'open-meteo' && response.status === 429) {
+        rateLimitCache.recordRateLimit(now(), response.headers.get('retry-after'));
+      }
+      if (!response.ok || !details) return response;
+      const fetchedAt = new Date(now()).toISOString();
+      let payload;
+      try {
+        payload = await response.clone().json();
+      } catch {
+        return response;
+      }
+      const archivedUrl = normalizeArchivedRequestUrl(requestUrl);
+      try {
+        await archive.save({ ...details, fetchedAt, requestUrl: archivedUrl, payload });
+      } catch (error) {
+        console.error('Raw weather archive failed:', error);
+        throw error;
+      }
+      return response;
+    })();
+
+    if (key) pendingRequests.set(key, liveRequest);
+    try {
+      const response = await liveRequest;
+      return key ? response.clone() : response;
+    } finally {
+      if (key) pendingRequests.delete(key);
+    }
+  }
+
   return async function fetchArchivedWeather(...args) {
     let observationRequest = false;
     try {
@@ -244,14 +294,33 @@ export function createArchivedWeatherFetch({ fetchImpl = (...args) => fetch(...a
         url.pathname === '/v2/metObs/collections/observation/items';
     } catch { /* Invalid URLs are handled below or by fetch. */ }
     if (archiveOnly() || (observationRequest && isObservationArchiveOnly())) {
+      const request = args[0] instanceof Request ? args[0] : undefined;
+      const method = String(args[1]?.method ?? request?.method ?? 'GET').toUpperCase();
+      let details;
       try {
-        const method = (args[1]?.method ?? (args[0] instanceof Request ? args[0].method : 'GET')).toUpperCase();
-        const details = method === 'GET' ? identity(args[0], true) : undefined;
-        if (!details) return unavailable();
-        const snapshot = await archive.latest({ ...details, city: details.city ?? null });
-        if (!snapshot) return unavailable();
-        JSON.parse(snapshot.payloadJson);
-        if (typeof snapshot.fetchedAt !== 'string' || !Number.isFinite(Date.parse(snapshot.fetchedAt))) return unavailable();
+        details = method === 'GET' ? identity(args[0], true) : undefined;
+      } catch {
+        return unavailable();
+      }
+      if (!details) return unavailable();
+
+      let snapshot;
+      try {
+        snapshot = await archive.latest({ ...details, city: details.city ?? null });
+      } catch (error) {
+        console.error('Raw weather archive lookup failed:', error);
+        return unavailable();
+      }
+      if (snapshot) {
+        try {
+          JSON.parse(snapshot.payloadJson);
+          if (typeof snapshot.fetchedAt !== 'string' || !Number.isFinite(Date.parse(snapshot.fetchedAt))) {
+            throw new Error('Invalid archived fetchedAt timestamp');
+          }
+        } catch (error) {
+          console.error('Raw weather archive snapshot is invalid:', error);
+          return unavailable();
+        }
         for (let context = archiveTimestamps.getStore(); context; context = context.parent) {
           context.times.push(snapshot.fetchedAt);
         }
@@ -261,28 +330,10 @@ export function createArchivedWeatherFetch({ fetchImpl = (...args) => fetch(...a
             'x-weather-source-fetched-at': snapshot.fetchedAt
           }
         });
-      } catch {
-        return unavailable();
       }
     }
-    const response = await fetchImpl(...args);
     const details = identity(args[0]);
-    if (!response.ok || !details) return response;
-    const fetchedAt = new Date(now()).toISOString();
-    let payload;
-    try {
-      payload = await response.clone().json();
-    } catch {
-      return response;
-    }
-    try {
-      const requestUrl = normalizeArchivedRequestUrl(args[0] instanceof Request ? args[0].url : args[0]);
-      await archive.save({ ...details, fetchedAt, requestUrl, payload });
-    } catch (error) {
-      console.error('Raw weather archive failed:', error);
-      throw error;
-    }
-    return response;
+    return fetchLive(args, details);
   };
 }
 

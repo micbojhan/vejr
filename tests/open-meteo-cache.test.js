@@ -39,18 +39,17 @@ test('Open-Meteo models reuse an exact request across client restarts until expi
   assert.equal(calls, 4);
 });
 
-test('development archive-only requests bypass the persistent and memory caches', async (t) => {
+test('development requests reuse persistent SQLite forecasts across client instances', async (t) => {
   const previous = process.env.NODE_ENV;
   process.env.NODE_ENV = 'development';
   t.after(() => {
     if (previous === undefined) delete process.env.NODE_ENV;
     else process.env.NODE_ENV = previous;
   });
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'vejr-meteo-dev-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  let now = Date.parse('2026-12-19T14:00:00Z');
   let calls = 0;
-  const cache = {
-    get() { throw new Error('persistent cache must not be read'); },
-    set() { throw new Error('persistent cache must not be written'); }
-  };
   const fetchImpl = async () => {
     calls++;
     return Response.json({
@@ -58,12 +57,16 @@ test('development archive-only requests bypass the persistent and memory caches'
         precipitation: 'mm', wind_speed_10m: 'm/s', cloud_cover: '%', relative_humidity_2m: '%', pressure_msl: 'hPa' },
       hourly: { time: [1797688800], temperature_2m: [3], apparent_temperature: [2],
         precipitation: [0], wind_speed_10m: [1], cloud_cover: [30], relative_humidity_2m: [80], pressure_msl: [1000] }
-    }, { headers: { 'x-weather-source-fetched-at': '2026-12-19T13:45:00Z' } });
+    });
   };
-  const client = createOpenMeteoForecastClient('metno_nordic', 'Model', fetchImpl, Date.now, cache);
+  const client = () => createOpenMeteoForecastClient('metno_nordic', 'Model', fetchImpl, () => now, createOpenMeteoCache(dir));
   const city = { lat: 56, lon: 10 };
-  assert.equal((await client(city)).retrievedAt, '2026-12-19T13:45:00Z');
-  assert.equal((await client(city)).retrievedAt, '2026-12-19T13:45:00Z');
+  const first = await client()(city);
+  assert.equal(first.retrievedAt, '2026-12-19T14:00:00.000Z');
+  assert.deepEqual(await client()(city), first);
+  assert.equal(calls, 1);
+  now += 30 * 60_000;
+  assert.equal((await client()(city)).retrievedAt, '2026-12-19T14:30:00.000Z');
   assert.equal(calls, 2);
 });
 

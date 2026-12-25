@@ -121,7 +121,11 @@ test('manglende prognoser forhindrer ikke de andre modeller i at svare', async (
     if (previousEnv === undefined) delete process.env.NODE_ENV;
     else process.env.NODE_ENV = previousEnv;
   });
-  const fetch = t.mock.method(globalThis, 'fetch', async () => { throw new Error('Uventet netværkskald'); });
+  const requests = [];
+  const fetch = t.mock.method(globalThis, 'fetch', async (input) => {
+    requests.push(new URL(input));
+    throw new Error('Forventet livefejl for manglende arkivdata');
+  });
   t.mock.method(console, 'error', () => {});
   const latest = t.mock.method(rawWeatherHistory, 'latest', async ({ resource }) =>
     ['forecast-ecmwf_ifs', 'forecast-meteofrance_seamless', 'forecast-cmc_gem_seamless'].includes(resource) ? null : ({
@@ -147,7 +151,9 @@ test('manglende prognoser forhindrer ikke de andre modeller i at svare', async (
   assert.equal(globalData.gfs.data.points[0].temperature, 3);
   assert.equal(globalData.jma.data.points[0].temperature, 3);
   assert.match(globalData.gem.error, /ikke tilgængelig/);
-  assert.equal(fetch.mock.callCount(), 0);
+  assert.equal(fetch.mock.callCount(), 3);
+  assert.deepEqual(requests.map((url) => url.searchParams.get('models')).sort(),
+    ['cmc_gem_seamless', 'ecmwf_ifs', 'meteofrance_seamless']);
 });
 
 test('alle prognoser bruger den valgte by og caches adskilt', async (t) => {

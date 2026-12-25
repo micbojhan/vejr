@@ -39,7 +39,7 @@ test('archives BBC forecast JSON per verified city and replays it without a netw
   }]);
   live = false;
   assert.deepEqual(await (await wrapped(url)).json(), { forecasts: [{ sample: 1 }] });
-  assert.equal((await wrapped('https://weather-broker-cdn.api.bbci.co.uk/en/forecast/aggregated/361291')).status, 503);
+  assert.equal((await wrapped('https://weather-broker-cdn.api.bbci.co.uk/en/forecast/aggregated/999999999')).status, 503);
 });
 
 test('station metadata archive identities separate observation type and page', async () => {
@@ -116,7 +116,7 @@ test('archives all station parameters separately and serves them without live re
   assert.equal((await archive.cleanup()).deleted, expectedRequests);
 });
 
-test('development uses exact latest SQLite archives and never calls the network, even on failures', async (t) => {
+test('development replays exact latest SQLite archives and rejects unsupported requests', async (t) => {
   const dir = await mkdtemp(path.resolve('.env.raw-weather-fetch-test-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   let time = Date.parse(fetchedAt);
@@ -146,12 +146,11 @@ test('development uses exact latest SQLite archives and never calls the network,
   }
   for (const url of [
     examples[0][0].replace('56.1572', '0'),
-    examples[0][0].replace('56.1572&lon=10.2108', '56.1697&lon=9.5451'),
-    examples[1][0].replace('metno_nordic', 'dwd_icon_seamless'),
-    examples[4][0].replace('offset=200', 'offset=400'),
+    examples[0][0].replace('56.1572&lon=10.2108', '56.1234&lon=9.1234'),
+    examples[1][0].replace('metno_nordic', 'unsupported_model'),
     examples[4][0].replace('offset=200', 'offset=bad'),
     'https://www.yr.no/api/v0/locations/2-123/forecast',
-    'https://weather-broker-cdn.api.bbci.co.uk/en/forecast/aggregated/2614030',
+    'https://weather-broker-cdn.api.bbci.co.uk/en/forecast/aggregated/999999999',
     'https://weather-broker-cdn.api.bbci.co.uk/en/forecast/aggregated/2624652?other=1',
     'https://example.com/weather.json?api_key=SECRET'
   ]) {
@@ -182,30 +181,103 @@ test('development uses exact latest SQLite archives and never calls the network,
   assert.equal(network, 0);
 });
 
-test('development live authorization is scoped to async collector context; production stays live', async () => {
+test('development archive misses use live data once and persist it for later requests', async (t) => {
+  const dir = await mkdtemp(path.resolve('.env.raw-weather-fetch-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const now = () => Date.parse(fetchedAt);
+  const archive = createRawWeatherHistory({ directory: dir, now });
+  let calls = 0;
+  const payload = { hourly: { temperature_2m: [3] } };
+  const wrapped = createArchivedWeatherFetch({
+    archive,
+    archiveOnly: () => true,
+    now,
+    rateLimitCache: { assertAvailable() {}, recordRateLimit() {} },
+    fetchImpl: async () => {
+      calls++;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      return Response.json(payload);
+    }
+  });
+  const url = 'https://api.open-meteo.com/v1/forecast?latitude=56.1572&longitude=10.2108&models=ecmwf_ifs';
+  const [first, concurrent] = await Promise.all([wrapped(url), wrapped(url)]);
+  assert.deepEqual(await first.json(), payload);
+  assert.deepEqual(await concurrent.json(), payload);
+  assert.equal(calls, 1);
+
+  const snapshot = await archive.latest({
+    source: 'open-meteo', resource: 'forecast-ecmwf_ifs', city: 'aarhus'
+  });
+  assert.deepEqual(JSON.parse(snapshot.payloadJson), payload);
+  assert.equal(snapshot.requestUrl, url);
+
+  const replayed = await wrapped(url);
+  assert.deepEqual(await replayed.json(), payload);
+  assert.equal(replayed.headers.get('x-weather-source-fetched-at'), fetchedAt);
+  assert.equal(calls, 1);
+});
+
+test('Open-Meteo fallback stores provider cooldowns and blocks repeated live requests', async () => {
+  let calls = 0;
+  let blocked = false;
+  let cooldown;
+  const wrapped = createArchivedWeatherFetch({
+    archive: { latest: async () => null, save: async () => {} },
+    archiveOnly: () => true,
+    rateLimitCache: {
+      assertAvailable() {
+        if (blocked) throw new Error('Open-Meteo rate-limit cooldown is active');
+      },
+      recordRateLimit(time, retryAfter) {
+        blocked = true;
+        cooldown = { time, retryAfter };
+      }
+    },
+    now: () => Date.parse(fetchedAt),
+    fetchImpl: async () => {
+      calls++;
+      return new Response('', { status: 429, headers: { 'retry-after': '1800' } });
+    }
+  });
+  const url = 'https://api.open-meteo.com/v1/forecast?latitude=56.1572&longitude=10.2108&models=ecmwf_ifs';
+  assert.equal((await wrapped(url)).status, 429);
+  assert.deepEqual(cooldown, { time: Date.parse(fetchedAt), retryAfter: '1800' });
+  await assert.rejects(wrapped(url), /rate-limit cooldown is active/);
+  assert.equal(calls, 1);
+});
+
+test('development falls back on archive misses; saved snapshots are replayed unless live collection is requested', async () => {
   const previous = process.env.NODE_ENV;
   let calls = 0;
   const saves = [];
+  let snapshot;
   const wrapped = createArchivedWeatherFetch({
     fetchImpl: async () => { calls++; return Response.json({ live: true }); },
-    archive: { latest: async () => null, save: async (value) => saves.push(value) },
+    archive: {
+      latest: async () => snapshot ?? null,
+      save: async (value) => {
+        saves.push(value);
+        snapshot = { payloadJson: JSON.stringify(value.payload), fetchedAt: value.fetchedAt };
+      }
+    },
     now: () => Date.parse(fetchedAt)
   });
   const url = 'https://api.rainviewer.com/public/weather-maps.json';
   try {
     process.env.NODE_ENV = 'development';
-    const [live, ordinary] = await Promise.all([
-      runWithLiveWeather(async () => { await Promise.resolve(); return wrapped(url); }),
-      wrapped(url)
-    ]);
-    assert.equal(live.status, 200);
-    assert.equal(ordinary.status, 503);
+    assert.equal((await wrapped(url)).status, 200);
     assert.equal(calls, 1);
     assert.equal(saves.length, 1);
-    assert.equal((await wrapped(url)).status, 503);
+    assert.equal((await wrapped(url)).status, 200);
+    assert.equal(calls, 1);
+
+    assert.equal((await runWithLiveWeather(() => wrapped(url))).status, 200);
+    assert.equal(calls, 2);
+    assert.equal(saves.length, 2);
+
     process.env.NODE_ENV = 'production';
     assert.equal((await wrapped(url)).status, 200);
-    assert.equal(calls, 2);
+    assert.equal(calls, 3);
   } finally {
     if (previous === undefined) delete process.env.NODE_ENV;
     else process.env.NODE_ENV = previous;
@@ -260,14 +332,15 @@ test('archive reads and misses do not poison collector caches or normalized hist
   const met = createMetClient(wrapped, undefined, { directory: path.join(dir, 'met') });
   try {
     process.env.NODE_ENV = 'development';
-    assert.match((await cache('test', load)).error, /unavailable/);
+    assert.deepEqual((await cache('test', load)).data, { version: 'live' });
+    assert.equal(liveCalls, 1);
     present = true;
     assert.deepEqual(await cache('test', load), { data: { version: 'archive' }, retrievedAt: fetchedAt });
     assert.deepEqual(await met(new URL(url)), { version: 'archive' });
-    assert.equal(liveCalls, 0);
+    assert.equal(liveCalls, 1);
     assert.deepEqual((await runWithLiveWeather(() => cache('test', load))).data, { version: 'live' });
     assert.deepEqual(await runWithLiveWeather(() => met(new URL(url))), { version: 'live' });
-    assert.equal(liveCalls, 2);
+    assert.equal(liveCalls, 3);
     assert.deepEqual(await met(new URL(url)), { version: 'archive' });
     let historyWrites = 0;
     const history = { saveForecast: async () => { historyWrites++; } };

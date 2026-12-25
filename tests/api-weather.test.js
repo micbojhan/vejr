@@ -21,7 +21,7 @@ after(async () => {
   await rm(cacheDirectory, { recursive: true, force: true });
 });
 
-test('route validates station and reads observations only from the archive in production', async (t) => {
+test('route validates station, serves archive hits and fetches missing observations live', async (t) => {
   t.mock.method(rawWeatherHistory, 'save', async () => {});
   const originalFetch = globalThis.fetch;
   const originalLatest = rawWeatherHistory.latest;
@@ -98,11 +98,11 @@ test('route validates station and reads observations only from the archive in pr
   for (const query of ['station=', 'station=unknown', 'station=__proto__', 'station=06072&station=06039', 'city=unknown', 'city=hurghada&station=06072']) {
     assert.equal((await GET({ url: new URL(`http://localhost/api/weather?${query}`) })).status, 400);
   }
-  assert.equal(dmiNetwork, 0);
+  assert.ok(dmiNetwork > 0);
   assert.ok(keys.includes('observation-05135-precip_past1h'));
 });
 
-test('returns archived measurements when MET fails, and separate errors when both fail', async (t) => {
+test('returns archived measurements when MET fails, then falls back live when observations are missing', async (t) => {
   const originalFetch = globalThis.fetch;
   const originalLatest = rawWeatherHistory.latest;
   const originalEnv = process.env.NODE_ENV;
@@ -149,6 +149,6 @@ test('returns archived measurements when MET fails, and separate errors when bot
   assert.equal(data.updatedAt, null);
   assert.match(data.forecastError, /cooldown/);
   assert.match(data.observationError, /kunne ikke hentes/);
-  assert.equal(dmiNetwork, 0);
+  assert.equal(dmiNetwork, 8);
   assert.equal(metNetwork, 1);
 });

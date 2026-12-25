@@ -58,7 +58,7 @@ test('forsiden viser lokalt arkiverede DMI-kort uden direkte billedkald', async 
     }
     assert.ok(body.includes('/api/dmi-map-images/climate/601-20261219'));
     assert.ok(body.includes('meteogram.svg'));
-    assert.equal(body.includes('Prognoserne kommer fra gemte databasedata og kan være forældede. Automatisk indsamling sker separat.'), dev);
+    assert.equal(body.includes('Vejrdata læses først fra databasen. Mangler data, forsøger serveren et livekald og gemmer et gyldigt svar til næste gang. Automatisk indsamling sker separat.'), dev);
     assert.doesNotMatch(body, /meteogram er ikke tilgængeligt i udviklingstilstand/);
     assert.match(body, /href="https:\/\/www\.yr\.no/);
   }

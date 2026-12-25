@@ -11,9 +11,9 @@ npm install
 npm run dev
 ```
 
-Åbn adressen, som vises i terminalen. Serveren stiller DMI-observationer og MET Norways prognoser til rådighed via `/api/weather` og `/api/long-forecast`. Under udvikling læses vejr-JSON fra databasen ved sideforespørgsler; mangler et svar, vises en fejl i stedet for at hente det live, og data kan være forældede. Den automatiske indsamler henter fortsat data separat som beskrevet nedenfor. OpenStreetMap-fliser og Yr-meteogrammet hentes direkte af browseren; RainViewer-fliser, MET's nordiske radar og DMI's billeder til regnadvarslen hentes af serveren og caches, også under udvikling.
+Åbn adressen, som vises i terminalen. Serveren stiller DMI-observationer og MET Norways prognoser til rådighed via `/api/weather` og `/api/long-forecast`. Under udvikling læses vejr-JSON først fra SQLite-arkivet. Mangler et svar, forsøger serveren et livekald og gemmer et gyldigt svar i arkivet til næste gang; eksisterende arkivsvar kan stadig være forældede. Den automatiske indsamler henter fortsat data separat som beskrevet nedenfor. OpenStreetMap-fliser og Yr-meteogrammet hentes direkte af browseren; RainViewer-fliser, MET's nordiske radar og DMI's billeder til regnadvarslen hentes af serveren og caches, også under udvikling.
 
-Stationsobservationer læses altid fra råarkivet ved side- og API-forespørgsler, også i produktion; kun indsamleren henter live observationer. Delvist manglende arkivdata rapporteres i `observationError`, mens tilgængelige målinger og MET-prognosen bevares. MET-svar caches i SQLite mindst 30 minutter og længere, hvis leverandørens `Expires`-header kræver det; efter udløb bruges `If-Modified-Since` ved genvalidering.
+Stationsobservationer læses først fra råarkivet ved side- og API-forespørgsler. Mangler et snapshot, hentes observationen live og gemmes; delvist manglende data rapporteres i `observationError`, mens tilgængelige målinger og MET-prognosen bevares. MET-svar caches i SQLite mindst 30 minutter og længere, hvis leverandørens `Expires`-header kræver det; efter udløb bruges `If-Modified-Since` ved genvalidering.
 
 ## Produktion
 

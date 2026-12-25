@@ -80,9 +80,9 @@ export function createOpenMeteoForecastClient(model, modelName, fetchImpl = fetc
         forecast_days: String(forecastDays)
       });
 
-      const cached = archiveOnly ? undefined : persistentCache?.get(url.href, now(), cacheDuration);
+      const cached = persistentCache?.get(url.href, now(), cacheDuration);
       if (cached) {
-        cache.set(key, cached);
+        if (!archiveOnly) cache.set(key, cached);
         return cached.forecast;
       }
       if (!archiveOnly) persistentCache?.assertAvailable(now());
@@ -91,7 +91,9 @@ export function createOpenMeteoForecastClient(model, modelName, fetchImpl = fetc
         signal: AbortSignal.timeout(20_000)
       });
       if (!response.ok) {
-        if (!archiveOnly && response.status === 429) persistentCache?.recordRateLimit(now(), response.headers.get('retry-after'));
+        if (response.status === 429 && fetchImpl !== fetchArchivedWeather) {
+          persistentCache?.recordRateLimit(now(), response.headers.get('retry-after'));
+        }
         throw new Error(`Open-Meteo svarede med HTTP ${response.status}`);
       }
       const data = await response.json();
@@ -106,13 +108,12 @@ export function createOpenMeteoForecastClient(model, modelName, fetchImpl = fetc
       const forecast = {
         points,
         ...daily,
-        retrievedAt: response.headers.get('x-weather-source-fetched-at') ?? (archiveOnly ? null : new Date(now()).toISOString())
+        retrievedAt: response.headers.get('x-weather-source-fetched-at') ?? new Date(now()).toISOString()
       };
-      if (!archiveOnly) {
-        const cachedAt = now();
-        persistentCache?.set(url.href, cachedAt, forecast);
-        cache.set(key, { forecast, cachedAt });
-      }
+      const cachedAt = now();
+      const replayedFromArchive = archiveOnly && response.headers.has('x-weather-source-fetched-at');
+      if (!replayedFromArchive) persistentCache?.set(url.href, cachedAt, forecast);
+      if (!archiveOnly) cache.set(key, { forecast, cachedAt });
       return forecast;
     })();
 
