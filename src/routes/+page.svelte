@@ -613,7 +613,7 @@
         </div>
         <details>
           <summary>Europæiske modeller</summary>
-          <p>Hver knap anmoder kun om den navngivne model. Modellerne deler en anmodelseskø.</p>
+          <p>Hver knap anmoder kun om den navngivne model. Én model opdateres ad gangen i gruppen.</p>
           {#if controls.european?.error}<p role="status">{controls.european.error}</p>{/if}
           <div class="source-grid">
             {#each europeanModels as [key, id, label] (id)}
@@ -625,7 +625,7 @@
         </details>
         <details>
           <summary>Globale modeller</summary>
-          <p>Hver knap anmoder kun om den navngivne model. Modellerne deler en anmodelseskø.</p>
+          <p>Hver knap anmoder kun om den navngivne model. Én model opdateres ad gangen i gruppen.</p>
           {#if controls.global?.error}<p role="status">{controls.global.error}</p>{/if}
           <div class="source-grid">
             {#each globalModels as [key, id, label] (id)}
@@ -725,7 +725,7 @@
       <div class="card-body">
         <SourceControl label="MET langtidsprognose" timeZone={city.timeZone} {...controls.long}
           items={[{ label: '21 dage', time: longForecast?.retrievedAt }]} />
-        <p class="chart-note">Usikker langtidsprognose · hver søjle dækker 24 timer · risiko = over 0,5 mm{longForecast?.updatedAt ? ` · opdateret ${formatPeriod(longForecast.updatedAt)}` : ''}</p>
+        <p class="chart-note">Usikker langtidsprognose · hver søjle dækker 24 timer · risiko = over 0,5 mm{longForecast?.updatedAt ? ` · udgivet ${formatPeriod(longForecast.updatedAt)}` : ''}</p>
         {#if longForecastError && !longForecast}
           <div class="error" role="status">{longForecastError}</div>
         {:else if !longForecast}
