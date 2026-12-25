@@ -25,13 +25,13 @@
 
   function dateTime(value) {
     return new Date(value).toLocaleString('da-DK', {
-      timeZone: 'Europe/Copenhagen', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'
+      timeZone: city.timeZone, day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'
     });
   }
 
   function time(value) {
     return new Date(value).toLocaleTimeString('da-DK', {
-      timeZone: 'Europe/Copenhagen', hour: '2-digit', minute: '2-digit'
+      timeZone: city.timeZone, hour: '2-digit', minute: '2-digit'
     });
   }
 </script>
@@ -49,9 +49,13 @@
         {#if site.location.error}
           <p class="notice" role="status">Regionaludsigten er ikke tilgængelig: {site.location.error}</p>
         {:else}
-          <p><strong>{site.location.data.regionalForecast.headline}</strong> · {site.location.data.regionalForecast.area}</p>
-          <p>{site.location.data.regionalForecast.weatherForecast}</p>
-          <p class="note">{site.location.data.regionalForecast.valid}</p>
+          {#if site.location.data.regionalForecast}
+            <p><strong>{site.location.data.regionalForecast.headline}</strong> · {site.location.data.regionalForecast.area}</p>
+            <p>{site.location.data.regionalForecast.weatherForecast}</p>
+            <p class="note">{site.location.data.regionalForecast.valid}</p>
+          {:else}
+            <p class="note">DMI har ingen regionaludsigt for dette sted.</p>
+          {/if}
           {#if sun}
             <p>Solopgang {time(sun.localSunUp)} · Solnedgang {time(sun.localSunDown)} <span class="note">({sun.date})</span></p>
           {:else}

@@ -51,8 +51,11 @@ test('shifts preceding-hour precipitation only over consecutive one-hour instant
 
 test('validates location, warning, and sea-level schemas', () => {
   assert.deepEqual(Object.keys(parseDmiSiteLocation(location)), ['regionalForecast', 'sun']);
+  const noRegionalForecast = parseDmiSiteLocation({ ...location, regionalForecast: {} });
+  assert.equal(noRegionalForecast.regionalForecast, null);
+  assert.equal(noRegionalForecast.sun.length, 1);
   assert.throws(() => parseDmiSiteLocation({ ...location, sun: [{}] }), /sun/);
-  assert.throws(() => parseDmiSiteLocation({ ...location, regionalForecast: {} }), /schema/);
+  assert.throws(() => parseDmiSiteLocation({ ...location, regionalForecast: { headline: 'Incomplete' } }), /regional forecast/);
   assert.deepEqual(parseDmiSiteWarnings({ warnings: [] }), { warnings: [] });
   assert.throws(() => parseDmiSiteWarnings({}), /warnings/);
   assert.throws(() => parseDmiSiteWarnings({ warnings: [{}] }), /warnings/);

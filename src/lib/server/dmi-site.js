@@ -49,16 +49,20 @@ export function parseDmiSiteForecast(payload, id) {
 }
 
 export function parseDmiSiteLocation(payload) {
-  if (!object(payload) || !object(payload.regionalForecast) ||
-      typeof payload.regionalForecast.headline !== 'string' ||
-      typeof payload.regionalForecast.weatherForecast !== 'string' || !Array.isArray(payload.sun)) {
+  if (!object(payload) || !object(payload.regionalForecast) || !Array.isArray(payload.sun)) {
     throw new Error('Invalid DMI location schema');
   }
   const r = payload.regionalForecast;
-  const regionalForecast = {};
-  for (const key of ['area', 'headline', 'date', 'valid', 'weatherForecast']) {
-    if (r[key] != null && typeof r[key] !== 'string') throw new Error('Invalid DMI regional forecast');
-    regionalForecast[key] = r[key] ?? null;
+  let regionalForecast = null;
+  if (Object.keys(r).length) {
+    if (typeof r.headline !== 'string' || typeof r.weatherForecast !== 'string') {
+      throw new Error('Invalid DMI regional forecast');
+    }
+    regionalForecast = {};
+    for (const key of ['area', 'headline', 'date', 'valid', 'weatherForecast']) {
+      if (r[key] != null && typeof r[key] !== 'string') throw new Error('Invalid DMI regional forecast');
+      regionalForecast[key] = r[key] ?? null;
+    }
   }
   const sun = payload.sun.map((entry) => {
     if (!object(entry) || typeof entry.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(entry.date) ||
