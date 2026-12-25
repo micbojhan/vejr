@@ -8,6 +8,7 @@
   import DmiClimate from '../lib/DmiClimate.svelte';
   import DmiMapImage from '../lib/DmiMapImage.svelte';
   import DmiWmsOverview from '../lib/DmiWmsOverview.svelte';
+  import DailyRangeChart from '../lib/DailyRangeChart.svelte';
   import ForecastCharts from '../lib/ForecastCharts.svelte';
   import Navigation from '../lib/Navigation.svelte';
   import RadarOverview from '../lib/RadarOverview.svelte';
@@ -208,6 +209,25 @@
       minute: '2-digit'
     });
   }
+
+  function chartDay(key, time, values, title = `Fra ${formatPeriod(time)}`) {
+    const zone = city.timeZone ?? 'Europe/Copenhagen';
+    return {
+      key, title, ...values,
+      label: new Date(time).toLocaleDateString('da-DK', { timeZone: zone, weekday: 'short' }),
+      date: new Date(time).toLocaleDateString('da-DK', { timeZone: zone, day: 'numeric', month: 'numeric' })
+    };
+  }
+
+  let longForecastDays = $derived((longForecast?.periods ?? []).map((period) => chartDay(period.start, period.start, {
+    minimum: period.minimum, maximum: period.maximum, precipitation: period.precipitation,
+    probability: period.precipitationProbability, frost: period.frostProbability
+  })));
+  let comingDays = $derived((weather?.dailyForecast ?? []).map((day) => {
+    const time = `${day.date}T12:00:00Z`;
+    return chartDay(day.date, time, { minimum: day.minimum, maximum: day.maximum },
+      new Date(time).toLocaleDateString('da-DK', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long' }));
+  }));
 
   function scrollHourlyForecast(event) {
     const region = event.currentTarget;
@@ -650,7 +670,7 @@
     <article class="card full">
       <div class="card-header"><h2>21-dages prognose</h2><small>MET Norway</small></div>
       <div class="card-body">
-        <p>Hver række dækker 24 timer fra det angivne tidspunkt i lokal tid. Langtidsprognoser er usikre; nedbørsrisikoen gælder mere end 0,5 mm.</p>
+        <p class="chart-note">Usikker langtidsprognose · hver søjle dækker 24 timer · risiko = over 0,5 mm{longForecast?.updatedAt ? ` · opdateret ${formatPeriod(longForecast.updatedAt)}` : ''}</p>
         {#if longForecastError}
           <div class="error" role="status">{longForecastError}</div>
         {:else if !longForecast}
@@ -658,20 +678,7 @@
         {:else if longForecast.periods.length === 0}
           <div class="error">Ingen langtidsprognose tilgængelig.</div>
         {:else}
-          {#if longForecast.updatedAt}
-            <p>Prognose opdateret {formatPeriod(longForecast.updatedAt)}</p>
-          {/if}
-          <div class="forecast long-forecast">
-            {#each longForecast.periods as period (period.start)}
-              <article class="forecast-item">
-                <time datetime={period.start}>Fra {formatPeriod(period.start)}</time>
-                <strong>{formatNumber(period.minimum, 0)}–{formatNumber(period.maximum, 0)} °C</strong>
-                <span>Nedbør {formatNumber(period.precipitation)} mm</span>
-                <span>Nedbørsrisiko {formatNumber(period.precipitationProbability, 0)} %</span>
-                <span>Risiko for frost {formatNumber(period.frostProbability, 0)} %</span>
-              </article>
-            {/each}
-          </div>
+          <DailyRangeChart days={longForecastDays} label={`21-dages prognose for ${city.name} fra MET Norway`} />
         {/if}
       </div>
     </article>
@@ -679,23 +686,15 @@
     <article class="card full">
       <div class="card-header"><h2>Vejrudsigt de kommende dage</h2><small>MET Norway</small></div>
       <div class="card-body">
-        <p>Laveste og højeste temperatur blandt prognosens tidspunkter.</p>
-        <div class="forecast">
-          {#if error}
-            <div class="error">Prognosen kunne ikke hentes.</div>
-          {:else if !weather}
-            <div class="error">Henter prognose...</div>
-          {:else if weather.dailyForecast.length === 0}
-            <div class="error">Ingen prognose tilgængelig.</div>
-          {:else}
-            {#each weather.dailyForecast as day (day.date)}
-              <article class="forecast-item">
-                <time datetime={day.date}>{new Date(`${day.date}T12:00:00`).toLocaleDateString('da-DK', { timeZone: city.timeZone ?? 'Europe/Copenhagen', weekday: 'short', day: 'numeric', month: 'short' })}</time>
-                <strong>{formatNumber(day.minimum, 0)}–{formatNumber(day.maximum, 0)} °C</strong>
-              </article>
-            {/each}
-          {/if}
-        </div>
+        {#if error}
+          <div class="error">Prognosen kunne ikke hentes.</div>
+        {:else if !weather}
+          <div class="error">Henter prognose...</div>
+        {:else if weather.dailyForecast.length === 0}
+          <div class="error">Ingen prognose tilgængelig.</div>
+        {:else}
+          <DailyRangeChart days={comingDays} label={`Laveste og højeste temperatur de kommende dage for ${city.name}`} />
+        {/if}
       </div>
     </article>
 
@@ -805,6 +804,7 @@
   .observation-time { margin: .4rem 0 1rem; }
   .source-note { margin: 1rem 0 0; }
   .forecast { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(145px, 1fr); gap: .75rem; overflow-x: auto; padding-bottom: .25rem; }
+  .chart-note { margin: 0 0 .6rem; color: var(--muted); font-size: .8rem; }
   .forecast-item { min-width: 110px; padding: .75rem; border-radius: 10px; background: var(--panel-2); text-align: center; }
   .forecast-item time { display: block; color: var(--muted); font-size: .8rem; }
   .forecast-item strong { display: block; margin: .3rem 0; font-size: 1.25rem; }

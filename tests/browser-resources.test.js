@@ -45,24 +45,37 @@ test('Yr celestial display shows each source retrieval time in the selected city
     }
   });
   assert.match(body, /tider i Africa\/Cairo/);
-  assert.match(body, /06\.30/);
-  assert.match(body, /17\.00/);
-  assert.match(body, /flerdagssvar, hentet 19\. dec\. 2099, 22\.00/);
-  assert.match(body, /endagssvar, hentet 19\. dec\. 2099, 23\.00/);
+  assert.match(body, /class="sun-arc\b/);
+  assert.match(body, /aria-label="Sol op 06\.30, sol ned 17\.00/);
+  assert.match(body, />op 06\.30</);
+  assert.match(body, />ned 17\.00</);
+  assert.match(body, /10 t 30 min dagslys/);
+  assert.match(body, /<title>Sol op 06\.30 · flerdagssvar, hentet 19\. dec\. 2099, 22\.00<\/title>/);
+  assert.match(body, /<title>Sol ned 17\.00 · endagssvar, hentet 19\. dec\. 2099, 23\.00<\/title>/);
+  assert.doesNotMatch(body.replace(/<title>[\s\S]*?<\/title>/g, ''), /hentet/);
   assert.match(body, /Måne op/);
 });
 
-test('Yr shows the first solar day and keeps later days in a closed disclosure', async () => {
+test('Yr shows all solar days in a compact timeline with midnight-crossing moon intervals', async () => {
   const body = await renderComponent('../src/lib/YrOverview.svelte', false, {
     city: cities.hurghada, site: { celestial: { data: { days: [
-      { date: '2099-12-20' }, { date: '2099-12-21' }
+      { date: '2099-12-20' },
+      { date: '2099-12-21', sun: {
+        sunrise: { time: '2099-12-21T04:30:00Z' }, sunset: { time: '2099-12-21T15:00:00Z' }
+      }, moon: {
+        moonrise: { time: '2099-12-21T20:00:00Z' }, moonset: { time: '2099-12-21T08:00:00Z' }
+      } }
     ] } } }
   });
-  const disclosure = body.lastIndexOf('<details', body.indexOf('Vis sol og måne de næste dage'));
-  assert.ok(disclosure > body.indexOf('20. december'));
-  assert.ok(disclosure < body.indexOf('21. december'));
-  assert.doesNotMatch(body.slice(disclosure, body.indexOf('>', disclosure)), /\sopen(?:=|\s|>)/);
-  assert.match(body, /<summary[^>]*>Vis sol og måne de næste dage<\/summary>/);
+  assert.doesNotMatch(body, /<details/);
+  assert.equal((body.match(/class="track-row\b/g) ?? []).length, 3);
+  assert.match(body, /søn\. 20\./);
+  assert.match(body, /man\. 21\./);
+  assert.match(body, /aria-label="mandag 21\. december: Sol op 06\.30, sol ned 17\.00, måne op 22\.00, måne ned 10\.00"/);
+  assert.equal((body.match(/class="sun-bar\b/g) ?? []).length, 1);
+  const moonBars = [...body.matchAll(/<rect class="moon-bar[^"]*" x="([\d.]+)" y="14" width="([\d.]+)"/g)]
+    .map(([, x, width]) => [Number(x), Number(width)]);
+  assert.deepEqual(moonBars, [[0, 100], [220, 20]]);
 });
 
 test('forsiden viser lokalt arkiverede DMI-kort uden direkte billedkald', async () => {
@@ -401,17 +414,16 @@ test('timegrafen viser gemte prognoser, afvigelser og manglende historik', async
     forecastErrors: []
   };
   const body = await renderComponent('../src/lib/TodayTomorrow.svelte', false, props);
-  const combinedChart = body.search(/<details class="combined-chart\b[^"]*">/);
-  assert.ok(combinedChart >= 0);
-  assert.ok(body.indexOf('</details>', combinedChart) < body.indexOf('id="hourly-cards"'));
-  assert.match(body, /<summary[^>]*>Vis samlet graf for temperatur, nedbør og vind<\/summary>/);
+  assert.match(body, /<div class="combined-chart\b/);
+  assert.doesNotMatch(body, /id="hourly-cards"|Vis flere detaljer|<details class="combined-chart/);
   assert.match(body, /href="#comparison-title"/);
   assert.match(body, /Temperatur, gemt prognose/);
   assert.match(body, /historical-temperature-line/);
-  assert.match(body, /MET Norway, gemt/);
+  assert.match(body, /Enkelte kilder, gemt \(1\)/);
   assert.match(body, /afvigelse \+2\.0 °C/);
-  assert.match(body, /title="MET Norway:/);
+  assert.match(body, /gemt MET Norway:/);
   assert.match(body, /Kommuneværdi/);
+  assert.match(body, /class="now-line\b/);
   const empty = await renderComponent('../src/lib/TodayTomorrow.svelte', false, { ...props, historicalForecast: [] });
   assert.match(empty, /Ingen gemte prognoser fra før dagens afsluttede timer/);
   const unavailable = await renderComponent('../src/lib/TodayTomorrow.svelte', false, {
@@ -423,4 +435,25 @@ test('timegrafen viser gemte prognoser, afvigelser og manglende historik', async
   });
   assert.match(partial, /Nogle prognoser mangler \(1\)/);
   assert.match(partial, /Kilde utilgængelig/);
+});
+
+test('døgngrafen viser temperaturspænd, nedbør, risiko og frost grafisk uden at opfinde værdier', async () => {
+  const days = [
+    { key: 'a', title: 'Fra lør.', label: 'lør.', date: '26.12', minimum: 9, maximum: 10, precipitation: 0.4, probability: 70, frost: 0 },
+    { key: 'b', title: 'Fra søn.', label: 'søn.', date: '27.12', minimum: -2, maximum: 3, precipitation: null, probability: null, frost: 40 }
+  ];
+  const body = await renderComponent('../src/lib/DailyRangeChart.svelte', false, { days, label: '21-dages prognose' });
+  assert.equal((body.match(/class="range[\s"]/g) ?? []).length, 2);
+  assert.equal((body.match(/class="rain[\s"]/g) ?? []).length, 1);
+  assert.equal((body.match(/class="probability-point\b/g) ?? []).length, 1);
+  assert.match(body, /class="probability[\s"]/);
+  assert.match(body, /class="zero\b/);
+  assert.match(body, /class="frost\b[^>]*>❄/);
+  assert.match(body, /Fra søn\.: -2–3 °C · frostrisiko 40 %/);
+  assert.doesNotMatch(body, /Fra søn\.[^<]*nedbør/);
+  const temperatureOnly = await renderComponent('../src/lib/DailyRangeChart.svelte', false, {
+    days: days.map(({ precipitation, probability, frost, ...day }) => day), label: 'Kommende dage'
+  });
+  assert.doesNotMatch(temperatureOnly, /class="(?:rain|probability|frost)[\s"]/);
+  assert.match(temperatureOnly, /viewBox="0 0 \d+ 206"/);
 });

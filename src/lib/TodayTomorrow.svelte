@@ -6,10 +6,8 @@
 
   let { city, sources, climate, climateLoading, climateError, forecastLoading, forecastErrors,
     historicalForecast = [], historicalLoading, historicalError, onchartkeydown } = $props();
-  let showDetails = $state(false);
   let chartRegion = $state();
   let chartHeight = $state(0);
-  let cardsRegion = $state();
   let positioned = false;
   let overview = $derived(buildHourlyOverview(sources, climate, Date.now(), city.timeZone));
   let pastPoints = $derived(mergeHistoricalForecasts(overview.actual, historicalForecast));
@@ -18,9 +16,6 @@
   const number = (value) => Number.isFinite(value) ? value.toFixed(1) : '–';
   const dateTime = (time) => new Date(time).toLocaleString('da-DK', {
     timeZone: city.timeZone ?? 'Europe/Copenhagen', weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'
-  });
-  const hour = (time) => new Date(time).toLocaleString('da-DK', {
-    timeZone: city.timeZone ?? 'Europe/Copenhagen', weekday: 'short', hour: '2-digit', minute: '2-digit'
   });
   const difference = (forecast, actual) => Number.isFinite(forecast) && Number.isFinite(actual)
     ? `${forecast - actual > 0 ? '+' : ''}${(forecast - actual).toFixed(1)}` : '–';
@@ -45,20 +40,22 @@
       return `${label}: ${dateTime(savedAt)}`;
     }).join('; ');
   }
+  function historicalNote(time) {
+    const point = pastPoints.find((item) => item.time === time);
+    if (!point?.historical) return '';
+    const saved = savedSources(point.historical);
+    return ` · ${sourceText(point.historical, 'temperature')} · afvigelse ${difference(point.historical.temperature, point.temperature)} °C${saved ? ` · gemt ${saved}` : ''}`;
+  }
   function showCurrentHour() {
     const firstForecast = overview.forecast[0];
-    if (!firstForecast || !cardsRegion) return;
-    if (chart && chartRegion?.clientWidth) {
-      const first = Date.parse(points[0].time);
-      const last = Date.parse(points.at(-1).time);
-      const time = Date.parse(firstForecast.time);
-      const x = first === last ? (chart.left + chart.right) / 2
-        : chart.left + (time - first) * (chart.right - chart.left) / (last - first);
-      const svg = chartRegion.querySelector('svg');
-      chartRegion.scrollLeft = Math.max(0, x * svg.clientWidth / chart.width - chartRegion.clientWidth * 0.2);
-    }
-    const card = cardsRegion.querySelector('.forecast-item:not(.observed)');
-    if (card) cardsRegion.scrollLeft += card.getBoundingClientRect().left - cardsRegion.getBoundingClientRect().left;
+    if (!firstForecast || !chart || !chartRegion?.clientWidth) return;
+    const first = Date.parse(points[0].time);
+    const last = Date.parse(points.at(-1).time);
+    const time = Date.parse(firstForecast.time);
+    const x = first === last ? (chart.left + chart.right) / 2
+      : chart.left + (time - first) * (chart.right - chart.left) / (last - first);
+    const svg = chartRegion.querySelector('svg');
+    chartRegion.scrollLeft = Math.max(0, x * svg.clientWidth / chart.width - chartRegion.clientWidth * 0.2);
   }
   $effect(() => {
     if (!positioned && !forecastLoading && !climateLoading && !historicalLoading && overview.forecast.length) {
@@ -110,10 +107,10 @@
       <p class="notice" role="status">Ingen timeprognose er tilgængelig.</p>
     {/if}
     {#if chart}
-      <details class="combined-chart" ontoggle={(event) => { if (event.currentTarget.open) tick().then(showCurrentHour); }}>
-        <summary>Vis samlet graf for temperatur, nedbør og vind</summary>
+      <div class="combined-chart">
       <div class="legend" aria-label="Oversigtens signaturforklaring">
-        <span><i class="temperature"></i>Temperatur, prognose °C</span>
+        <span><i class="temperature"></i>Temperatur °C</span>
+        {#if chart.apparentTemperature.markers.length}<span><i class="apparent"></i>Føles som °C</span>{/if}
         {#if overview.actual.length}<span><i class="temperature actual"></i>Temperatur, kommuneværdi °C</span>{/if}
         {#if chart.historicalTemperature.markers.length}<span><i class="historical-temperature"></i>Temperatur, gemt prognose °C</span>{/if}
         <span><i class="rain"></i>Nedbør, prognose mm</span>
@@ -123,21 +120,27 @@
         {#if chart.actualWind.markers.length}<span><i class="wind actual"></i>Vind, kommuneværdi m/s</span>{/if}
         {#if chart.historicalWind.markers.length}<span><i class="historical-wind"></i>Vind, gemt prognose m/s</span>{/if}
         {#if chart.gust.markers.length}<span><i class="gust"></i>Vindstød, MET Norway m/s</span>{/if}
-        {#each chart.historicalSources as source}
-          <span><i class="historical-source-legend" style={`border-color: ${forecastSourceStyles[source.id]?.color ?? '#dceeff'}`}></i>{forecastSourceStyles[source.id]?.label ?? source.id}, gemt</span>
-        {/each}
+        {#if chart.cloudCover.length}<span><i class="cell cloud-cell"></i>Skydække</span>{/if}
+        {#if chart.precipitationProbability.length}<span><i class="cell risk-cell"></i>Nedbørsrisiko (MET)</span>{/if}
+        {#if chart.historicalSources.length}
+          <span title={chart.historicalSources.map((source) => forecastSourceStyles[source.id]?.label ?? source.id).join(', ')}><i class="historical-source-legend"></i>Enkelte kilder, gemt ({chart.historicalSources.length})</span>
+        {/if}
       </div>
       <div class="chart-frame">
         <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions Enable keyboard scrolling in the chart region. -->
         <div class="chart-scroll" bind:this={chartRegion} bind:clientHeight={chartHeight} role="region" aria-label="Timegraf: rul vandret for flere timer" tabindex="0" onkeydown={onchartkeydown}>
-          <svg viewBox={`0 0 ${chart.width} 370`} style={`--chart-width: ${chart.width}px`} role="img" aria-label={`Tidligere kommuneværdier, gemte prognoser og timeprognose for ${city.name}`}>
+          <svg viewBox={`0 0 ${chart.width} 400`} style={`--chart-width: ${chart.width}px`} role="img" aria-label={`Tidligere kommuneværdier, gemte prognoser og timeprognose for ${city.name}`}>
           {#each chart.days as day}
             <text x={day.x} y="18" class="day">{day.label}</text>
           {/each}
           {#each chart.times as tick}
-            <line x1={tick.x} y1="50" x2={tick.x} y2="345" class="vertical" />
+            <line x1={tick.x} y1="50" x2={tick.x} y2="375" class="vertical" />
             <text x={tick.x} y="40" text-anchor="middle">{tick.label}</text>
           {/each}
+          {#if chart.now !== null}
+            <line x1={chart.now} y1="46" x2={chart.now} y2="380" class="now-line" />
+            <text x={chart.now} y="394" text-anchor="middle" class="now-label">Nu</text>
+          {/if}
           {#each [55, 125, 195] as y}
             <line x1={chart.left} y1={y} x2={chart.right} y2={y} class="gridline" />
           {/each}
@@ -164,7 +167,13 @@
           {/each}
           {#each chart.historicalTemperature.markers as point}
             <circle cx={point.x} cy={point.y} r="3" class="historical-temperature-marker">
-              <title>{dateTime(point.time)}: gemt prognose {number(point.value)} °C</title>
+              <title>{dateTime(point.time)}: gemt prognose {number(point.value)} °C{historicalNote(point.time)}</title>
+            </circle>
+          {/each}
+          <path d={chart.apparentTemperature.path} class="apparent-line" />
+          {#each chart.apparentTemperature.markers as point}
+            <circle cx={point.x} cy={point.y} r="1.8" class="apparent-marker">
+              <title>{dateTime(point.time)}: føles som {number(point.value)} °C</title>
             </circle>
           {/each}
           {#each chart.forecastTemperature.markers as point}
@@ -174,8 +183,20 @@
           {/each}
           {#if !chart.hasTemperature}<text x={chart.left} y="80">Temperatur er ikke tilgængelig</text>{/if}
           {#if !chart.hasRain}<text x={chart.right} y="80" text-anchor="end">Nedbør er ikke tilgængelig</text>{/if}
-          <text x={chart.left} y="225" class="axis-title">Vind (m/s)</text>
-          {#each [240, 292.5, 345] as y}
+          {#if chart.cloudCover.length}<text x="4" y="212" class="strip-label">Skyer</text>{/if}
+          {#each chart.cloudCover as cell}
+            <rect x={cell.x - chart.cellWidth / 2} y="203" width={chart.cellWidth} height="12" rx="2" class="cloud-cell" style={`opacity: ${0.12 + cell.value / 100 * 0.88}`}>
+              <title>{dateTime(cell.time)}: skydække {number(cell.value)} %</title>
+            </rect>
+          {/each}
+          {#if chart.precipitationProbability.length}<text x="4" y="229" class="strip-label">Risiko</text>{/if}
+          {#each chart.precipitationProbability as cell}
+            <rect x={cell.x - chart.cellWidth / 2} y="220" width={chart.cellWidth} height="12" rx="2" class="risk-cell" style={`opacity: ${0.08 + cell.value / 100 * 0.92}`}>
+              <title>{dateTime(cell.time)}: nedbørsrisiko (MET) {number(cell.value)} %</title>
+            </rect>
+          {/each}
+          <text x={chart.left} y="255" class="axis-title">Vind (m/s)</text>
+          {#each [270, 322.5, 375] as y}
             <line x1={chart.left} y1={y} x2={chart.right} y2={y} class="gridline" />
           {/each}
           {#each chart.historicalSources as source}
@@ -210,71 +231,23 @@
               <title>{dateTime(point.time)}: vindstød fra MET Norway {number(point.value)} m/s</title>
             </circle>
           {/each}
-          {#if !chart.hasWind}<text x={chart.left} y="270">Vind er ikke tilgængelig</text>{/if}
+          {#if !chart.hasWind}<text x={chart.left} y="300">Vind er ikke tilgængelig</text>{/if}
           </svg>
         </div>
         <div class="axis-labels" style:height={`${chartHeight}px`} aria-hidden="true">
           {#each [55, 125, 195] as y, index}
-            {#if chart.hasTemperature}<span class="axis-left" style={`top:${y / 370 * 100}%`}>{number(chart.temperatureTicks[index])}°</span>{/if}
-            {#if chart.hasRain}<span class="axis-right" style={`top:${y / 370 * 100}%`}>{number(chart.rainTicks[index])}</span>{/if}
+            {#if chart.hasTemperature}<span class="axis-left" style={`top:${y / 400 * 100}%`}>{number(chart.temperatureTicks[index])}°</span>{/if}
+            {#if chart.hasRain}<span class="axis-right" style={`top:${y / 400 * 100}%`}>{number(chart.rainTicks[index])}</span>{/if}
           {/each}
-          {#each [240, 292.5, 345] as y, index}
-            {#if chart.hasWind}<span class="axis-left" style={`top:${y / 370 * 100}%`}>{number(chart.windTicks[index])}</span>{/if}
+          {#each [270, 322.5, 375] as y, index}
+            {#if chart.hasWind}<span class="axis-left" style={`top:${y / 400 * 100}%`}>{number(chart.windTicks[index])}</span>{/if}
           {/each}
         </div>
       </div>
-      </details>
-      <div class="hourly-controls">
-        <p>Rul vandret for at se alle tidspunkter.</p>
-        <button type="button" onclick={showCurrentHour} disabled={!overview.forecast.length}>Gå til nu</button>
-        <button type="button" aria-expanded={showDetails} aria-controls="hourly-cards" onclick={() => showDetails = !showDetails}>
-          {showDetails ? 'Skjul detaljer' : 'Vis flere detaljer'}
-        </button>
       </div>
-      <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions Enable keyboard scrolling in the forecast region. -->
-      <div class="forecast" id="hourly-cards" bind:this={cardsRegion} role="region" aria-label="Timeværdier: rul vandret for flere tidspunkter" tabindex="0" onkeydown={onchartkeydown}>
-        {#each points as item (`${item.kind}-${item.time}`)}
-          <article class={{ 'forecast-item': true, observed: item.kind === 'actual' }}>
-            <time datetime={item.time}>{hour(item.time)}</time>
-            <span class="kind">{item.actualMissing ? 'Kommuneværdi mangler' : item.kind === 'actual' ? 'Kommuneværdi' : 'Prognose'}</span>
-            <strong>{number(item.temperature)} °C</strong>
-            {#if item.kind === 'forecast' && item.contributors?.temperature?.count}<small>{sourceText(item, 'temperature')}</small>{/if}
-            <span>Nedbør {number(item.precipitation)} mm</span>
-            {#if item.kind === 'actual'}<span>Vind {number(item.windSpeed)} m/s</span>{/if}
-            {#if item.kind === 'forecast'}
-              {#if item.contributors?.precipitation?.count}<small>{sourceText(item, 'precipitation')}</small>{/if}
-              <span>Vind {number(item.windSpeed)} m/s</span>
-              {#if item.contributors?.windSpeed?.count}<small>{sourceText(item, 'windSpeed')}</small>{/if}
-              <span>Nedbørsrisiko (MET) {number(item.precipitationProbability)} %</span>
-              {#if showDetails}
-                <span>Føles som {number(item.apparentTemperature)} °C {sourceText(item, 'apparentTemperature')}</span>
-                <span>Vindstød (MET) {number(item.windGust)} m/s</span>
-                <span>Skydække {number(item.cloudCover)} % {sourceText(item, 'cloudCover')}</span>
-              {/if}
-            {:else}
-              {#if !item.actualMissing}<small>Timeværdi for kommunen</small>{/if}
-              {#if item.historical}
-                <div class="historical-details">
-                  <strong title={savedSources(item.historical)}>Gemt prognose</strong>
-                  <span>Temperatur {number(item.historical.temperature)} °C</span>
-                  <small>{sourceText(item.historical, 'temperature')} · afvigelse {difference(item.historical.temperature, item.temperature)} °C</small>
-                  <span>Nedbør {number(item.historical.precipitation)} mm</span>
-                  <small>{sourceText(item.historical, 'precipitation')} · afvigelse {difference(item.historical.precipitation, item.precipitation)} mm</small>
-                  <span>Vind {number(item.historical.windSpeed)} m/s</span>
-                  <small>{sourceText(item.historical, 'windSpeed')} · afvigelse {difference(item.historical.windSpeed, item.windSpeed)} m/s</small>
-                  {#if showDetails}
-                    {#if item.historical.sourceTimes?.length}<small>Gemt: {savedSources(item.historical)}</small>{/if}
-                    {#each item.historical.sourceTimes ?? [] as source}
-                      {#if [source.temperature, source.precipitation, source.windSpeed].some(Number.isFinite)}
-                        <small>{forecastSourceStyles[source.source]?.label ?? source.source}: {number(source.temperature)} °C · {number(source.precipitation)} mm · {number(source.windSpeed)} m/s</small>
-                      {/if}
-                    {/each}
-                  {/if}
-                </div>
-              {/if}
-            {/if}
-          </article>
-        {/each}
+      <div class="hourly-controls">
+        <p>Rul vandret for flere timer · hold musen over et punkt for detaljer.</p>
+        <button type="button" onclick={showCurrentHour} disabled={!overview.forecast.length}>Gå til nu</button>
       </div>
       <details>
         <summary>Vis oversigten som tabel</summary>
@@ -333,7 +306,7 @@
   .legend .historical-rain { border-color: #77f2cf; }
   .legend .wind { border-color: #b99aff; }
   .legend .historical-wind { border-color: #f0c2ff; border-top-style: dotted; }
-  .legend .historical-source-legend { border-top-width: 1px; }
+  .legend .historical-source-legend { border-top-width: 1px; border-image: linear-gradient(90deg, #ff847b, #ffde8a, #77f2cf, #b99aff) 1; }
   .legend .gust { border-color: #e6a1ff; border-top-style: dashed; }
   .chart-frame { position: relative; }
   .chart-scroll, .table-scroll { overflow-x: auto; }
@@ -363,17 +336,18 @@
   .historical-wind-marker { fill: #f0c2ff; }
   .gust-line { stroke: #e6a1ff; stroke-dasharray: 6 4; }
   .gust-marker { fill: #e6a1ff; }
+  .apparent-line { fill: none; stroke: #ffb38a; stroke-width: 1.5; stroke-dasharray: 3 3; }
+  .apparent-marker { fill: #ffb38a; }
+  .legend .apparent { border-color: #ffb38a; border-top-style: dashed; border-top-width: 2px; }
+  .legend .cell { width: 1rem; height: .8rem; border: 0; border-radius: 2px; }
+  .cloud-cell, .legend .cloud-cell { fill: #c9d6e3; background: #c9d6e3; }
+  .risk-cell, .legend .risk-cell { fill: #2f9bff; background: #2f9bff; }
+  svg .strip-label { font-size: 10px; fill: #9fb3c8; }
+  .now-line { stroke: #ffe066; stroke-width: 1.5; stroke-dasharray: 4 3; }
+  svg .now-label { fill: #ffe066; font-weight: 700; }
   .hourly-controls { display: flex; justify-content: space-between; align-items: center; gap: .5rem; flex-wrap: wrap; }
-  .hourly-controls p, .forecast-item small { color: #b7c8dc; }
+  .hourly-controls p { color: #b7c8dc; font-size: .85rem; margin: .4rem 0; }
   button { color: #dceeff; background: #1b3552; border: 1px solid #36506b; border-radius: 6px; padding: .4rem .7rem; cursor: pointer; }
-  .forecast { display: flex; gap: .5rem; overflow-x: auto; padding-bottom: .5rem; }
-  .forecast-item { display: flex; flex-direction: column; gap: .3rem; flex: 0 0 9rem; padding: .7rem; border-radius: 8px; background: #192d44; }
-  .forecast-item.observed { background: #25364b; border: 1px solid #6c8499; }
-  .historical-details { display: flex; flex-direction: column; gap: .3rem; padding-top: .5rem; border-top: 1px solid #6c8499; }
-  .historical-details strong { color: #ffde8a; font-size: .85rem; }
-  .forecast-item time, .forecast-item .kind, .forecast-item small { font-size: .75rem; }
-  .forecast-item span { font-size: .85rem; }
-  .forecast-item .kind { color: #d3e6f5; }
   summary { cursor: pointer; color: #a9d8ff; }
   table { border-collapse: collapse; width: 100%; margin-top: .5rem; text-align: left; }
   th, td { padding: .4rem .7rem; border-bottom: 1px solid #253a55; white-space: nowrap; }

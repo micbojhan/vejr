@@ -55,6 +55,19 @@ test('tegner ikke over manglende timer og forveksler ikke manglende værdier med
   assert.equal(makeTodayTomorrowChart([]), null);
 });
 
+test('viser skydække, nedbørsrisiko og føles som kun for prognoser med værdier', () => {
+  const chart = makeTodayTomorrowChart([
+    { time: '2026-12-19T13:00:00Z', kind: 'actual', temperature: 4, cloudCover: 50 },
+    { time: '2026-12-19T14:00:00Z', kind: 'forecast', temperature: 5, apparentTemperature: -2, cloudCover: 120, precipitationProbability: 40 },
+    { time: '2026-12-19T15:00:00Z', kind: 'forecast', temperature: 6, cloudCover: null, precipitationProbability: 0 }
+  ]);
+  assert.deepEqual(chart.cloudCover.map(({ value }) => value), [100]);
+  assert.deepEqual(chart.precipitationProbability.map(({ value }) => value), [40, 0]);
+  assert.equal(chart.apparentTemperature.markers.length, 1);
+  assert.ok(chart.temperatureTicks.at(-1) <= -2);
+  assert.equal(chart.now, chart.forecastTemperature.markers[0].x);
+});
+
 test('tegner kommuneværdier og prognoser som separate temperatur- og vindkurver', () => {
   const chart = makeTodayTomorrowChart([
     { time: '2026-12-19T13:00:00Z', kind: 'actual', temperature: 4, windSpeed: 3 },

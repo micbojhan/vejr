@@ -28,7 +28,7 @@ export function makeTodayTomorrowChart(points, timeZone = 'Europe/Copenhagen') {
     point[key], point.historical?.[key],
     ...(point.historical?.sourceTimes ?? []).map((source) => source[key])
   ]).filter(Number.isFinite);
-  const temperatures = finiteValues('temperature');
+  const temperatures = [...finiteValues('temperature'), ...finiteValues('apparentTemperature')];
   const rain = finiteValues('precipitation').filter((value) => value >= 0);
   const winds = [...finiteValues('windSpeed'), ...finiteValues('windGust')].filter((value) => value >= 0);
   const minTemperature = temperatures.length ? Math.floor(Math.min(...temperatures) - 1) : 0;
@@ -92,11 +92,22 @@ export function makeTodayTomorrowChart(points, timeZone = 'Europe/Copenhagen') {
   ))].map((id) => ({
     id,
     temperature: line('temperature', 55, 195, minTemperature, maxTemperature, 'actual', true, id),
-    wind: line('windSpeed', 240, 345, 0, maxWind, 'actual', true, id)
+    wind: line('windSpeed', 270, 375, 0, maxWind, 'actual', true, id)
   })).filter((source) => source.temperature.markers.length || source.wind.markers.length);
+  const strip = (key) => points.flatMap((point) => {
+    const value = point[key];
+    if (point.kind !== 'forecast' || !Number.isFinite(value)) return [];
+    return [{ x: x(Date.parse(point.time)), value: Math.min(100, Math.max(0, value)), time: point.time }];
+  });
+  const cellWidth = points.length > 1 ? Math.max(4, Math.min(34, (right - left) / (points.length - 1) - 2)) : 34;
+  const firstForecast = points.find((point) => point.kind === 'forecast');
 
   return {
-    width, left, right, times, days, historicalSources,
+    width, left, right, times, days, historicalSources, cellWidth,
+    cloudCover: strip('cloudCover'),
+    precipitationProbability: strip('precipitationProbability'),
+    now: firstForecast ? x(Date.parse(firstForecast.time)) : null,
+    apparentTemperature: line('apparentTemperature', 55, 195, minTemperature, maxTemperature, 'forecast'),
     temperatureTicks: [maxTemperature, (maxTemperature + minTemperature) / 2, minTemperature],
     rainTicks: rain.length ? [maxRain, maxRain / 2, 0] : [],
     windTicks: winds.length ? [maxWind, maxWind / 2, 0] : [],
@@ -104,11 +115,11 @@ export function makeTodayTomorrowChart(points, timeZone = 'Europe/Copenhagen') {
     actualTemperature: line('temperature', 55, 195, minTemperature, maxTemperature, 'actual'),
     historicalTemperature: line('temperature', 55, 195, minTemperature, maxTemperature, 'actual', true),
     forecastTemperature: line('temperature', 55, 195, minTemperature, maxTemperature, 'forecast'),
-    wind: line('windSpeed', 240, 345, 0, maxWind),
-    actualWind: line('windSpeed', 240, 345, 0, maxWind, 'actual'),
-    historicalWind: line('windSpeed', 240, 345, 0, maxWind, 'actual', true),
-    forecastWind: line('windSpeed', 240, 345, 0, maxWind, 'forecast'),
-    gust: line('windGust', 240, 345, 0, maxWind),
+    wind: line('windSpeed', 270, 375, 0, maxWind),
+    actualWind: line('windSpeed', 270, 375, 0, maxWind, 'actual'),
+    historicalWind: line('windSpeed', 270, 375, 0, maxWind, 'actual', true),
+    forecastWind: line('windSpeed', 270, 375, 0, maxWind, 'forecast'),
+    gust: line('windGust', 270, 375, 0, maxWind),
     rain: points.flatMap((point) => {
       const actual = Number.isFinite(point.precipitation) && point.precipitation >= 0;
       const historical = Number.isFinite(point.historical?.precipitation) && point.historical.precipitation >= 0;
