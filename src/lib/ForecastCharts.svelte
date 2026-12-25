@@ -76,7 +76,7 @@
   let comparisonRows = $derived(hasHistory
     ? combineForecasts(selectedSources.map((source) => ({ ...source, duplicateOf: [] })), now, domain.end, domain.start)
     : []);
-  const isActual = (id) => id === 'dmi-observation' || id === 'dmi-municipality';
+  const isActual = (id) => ['dmi-observation', 'dmi-municipality', 'open-meteo-reanalysis'].includes(id);
   const linePriority = (id) => id === 'average' ? 3 : isActual(id) ? 2 : (id === 'yr' || id === 'dmi' ? 1 : 0);
   let charts = $derived(forecastMetrics.map((metric) => {
     const graph = makeForecastGraph(rows, sources, metric.key, domain);
@@ -160,7 +160,7 @@
     {/if}
     <p>Graferne viser prognoser for {city.name}. Den stiplede hvide linje er et simpelt gennemsnit, hvor modeller fra samme leverandør først samles i én leverandørværdi. Der kræves mindst to leverandørgrupper.</p>
     {#if hasHistory}
-      <p class="note">Før nu vises tidligere gemte prognoser sammen med særskilt markerede DMI-stationsmålinger og kommuneværdier, når de er tilgængelige. Stationsmålinger er rå punktmålinger; kommuneværdier er arealværdier og ikke målinger på stationen. De indgår ikke i prognosegennemsnittet. Efter nu vises aktuelle prognoser. Manglende data efterlades tomme.</p>
+      <p class="note">Før nu vises tidligere gemte prognoser sammen med særskilt markerede faktiske værdier, når de er tilgængelige. DMI-stationsmålinger er rå punktmålinger; kommuneværdier er arealværdier. For Hurghada bruges Open-Meteos IFS-reanalyse, som kombinerer observationer med en vejrmodel og ikke er en lokal stationsmåling. Referenceværdier indgår ikke i prognosegennemsnittet. Efter nu vises aktuelle prognoser. Manglende data efterlades tomme.</p>
     {:else if buckets}
       <p class="note">Hvert punkt er et simpelt gennemsnit af de tilgængelige prognosepunkter fra samme kilde i perioden. Kildernes antal og tidsafstand kan variere; det er ikke nødvendigvis et repræsentativt tidsvægtet gennemsnit. Der beregnes ikke gennemsnit på tværs af kilder for disse perioder. Nedbør summeres kun, når alle timer i perioden har en gyldig værdi. I dag vises kun fremtidige punkter.</p>
     {:else}
@@ -168,11 +168,11 @@
     {/if}
     {#if graphHistoryLoading}<p role="status">Henter gemt grafhistorik...</p>{/if}
     {#if graphHistoryError}<p class="notice" role="status">Gemt grafhistorik kunne ikke hentes: {graphHistoryError}</p>{/if}
-    {#if hasHistory && actualHistoryLoading}<p role="status">Henter gemte målinger...</p>{/if}
-    {#if hasHistory && actualHistoryError}<p class="notice" role="status">Målehistorik kunne ikke hentes: {actualHistoryError}</p>{/if}
+    {#if hasHistory && actualHistoryLoading}<p role="status">Henter faktisk vejrhistorik...</p>{/if}
+    {#if hasHistory && actualHistoryError}<p class="notice" role="status">Faktisk vejrhistorik kunne ikke hentes: {actualHistoryError}</p>{/if}
     {#if hasHistory}
       {#if actualHistory && !actualHistoryLoading && !actualHistory.sources.some((source) => source.points.some((point) => Date.parse(point.time) >= domain.start && Date.parse(point.time) < domain.end))}
-        <p class="notice" role="status">Ingen stationsmålinger eller kommuneværdier i den valgte periode.</p>
+        <p class="notice" role="status">Ingen faktiske værdier eller reanalyse i den valgte periode.</p>
       {/if}
       {#if actualHistory?.errors?.length}
         <details class="notice">
@@ -183,7 +183,7 @@
     {/if}
     <p class="note">Præcist identiske værdier fra beslægtede kilder skjules og tælles kun én gang for samme tidspunkt og måling. DWD's modelvarianter, ECMWF's modelvarianter og Météo-France's modelvarianter vægtes samlet som én leverandør hver, så flere modeller fra samme tjeneste ikke får ekstra vægt. Værdier fra andre kilder bevares, også når de tilfældigvis er ens.</p>
     <p class="note">Modellerne er ikke nødvendigvis statistisk uafhængige. “Føles som” kan være beregnet forskelligt. Perioder og enheder for Yr og DMI's hjemmeside-data bygger på undersøgelser af brugen, ikke officiel dokumentation af disse endpoints. Yr bidrager kun med temperatur, vind og nedbør; DMI's tryk, skydække og “føles som” indgår ikke, da felterne ikke er tilstrækkeligt verificeret. DMI's stationsmålinger er observationer og indgår ikke i prognosegennemsnittet. TV 2 og AccuWeather indgår ikke som selvstændige prognoser.</p>
-    <p class="note">I visninger med historik fremhæves de historiske punkter for den prognose, der i gennemsnit lå nærmest de faktiske værdier. Sammenligningen er vejledende: station og kommune repræsenterer ikke nødvendigvis prognosens sted eller tidsinterval. Gennemsnittets vægte ændres ikke.</p>
+    <p class="note">I visninger med historik fremhæves den prognose, der i gennemsnit lå nærmest referenceværdierne på fælles, afsluttede timer. Sammenligningen er vejledende: en station, kommune eller reanalyse repræsenterer ikke nødvendigvis prognosens præcise sted eller tidsinterval. Gennemsnittets vægte ændres ikke.</p>
     {#each historyErrors as historyError}
       <p class="notice" role="status">{historyError}</p>
     {/each}
@@ -259,7 +259,7 @@
               {/each}
             {/if}
             {#if chart.key === 'precipitation'}
-              <p class="note">Stationsmålinger dækker den foregående time, også når de forekommer med kortere mellemrum.</p>
+              <p class="note">Nedbør sammenlignes for afsluttede timer. Stationsmålinger kan forekomme med kortere mellemrum end de øvrige serier.</p>
             {/if}
             {#if chart.comparison}
               <p class="accuracy">★ Tættest på {chart.comparison.reference.label}: {chart.comparison.winners.map(({ source }) => source.label).join(', ')}.
@@ -392,6 +392,7 @@
     {/if}
     <p class="attribution">Prognoser fra <a href="https://www.yr.no/">Yr</a>, <a href="https://api.met.no/">MET Norway</a>, <a href="https://www.dmi.dk/">DMI</a>, DWD, <a href="https://www.knmi.nl/">KNMI</a>, <a href="https://www.ecmwf.int/">ECMWF</a>, <a href="https://meteofrance.com/">Météo-France</a>, <a href="https://www.chmi.cz/">CHMI</a> og <a href="https://www.metoffice.gov.uk/">Met Office</a>; modellerne fra DWD, KNMI, ECMWF, Météo-France, CHMI og Met Office leveres og bearbejdes af <a href="https://open-meteo.com/">Open-Meteo</a>. Data er bearbejdet og sammenlignet. ECMWF, MET Norway, KNMI og Open-Meteo: <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. Powered by Met Office data: <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>; beregninger baseret på Met Office-data skal deles på samme eller kompatible vilkår.</p>
     <p class="attribution">Globale prognoser fra <a href="https://www.weather.gov/">NOAA</a>, <a href="https://weather.gc.ca/">Canadas vejrtjeneste</a> og <a href="https://www.jma.go.jp/">JMA</a>, leveret og bearbejdet af <a href="https://open-meteo.com/">Open-Meteo</a> (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>).</p>
+    {#if city.id === 'hurghada'}<p class="attribution">Historisk vejrreference: <a href="https://open-meteo.com/en/docs/historical-weather-api">Open-Meteo Historical Weather API</a>, ECMWF IFS 9 km reanalyse (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>). Reanalyse er en observationstilpasset modelanalyse, ikke en lokal målestation.</p>{/if}
     {#if city.bbcId}<p class="attribution">Prognose fra <a href={`https://www.bbc.com/weather/${city.bbcId}`}>BBC Weather</a>.</p>{/if}
   </div>
 </section>

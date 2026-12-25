@@ -27,6 +27,7 @@ import { forecastHistory } from './forecast-history.js';
 import { recordHistory } from './history-recording.js';
 import { fetchIconForecast } from './icon.js';
 import { fetchLongForecast } from './long-forecast.js';
+import { fetchHistoricalWeather } from './open-meteo-historical.js';
 import { fetchMetJson } from './met.js';
 import { fetchMetModel } from './met-model.js';
 import { rawWeatherHistory } from './raw-weather-history.js';
@@ -56,6 +57,7 @@ export function createWeatherCollector({
     collectDmiMapImage, collectDmiClimateMaps,
     collectDmiRadarFrame, collectDmiSatelliteFrames, collectDmiWmsFrames,
     fetchRadarTimeline,
+    fetchHistoricalWeather,
     fetchMetForecast: (city) => fetchMetForecast(fetchMetJson, city, { includeAll: true })
   },
   save = recordHistory,
@@ -151,6 +153,20 @@ export function createWeatherCollector({
     if (errors.length) throw new Error(errors.join('; '));
   }
 
+  async function collectHistoricalWeather(city) {
+    const result = await clients.fetchHistoricalWeather(city);
+    if (!Array.isArray(result?.points) ||
+        !result.points.some((point) => Number.isFinite(Date.parse(point?.time)))) {
+      throw new Error('Open-Meteo historisk vejrdata indeholder ingen gyldige punkter');
+    }
+    const failures = await save({ city: city.id, observations: [{
+      source: 'open-meteo-reanalysis',
+      sourceRetrievedAt: result.retrievedAt,
+      observations: { model: result.model, points: result.points }
+    }] });
+    if (failures.length) throw new Error(`Lagring mislykkedes: ${failures.join(', ')}`);
+  }
+
   async function collectClimate(city) {
     const climate = await clients.getDmiClimate(city.id);
     if (climate.error) throw new Error(climate.error);
@@ -209,6 +225,7 @@ export function createWeatherCollector({
     ['gem', async (city) => saveForecast(city, 'gem', await clients.fetchGemForecast(city))],
     ['jma', async (city) => saveForecast(city, 'jma', await clients.fetchJmaForecast(city))],
     ['cma', async (city) => saveForecast(city, 'cma', await clients.fetchCmaForecast(city))],
+    ['historical-weather', collectHistoricalWeather, 6 * 60 * 60_000],
     ['bbc', async (city) => {
       const forecast = await clients.fetchBbcForecast(city);
       await saveForecast(city, 'bbc', forecast);
@@ -236,14 +253,15 @@ export function createWeatherCollector({
     if (name === 'chmi' && coverage.chmi === false) return false;
     if (['dwd-eu', 'dwd-d2', 'dwd-d2-ruc'].includes(name) && coverage.dwdRegional === false) return false;
     if (name === 'meteofrance-europe' && coverage.meteoFranceEurope === false) return false;
+    if (name === 'historical-weather' && city.id !== 'hurghada') return false;
     if (name === 'bbc' && !city.bbcId) return false;
     return true;
   }
 
-  async function runJob(key, run) {
+  async function runJob(key, run, minimumDelay = minimumJobInterval) {
     try {
       const result = await jobCache(key, async (policy) => {
-        policy.setMinimumDelay(minimumJobInterval);
+        policy.setMinimumDelay(minimumDelay);
         try {
           await run(policy);
         } catch (error) {
@@ -351,9 +369,9 @@ export function createWeatherCollector({
         }]);
       }
       for (const city of places) {
-        for (const [name, collect] of jobs) {
+        for (const [name, collect, minimumDelay] of jobs) {
           if (!supportsCityJob(city, name)) continue;
-          scheduled.push([`collector-${city.id}-${name}`, () => collect(city)]);
+          scheduled.push([`collector-${city.id}-${name}`, () => collect(city), false, false, minimumDelay]);
         }
       }
       if (hasDmiPlaces && mapEnabled) {
@@ -382,14 +400,18 @@ export function createWeatherCollector({
         const index = Math.floor(random() * (i + 1));
         [scheduled[i], scheduled[index]] = [scheduled[index], scheduled[i]];
       }
+      const historicalJobIndex = scheduled.findIndex(([key]) => key === 'collector-hurghada-historical-weather');
+      if (historicalJobIndex > 0) {
+        scheduled.unshift(scheduled.splice(historicalJobIndex, 1)[0]);
+      }
       const imageRun = runDmiImageJobs();
       try {
-        for (const [key, run, mapJob, direct] of scheduled) {
+        for (const [key, run, mapJob, direct, minimumDelay] of scheduled) {
           if (stopped) break;
           const delay = mapJob ? Math.max(spacing, mapSpacing) : spacing;
           if (delay > 0) await wait(delay * (1 + random() * 2));
           if (stopped) break;
-          await runWithLiveWeather(() => direct ? run() : runJob(key, run));
+          await runWithLiveWeather(() => direct ? run() : runJob(key, run, minimumDelay));
         }
       } finally {
         await imageRun;

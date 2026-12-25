@@ -50,6 +50,10 @@ function fixtures() {
       return { observations: { temp_dry: { value: 0, observed: points[0].time } }, updatedAt: forecast.retrievedAt };
     },
     fetchLongForecast: async (place) => { calls.push(['met-long', place.id]); },
+    fetchHistoricalWeather: async (place) => {
+      calls.push(['historical-weather', place.id]);
+      return { points, retrievedAt: forecast.retrievedAt, model: 'ecmwf_ifs025' };
+    },
     collectDmiMapImage: async () => {},
     collectDmiClimateMaps: async () => {},
     collectDmiRadarFrame: async () => { calls.push(['dmi-radar-frame']); },
@@ -89,12 +93,12 @@ function fixtures() {
       const data = await load({ setMinimumDelay: (value) => { minimumDelay = value; } });
       const result = { data };
       cached.set(key, result);
-      assert.equal(minimumDelay, 15 * 60_000);
+      assert.equal(minimumDelay, key === 'collector-hurghada-historical-weather' ? 6 * 60 * 60_000 : 15 * 60_000);
       return result;
     } catch (error) {
       const result = { error: error.message };
       cached.set(key, result);
-      assert.equal(minimumDelay, 15 * 60_000);
+      assert.equal(minimumDelay, key === 'collector-hurghada-historical-weather' ? 6 * 60 * 60_000 : 15 * 60_000);
       return result;
     }
   };
@@ -274,17 +278,25 @@ test('collects Hurghada DMI site data and global sources without regional DMI fe
   assert.deepEqual(fixture.calls.map(([name]) => name).sort(),
     ['met', 'yr', 'dmi', 'met-long', 'additional', 'additional-global', 'icon', 'ukmo', 'ecmwf',
       'ecmwf-open-data', 'dwd-global', 'dwd-aicon', 'meteofrance', 'meteofrance-world',
-      'gfs', 'gem', 'jma', 'cma', 'bbc', 'bbc-maps'].sort());
+      'gfs', 'gem', 'jma', 'cma', 'historical-weather', 'bbc', 'bbc-maps'].sort());
+  assert.deepEqual(fixture.calls[0], ['historical-weather', 'hurghada']);
   assert.deepEqual(additional, [['hurghada', { dmi: false, yr: true }]]);
   assert.deepEqual(globals, [{ dmi: false, yr: true }]);
   assert.equal(archivedMaps, 0);
   assert.deepEqual(fixture.calls.filter(([name]) => name === 'bbc-maps'), [['bbc-maps', '361291']]);
-  assert.deepEqual(fixture.saved.map(({ city, forecasts }) => [city, forecasts[0].source]).sort(),
+  assert.deepEqual(fixture.saved.filter(({ forecasts }) => forecasts?.length)
+    .map(({ city, forecasts }) => [city, forecasts[0].source]).sort(),
     [['hurghada', 'met'], ['hurghada', 'yr'], ['hurghada', 'dmi'], ['hurghada', 'icon'], ['hurghada', 'ukmo'],
       ['hurghada', 'ecmwf'], ['hurghada', 'ecmwf-open-data'], ['hurghada', 'dwd-global'],
       ['hurghada', 'dwd-aicon'], ['hurghada', 'meteofrance'], ['hurghada', 'meteofrance-world'],
       ['hurghada', 'gfs'], ['hurghada', 'gem'], ['hurghada', 'jma'], ['hurghada', 'cma'],
       ['hurghada', 'bbc']].sort());
+  const actual = fixture.saved.find((entry) => entry.observations?.[0]?.source === 'open-meteo-reanalysis');
+  assert.equal(actual.city, 'hurghada');
+  assert.deepEqual(actual.observations[0], {
+    source: 'open-meteo-reanalysis', sourceRetrievedAt: forecast.retrievedAt,
+    observations: { model: 'ecmwf_ifs025', points }
+  });
   assert.deepEqual(fixture.errors, []);
   fixture.options.places = [cities.aarhus, cities.hurghada];
   fixture.options.mapEnabled = false;
@@ -309,6 +321,7 @@ test('mixed Danish and Hurghada collection keeps Danish DMI feeds only for Danis
     'ecmwf-open-data', 'dwd-global', 'dwd-aicon', 'gfs', 'gem', 'jma', 'cma']) {
     assert.deepEqual(fixture.calls.filter(([job]) => job === name).map(([, id]) => id).sort(), ['aarhus', 'hurghada']);
   }
+  assert.deepEqual(fixture.calls.filter(([job]) => job === 'historical-weather').map(([, id]) => id), ['hurghada']);
   for (const name of ['dmi-model', 'climate', 'climate-details', 'met-model', 'knmi',
     'chmi', 'dwd-eu', 'dwd-d2', 'dwd-d2-ruc', 'meteofrance-europe']) {
     assert.deepEqual(fixture.calls.filter(([job]) => job === name).map(([, id]) => id), ['aarhus']);

@@ -150,7 +150,7 @@ export function compareHistoricalForecasts(rows, sources, metric, now) {
   const candidates = sources.filter((source) => source.includeInAverage !== false &&
     !(metric === 'precipitation' && ['yr', 'dmi'].includes(source.id)));
 
-  for (const referenceId of ['dmi-observation', 'dmi-municipality']) {
+  for (const referenceId of ['dmi-observation', 'dmi-municipality', 'open-meteo-reanalysis']) {
     const reference = sources.find((source) => source.id === referenceId);
     if (!reference) continue;
     const comparable = rows.filter((row) => Date.parse(row.time) + 3_600_000 <= now &&

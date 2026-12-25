@@ -414,12 +414,12 @@
     loadOlderHistory = () => {
       if (historyHours === LONG_GRAPH_HISTORY_HOURS) {
         if (graphHistoryError && !graphHistoryLoading) loadGraphHistory();
-        if (hasDmiCoverage && actualHistoryError && !actualHistoryLoading) loadActualHistory();
+        if (actualHistoryError && !actualHistoryLoading) loadActualHistory();
         return;
       }
       historyHours = LONG_GRAPH_HISTORY_HOURS;
       loadGraphHistory();
-      if (hasDmiCoverage) loadActualHistory();
+      loadActualHistory();
     };
 
     loadWeather();
@@ -442,12 +442,9 @@
     else bbcLoading = false;
     loadHistoricalForecast();
     loadGraphHistory();
+    loadActualHistory();
     const graphHistoryTimer = setInterval(loadGraphHistory, 15 * 60_000);
-    let actualHistoryTimer;
-    if (hasDmiCoverage) {
-      loadActualHistory();
-      actualHistoryTimer = setInterval(loadActualHistory, 15 * 60_000);
-    }
+    const actualHistoryTimer = setInterval(loadActualHistory, 15 * 60_000);
     return () => {
       graphRequest++;
       actualRequest++;

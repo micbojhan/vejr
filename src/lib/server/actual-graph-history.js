@@ -2,6 +2,7 @@ import { cities } from '../cities.js';
 import { stations, stationForCity } from '../stations.js';
 import { municipalityForCity } from './dmi-climate.js';
 import { forecastTimestamp } from './forecast-timestamp.js';
+import { forecastHistory } from './forecast-history.js';
 import { rawWeatherHistory } from './raw-weather-history.js';
 import { isGraphHistoryHours } from '../graph-history-range.js';
 
@@ -12,6 +13,7 @@ const stationParameters = { temp_dry: 'temperature', precip_past1h: 'precipitati
 const municipalityParameters = { mean_temp: 'temperature', acc_precip: 'precipitation', mean_wind_speed: 'windSpeed', mean_relative_hum: 'humidity' };
 const iso = (time) => new Date(time).toISOString();
 const object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+const reanalysisMetrics = ['temperature', 'apparentTemperature', 'precipitation', 'windSpeed', 'cloudCover', 'humidity', 'pressure'];
 
 function validValue(metric, value) {
   return Number.isFinite(value) && (metric !== 'windSpeed' || value >= 0) &&
@@ -199,7 +201,63 @@ async function readSource(source, id, parameters, municipality, { now, start, ho
   }
 }
 
-export async function getActualGraphHistory(cityId, stationId, { now = Date.now(), history = rawWeatherHistory, hours = 12 } = {}) {
+async function readReanalysis(source, cityId, { now, start, hours, history, errors }) {
+  let records;
+  try {
+    records = await history.listObservations({ city: cityId, source: 'open-meteo-reanalysis' });
+  } catch {
+    errors.add(`${source.label}: historikdatabasen kunne ikke læses.`);
+    return;
+  }
+  const timestamp = (record) => forecastTimestamp(record.sourceRetrievedAt ?? record.savedAt);
+  records.sort((a, b) => timestamp(b) - timestamp(a) ||
+    forecastTimestamp(b.savedAt) - forecastTimestamp(a.savedAt));
+  const points = new Map();
+  for (const record of records) {
+    const saved = forecastTimestamp(record.savedAt);
+    const retrieved = timestamp(record);
+    if (record.type !== 'observations' || record.city !== cityId ||
+        record.source !== 'open-meteo-reanalysis' || !Number.isFinite(saved) ||
+        saved > now || !Number.isFinite(retrieved) || retrieved > saved || !object(record.observations) ||
+        !Array.isArray(record.observations.points)) {
+      errors.add(`${source.label}: ugyldig arkiveret reanalysepost.`);
+      continue;
+    }
+    for (const value of record.observations.points) {
+      const time = forecastTimestamp(value?.time);
+      if (!Number.isFinite(time) || time % HOUR !== 0) {
+        errors.add(`${source.label}: ugyldigt historisk måletidspunkt.`);
+        continue;
+      }
+      if (time < start || time + HOUR > now) continue;
+      const point = points.get(time) ?? {
+        time: iso(time),
+        ...Object.fromEntries(reanalysisMetrics.map((metric) => [metric, null])),
+        metadata: {}, details: {}
+      };
+      for (const metric of reanalysisMetrics) {
+        if (Number.isFinite(point[metric]) || !validValue(metric, value?.[metric])) continue;
+        point[metric] = value[metric];
+        point.metadata[metric] = {
+          model: record.observations.model ?? 'ecmwf_ifs025',
+          fetchedAt: record.sourceRetrievedAt ?? record.savedAt,
+          timeResolution: 'hour',
+          semantics: metric === 'precipitation' ? 'completed-hour-accumulation' : 'hourly-reanalysis'
+        };
+        point.details[metric] = 'Open-Meteo historisk IFS-reanalyse';
+      }
+      points.set(time, point);
+    }
+  }
+  source.points = [...points.values()].sort((a, b) => Date.parse(a.time) - Date.parse(b.time));
+  if (!source.points.length) {
+    errors.add(`${source.label}: ingen gemte værdier i de seneste ${hours} timer; indsamlingsjobbet har muligvis endnu ikke kørt.`);
+  }
+}
+
+export async function getActualGraphHistory(cityId, stationId, {
+  now = Date.now(), history = rawWeatherHistory, observationHistory = forecastHistory, hours = 12
+} = {}) {
   if (!Object.hasOwn(cities, cityId) || !Number.isFinite(now) || !isGraphHistoryHours(hours)) throw new TypeError('Invalid actual history request');
   const city = cities[cityId];
   const station = stationId === undefined ? stationForCity(cityId) : stations[stationId];
@@ -209,7 +267,13 @@ export async function getActualGraphHistory(cityId, stationId, { now = Date.now(
   const sources = [];
   const context = { now, start: Math.ceil((now - hours * HOUR) / 600_000) * 600_000, hours, history, errors };
   if (city.coverage?.dmi === false) {
-    return { sources, errors: ['DMI-målinger er ikke tilgængelige for denne by.'] };
+    const source = {
+      id: 'open-meteo-reanalysis', label: 'Open-Meteo IFS 9 km (historisk reanalyse)',
+      color: '#91d9ff', includeInAverage: false, points: []
+    };
+    sources.push(source);
+    await readReanalysis(source, cityId, { ...context, history: observationHistory });
+    return { sources, errors: [...errors].sort() };
   }
   if (station) sources.push({
     id: 'dmi-observation', label: `DMI station: ${station.name}`, color: '#ffcf5c',

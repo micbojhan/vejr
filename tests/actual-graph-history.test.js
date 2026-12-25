@@ -4,6 +4,7 @@ import { mkdir, readFile, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { createRawWeatherHistory, rawWeatherHistory } from '../src/lib/server/raw-weather-history.js';
+import { forecastHistory } from '../src/lib/server/forecast-history.js';
 import { getActualGraphHistory } from '../src/lib/server/actual-graph-history.js';
 import { GET } from '../src/routes/api/actual-graph-history/+server.js';
 import { load } from '../src/routes/+page.server.js';
@@ -163,11 +164,48 @@ test('missing archive is read-only, and unavailable sources have explicit partia
   assert.equal(failed.errors.filter((error) => /kunne ikke læses/.test(error)).length, 2);
 });
 
+test('Hurghada reads persisted completed-hour Open-Meteo reanalysis as the comparison reference', async () => {
+  const savedAt = '2026-12-20T12:30:00.000Z';
+  const older = {
+    type: 'observations', city: 'hurghada', source: 'open-meteo-reanalysis',
+    savedAt: '2026-12-20T11:45:00.000Z', sourceRetrievedAt: '2026-12-20T11:30:00.000Z',
+    observations: { model: 'ecmwf_ifs025', points: [
+      { time: '2026-12-20T10:00:00Z', temperature: 19, precipitation: 0.1 }
+    ] }
+  };
+  const latest = {
+    ...older, savedAt, sourceRetrievedAt: '2026-12-20T12:15:00.000Z',
+    observations: { model: 'ecmwf_ifs025', points: [
+      { time: '2026-12-20T10:00:00Z', temperature: 20, apparentTemperature: 18,
+        precipitation: 0.2, windSpeed: 4, cloudCover: 10, humidity: 50, pressure: 1012 },
+      { time: '2026-12-20T11:00:00Z', temperature: 21 },
+      { time: '2026-12-20T12:00:00Z', temperature: 99 }
+    ] }
+  };
+  const observationHistory = { listObservations: async (query) => {
+    assert.deepEqual(query, { city: 'hurghada', source: 'open-meteo-reanalysis' });
+    return [older, latest];
+  } };
+  const result = await getActualGraphHistory('hurghada', undefined, { now, observationHistory });
+  assert.deepEqual(result.sources.map(({ id }) => id), ['open-meteo-reanalysis']);
+  const [source] = result.sources;
+  assert.equal(source.includeInAverage, false);
+  assert.deepEqual(source.points.map((point) => point.time), [
+    '2026-12-20T10:00:00.000Z', '2026-12-20T11:00:00.000Z'
+  ]);
+  assert.equal(source.points[0].temperature, 20);
+  assert.equal(source.points[0].precipitation, 0.2);
+  assert.equal(source.points[0].metadata.temperature.model, 'ecmwf_ifs025');
+  assert.equal(source.points[0].metadata.temperature.fetchedAt, latest.sourceRetrievedAt);
+  assert.equal(result.errors.length, 0);
+});
+
 test('route matches page defaults and explicit station selection; municipality never follows an unrelated station', async (t) => {
   t.mock.method(Date, 'now', () => now);
   const fetch = t.mock.method(globalThis, 'fetch', () => { throw new Error('Unexpected fetch'); });
   const queries = [];
   const read = t.mock.method(rawWeatherHistory, 'listActualSnapshots', async (query) => { queries.push(query); return []; });
+  const readObservations = t.mock.method(forecastHistory, 'listObservations', async () => []);
   for (const [query, municipalityId] of [
     ['', '0751'], ['?city=aarhus', '0751'], ['?city=silkeborg', '0740'], ['?city=langaa', '0730'],
     ['?city=laurbjerg', '0710'], ['?city=hadsten', '0710'], ['?city=sparkaer', '0791'],
@@ -199,8 +237,11 @@ test('route matches page defaults and explicit station selection; municipality n
   read.mock.resetCalls();
   const outside = await GET({ url: new URL('http://localhost/api/actual-graph-history?city=hurghada') });
   assert.equal(outside.status, 200);
-  assert.deepEqual((await outside.json()).sources, []);
+  const result = await outside.json();
+  assert.deepEqual(result.sources.map(({ id }) => id), ['open-meteo-reanalysis']);
+  assert.ok(result.errors.some((error) => /indsamlingsjobbet/.test(error)));
   assert.equal(read.mock.callCount(), 0);
+  assert.equal(readObservations.mock.callCount(), 1);
   assert.equal(fetch.mock.callCount(), 0);
 });
 

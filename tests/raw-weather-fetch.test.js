@@ -134,7 +134,9 @@ test('development replays exact latest SQLite archives and rejects unsupported r
     ['https://opendataapi.dmi.dk/v2/climateData/collections/municipalityValue/items?municipalityId=0710&parameterId=mean_temp&timeResolution=day&offset=200', 'dmi-climate', 'municipality-0710-mean_temp-day-offset-200', null],
     ['https://www.dmi.dk/NinJo2DmiDk/ninjo2dmidk?cmd=llj&id=2624652', 'dmi-site', 'forecast', 'aarhus'],
     ['https://www.yr.no/api/v0/locations/2-2614030/forecast', 'yr', 'forecast', 'silkeborg'],
-    ['https://weather-broker-cdn.api.bbci.co.uk/en/forecast/aggregated/2624652', 'bbc', 'forecast', 'aarhus']
+    ['https://weather-broker-cdn.api.bbci.co.uk/en/forecast/aggregated/2624652', 'bbc', 'forecast', 'aarhus'],
+    ['https://archive-api.open-meteo.com/v1/archive?latitude=27.2579&longitude=33.8116&start_date=2026-12-14&end_date=2026-12-25&hourly=temperature_2m,apparent_temperature,precipitation,wind_speed_10m,cloud_cover,relative_humidity_2m,pressure_msl&timezone=UTC&timeformat=unixtime&wind_speed_unit=ms&models=ecmwf_ifs025',
+      'open-meteo', 'historical-ecmwf_ifs025-20261214-20261225', 'hurghada']
   ];
   for (const [url, source, resource, city] of examples) {
     await archive.save({ source, resource, city, fetchedAt, payload: { version: 1 } });
@@ -148,6 +150,10 @@ test('development replays exact latest SQLite archives and rejects unsupported r
     examples[0][0].replace('56.1572', '0'),
     examples[0][0].replace('56.1572&lon=10.2108', '56.1234&lon=9.1234'),
     examples[1][0].replace('metno_nordic', 'unsupported_model'),
+    examples.at(-1)[0].replace('ecmwf_ifs025', 'era5'),
+    `${examples.at(-1)[0]}&unexpected=1`,
+    `${examples.at(-1)[0]}&start_date=2026-12-15`,
+    examples.at(-1)[0].replace('end_date=2026-12-25', 'end_date=2026-02-30'),
     examples[4][0].replace('offset=200', 'offset=bad'),
     'https://www.yr.no/api/v0/locations/2-123/forecast',
     'https://weather-broker-cdn.api.bbci.co.uk/en/forecast/aggregated/999999999',

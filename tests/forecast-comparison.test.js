@@ -66,6 +66,22 @@ test('bruger kun fælles afsluttede timer og falder tilbage til kommunen ved uti
   assert.equal(comparison.winners[0].error, 0);
 });
 
+test('uses Hurghada reanalysis when no DMI station or municipality reference is available', () => {
+  const { sources, rawRows, now, start } = accuracyFixture();
+  sources.splice(sources.findIndex((source) => source.id === 'dmi-observation'), 1);
+  sources.splice(sources.findIndex((source) => source.id === 'dmi-municipality'), 1);
+  sources.push({
+    id: 'open-meteo-reanalysis', label: 'Open-Meteo IFS reanalysis', includeInAverage: false,
+    points: Array.from({ length: 5 }, (_, index) => ({
+      time: new Date(start + index * 3_600_000).toISOString(), temperature: 1
+    }))
+  });
+  const comparison = compareHistoricalForecasts(rawRows(), sources, 'temperature', now - 1);
+  assert.equal(comparison.reference.id, 'open-meteo-reanalysis');
+  assert.equal(comparison.count, 4);
+  assert.deepEqual(comparison.winners.map(({ source }) => source.id), ['yr', 'met']);
+});
+
 test('kræver mindst to prognoser og tre fælles timer og afviser for sene snapshots', () => {
   const { sources, rawRows, now } = accuracyFixture();
   sources.find((source) => source.id === 'icon').points.forEach((point) => { point.savedAt = point.time; });

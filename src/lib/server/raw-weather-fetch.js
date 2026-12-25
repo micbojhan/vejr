@@ -78,8 +78,10 @@ function identity(input, strict = false) {
   let city;
   let cityRequired = false;
 
-  if (strict && ['lat', 'lon', 'latitude', 'longitude', 'models', 'stationId', 'parameterId',
-    'municipalityId', 'timeResolution', 'id', 'cmd', 'stations', 'datatype'].some((key) => params.getAll(key).length > 1)) {
+  if (strict && ['lat', 'lon', 'latitude', 'longitude', 'models', 'start_date', 'end_date',
+    'hourly', 'timezone', 'timeformat', 'wind_speed_unit', 'stationId', 'parameterId',
+    'municipalityId', 'timeResolution', 'id', 'cmd', 'stations', 'datatype']
+    .some((key) => params.getAll(key).length > 1)) {
     return undefined;
   }
 
@@ -103,6 +105,32 @@ function identity(input, strict = false) {
     if (!models.has(model)) return undefined;
     source = 'open-meteo';
     resource = `forecast-${model}`;
+    cityRequired = true;
+    city = cityByCoordinates(params, 'latitude', 'longitude');
+  } else if (hostname === 'archive-api.open-meteo.com' && pathname === '/v1/archive') {
+    const model = params.get('models');
+    const start = params.get('start_date');
+    const end = params.get('end_date');
+    const dateTime = (value) => {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(value ?? '')) return NaN;
+      const time = Date.parse(`${value}T00:00:00Z`);
+      return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === value ? time : NaN;
+    };
+    const startTime = dateTime(start);
+    const endTime = dateTime(end);
+    const expected = new Set([
+      'latitude', 'longitude', 'start_date', 'end_date', 'hourly', 'timezone', 'timeformat',
+      'wind_speed_unit', 'models'
+    ]);
+    if (model !== 'ecmwf_ifs025' || !Number.isFinite(startTime) || !Number.isFinite(endTime) ||
+        endTime < startTime || endTime - startTime > 14 * 24 * 60 * 60_000 ||
+        params.get('hourly') !== 'temperature_2m,apparent_temperature,precipitation,wind_speed_10m,cloud_cover,relative_humidity_2m,pressure_msl' ||
+        params.get('timezone') !== 'UTC' || params.get('timeformat') !== 'unixtime' ||
+        params.get('wind_speed_unit') !== 'ms' ||
+        [...params.keys()].some((key) => !expected.has(key)) ||
+        [...expected].some((key) => params.getAll(key).length !== 1)) return undefined;
+    source = 'open-meteo';
+    resource = `historical-${model}-${start.replaceAll('-', '')}-${end.replaceAll('-', '')}`;
     cityRequired = true;
     city = cityByCoordinates(params, 'latitude', 'longitude');
   } else if (hostname === 'api.rainviewer.com' && pathname === '/public/weather-maps.json') {
