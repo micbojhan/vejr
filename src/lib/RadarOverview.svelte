@@ -312,7 +312,7 @@
   </div>{/if}
   <div class="legend" aria-label="Radarreflektivitet fra svag til kraftig"><span>Svagere</span><i></i><span>Kraftigere</span></div>
   <p class="note">Højst hvert andet tilgængelige tidspunkt vises. Farverne viser radarreflektivitet, ikke præcis nedbør ved jorden. Træk i kortet eller brug +/− for at zoome. Radarkortet er til personlig/ikke-kommerciel brug.</p>
-  {#if error}<p class="notice" role="status">{error}</p>{/if}
+  {#if error}<p class="notice" role="status">{error}{#if timeline} Tidligere radarindhold vises stadig.{/if}</p>{/if}
   {#if radarTileError}<p class="notice" role="status">Nogle radarbilleder kunne ikke hentes. Manglende billeder er ikke tegn på tørvejr.</p>{/if}
   {#if coverageError}<p class="notice" role="status">Dækningslaget kunne ikke hentes; det er ukendt, hvor radarerne dækker.</p>{/if}
   {#if baseMapError}<p class="notice" role="status">Baggrundskortet kunne ikke hentes.</p>{/if}

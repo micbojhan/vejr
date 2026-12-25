@@ -197,7 +197,7 @@
   {:else if !error && !failed}
     <p class="note" role="status">Der er ingen satellitbilleder i arkivet for denne billedtype. Indsamlingen kan være stoppet eller have fejlet; se “Drift og dataindsamling”.</p>
   {/if}
-  {#if error}<p class="notice" role="status">Satellittidslinjen kunne ikke hentes: {error}.</p>{/if}
+  {#if error}<p class="notice" role="status">Satellittidslinjen kunne ikke {frame ? 'opdateres; tidligere billeder vises stadig' : 'hentes'}: {error}.</p>{/if}
   {#if failed}<p class="notice" role="status">{failed} satellitbillede(r) kunne ikke indlæses og er udeladt af animationen.</p>{/if}
   {#if !onTimelineChange && !frame}<p class="note">Billeddata hentet: ukendt.</p>{/if}
   <p class="note">Tidspunkterne er DMI’s observationstidspunkter. Zoom forstørrer det arkiverede billede; flere detaljer hentes ikke. Kilde: <a href="https://www.dmi.dk/satellitbilleder/">DMI</a>.</p>

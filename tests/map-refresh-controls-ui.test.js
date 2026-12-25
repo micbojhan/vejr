@@ -4,7 +4,7 @@ import test from 'node:test';
 import { compile } from 'svelte/compiler';
 import { render } from 'svelte/server';
 
-async function loadComponent(filename, name) {
+async function loadComponent(filename) {
   const source = await readFile(new URL(`../src/lib/${filename}`, import.meta.url), 'utf8');
   let code = compile(source, { generate: 'server', filename }).js.code;
   code = code.replace("import { dev } from '$app/environment';", 'const dev = true;');
@@ -16,8 +16,8 @@ async function loadComponent(filename, name) {
   return (await import(`data:text/javascript,${encodeURIComponent(code)}`))[`default`];
 }
 
-const BbcMaps = await loadComponent('BbcMaps.svelte', 'BbcMaps');
-const RainAlert = await loadComponent('RainAlert.svelte', 'RainAlert');
+const BbcMaps = await loadComponent('BbcMaps.svelte');
+const RainAlert = await loadComponent('RainAlert.svelte');
 
 test('BBC map refresh controls are independent and map-image retrieval is explicitly unknown', () => {
   const body = render(BbcMaps, { props: { locations: [] } }).body;

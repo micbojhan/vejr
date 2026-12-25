@@ -223,7 +223,7 @@
   {:else if !error && !failed}
     <p class="note" role="status">Der er endnu ingen arkiverede billeder for dette kortlag.</p>
   {/if}
-  {#if error}<p class="notice" role="status">DMI-kortets tidslinje kunne ikke hentes: {error}.</p>{/if}
+  {#if error}<p class="notice" role="status">DMI-kortets tidslinje kunne ikke {frame ? 'opdateres; tidligere billeder vises stadig' : 'hentes'}: {error}.</p>{/if}
   {#if failed}<p class="notice" role="status">{failed} kortbillede(r) kunne ikke indlæses og er udeladt.</p>{/if}
   {#if background === 'osm' && osmError}<p class="notice" role="status">DMI's baggrundskort er endnu ikke tilgængeligt i det lokale arkiv.</p>{/if}
   {#if background === 'osm' && !osmError}<p class="note">Baggrundskort: DMI / <a href="https://www.openstreetmap.org/copyright">OpenStreetMap-bidragsydere</a>. Vejrlaget vises delvist gennemsigtigt.</p>{/if}

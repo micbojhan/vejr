@@ -21,7 +21,10 @@ code = code.replace(/from '(svelte(?:\/[^']+)?)'/g, (_, specifier) =>
 const { default: DmiWmsOverview } = await import(`data:text/javascript,${encodeURIComponent(code)}`);
 
 const city = { id: 'aarhus', name: 'Aarhus', lat: 56.15, lon: 10.2 };
-const testFrames = [{ time: 1798192800000, referenceTime: 0, url: '/api/dmi-wms-frames/radar/0-1798192800000' }];
+const testFrames = [{
+  time: 1798192800000, referenceTime: 0, capturedAt: Date.parse('2026-12-25T10:30:00Z'),
+  url: '/api/dmi-wms-frames/radar/0-1798192800000'
+}];
 
 test('the background includes independent projected coastlines and attribution', () => {
   const body = render(DmiWmsOverview, {
@@ -32,7 +35,8 @@ test('the background includes independent projected coastlines and attribution',
   assert.match(body, /Natural Earth/);
   assert.match(body, /OpenStreetMap-bidragsydere/);
   assert.match(body, /Opdater dette kort/);
-  assert.match(body, /Billeddata hentet: ukendt/);
+  assert.match(body, /Billeddata hentet:/);
+  assert.doesNotMatch(body, /Billeddata hentet: ukendt/);
   assert.doesNotMatch(body, /DMI's baggrundskort er endnu ikke tilgængeligt/);
 });
 

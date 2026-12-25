@@ -628,7 +628,7 @@
           {#if controls.global?.error}<p role="status">{controls.global.error}</p>{/if}
           <div class="source-grid">
             {#each globalModels as [key, id, label] (id)}
-              <SourceControl {label} timeZone={city.timeZone} loading={controls.global?.loading}
+              <SourceControl {label} timeZone={city.timeZone} loading={controls.global?.loading || controls.european?.loading}
                 refresh={() => refreshModel('global', id)}
                 items={[resourceItem(label, sourceResults.global?.[key], globalForecasts?.[key])]} />
             {/each}

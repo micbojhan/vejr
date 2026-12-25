@@ -23,6 +23,7 @@
   let observationsStale = $state(false);
   let observationsArchiveOnly = $state(false);
   let observationsFetchedAt = $state(null);
+  let observationsLoaded = $state(false);
   let playing = $state(false);
   let autoplay = !Number.isFinite(requestedTime);
 
@@ -191,6 +192,7 @@
       observationsStale = false;
       observationsArchiveOnly = false;
       observationsFetchedAt = null;
+      observationsLoaded = false;
       observationsLoading = false;
       return;
     }
@@ -227,6 +229,7 @@
       observationsStale = result.stale === true;
       observationsArchiveOnly = result.archiveOnly === true;
       observationsFetchedAt = Number.isFinite(Date.parse(result.fetchedAt)) ? result.fetchedAt : null;
+      observationsLoaded = true;
     } catch (cause) {
       if (!request.signal.aborted && !destroyed) {
         observationsError = cause instanceof Error ? cause.message : 'Observationerne kunne ikke hentes.';
@@ -341,7 +344,7 @@
 <section class="bbc-maps" aria-label="BBC-vejrkort">
   <h3>BBC-vejrkort</h3>
   <div class="controls">
-    <button onclick={loadIndex} disabled={loading}>Opdater kortindeks</button>
+    {#if !onTimelineChange}<button onclick={loadIndex} disabled={loading}>Opdater kortindeks</button>{/if}
     <button onclick={loadObservations} disabled={observationsLoading}>Opdater observationer</button>
     <label>
       Kort
@@ -382,9 +385,13 @@
   {:else}<p class="note">BBC-observationernes datahentning: ukendt.</p>{/if}
   {#if observationsLoading}<p class="note" role="status">Opdaterer BBC-observationer …</p>{/if}
   {#if loading}<p class="note" role="status">Henter BBC-kortdata …</p>{/if}
-  {#if error}<p class="notice" role="status">BBC-kortet er ikke tilgængeligt: {error}</p>{/if}
+  {#if error}
+    <p class="notice" role="status">BBC-kortet kunne ikke {products.length ? 'opdateres; tidligere kortdata vises stadig' : 'hentes'}: {error}</p>
+  {/if}
   {#if tileError}<p class="notice" role="status">Nogle kortfliser er ikke tilgængelige i arkivet eller hos BBC.</p>{/if}
-  {#if observationsError}<p class="notice" role="status">BBC-observationer kunne ikke hentes: {observationsError}</p>{/if}
+  {#if observationsError}
+    <p class="notice" role="status">BBC-observationerne kunne ikke {observationsLoaded ? 'opdateres; tidligere observationer vises stadig' : 'hentes'}: {observationsError}</p>
+  {/if}
 </section>
 
 <style>

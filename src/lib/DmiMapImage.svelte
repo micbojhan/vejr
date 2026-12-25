@@ -160,7 +160,7 @@
 {:else if !error}
   <p class="note" role="status">Der er endnu ikke arkiveret DMI-billeder. Indsamlingen gemmer ét nyt billede cirka hvert 15. minut i 24 timer.</p>
 {/if}
-{#if error}<p class="notice" role="status">DMI-billedet kunne ikke hentes fra det lokale arkiv: {error}.</p>{/if}
+{#if error}<p class="notice" role="status">DMI-billedet kunne ikke {frame ? 'opdateres; tidligere billeder vises stadig' : 'hentes fra det lokale arkiv'}: {error}.</p>{/if}
 {#if failed}<p class="notice" role="status">{failed} kortbillede(r) kunne ikke indlæses og er udeladt.</p>{/if}
 {#if !onTimelineChange && !frame}<p class="note">Datahentning: ukendt.</p>{/if}
 
