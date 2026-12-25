@@ -7,6 +7,7 @@
 
   let now = $state(Date.now());
   let selectedPeriod = $state('centered');
+  let highlightedSources = $state([]);
   const duplicateSources = { met: ['yr'], 'met-model': ['yr', 'met'], 'dmi-model': ['dmi'] };
   onMount(() => {
     const timer = setInterval(() => { now = Date.now(); }, 60_000);
@@ -94,11 +95,17 @@
   let sources = $derived(selectedSources.filter((source) => rows.some((row) =>
     forecastMetrics.some(({ key }) => Number.isFinite(row.values[source.id]?.[key]))
   )));
+  let activeHighlights = $derived(highlightedSources.filter((id) => sources.some((source) => source.id === id)));
   let comparisonRows = $derived(hasHistory
     ? combineForecasts(selectedSources.map((source) => ({ ...source, duplicateOf: [] })), now, domain.end, domain.start)
     : []);
   const isActual = (id) => ['dmi-observation', 'dmi-municipality', 'noaa-ghcnh-hegn', 'open-meteo-reanalysis'].includes(id);
   const linePriority = (id) => id === 'average' ? 3 : isActual(id) ? 2 : (id === 'yr' || id === 'dmi' ? 1 : 0);
+  function toggleSource(id) {
+    highlightedSources = highlightedSources.includes(id)
+      ? highlightedSources.filter((sourceId) => sourceId !== id)
+      : [...highlightedSources, id];
+  }
   let charts = $derived(forecastMetrics.map((metric) => {
     const graph = makeForecastGraph(rows, sources, metric.key, domain);
     if (graph && buckets && selectedPeriod !== 'threeDays') {
@@ -329,28 +336,32 @@
         <p class="note">Dage i perioden: {buckets.map((bucket) => calendarLabel(bucket.date)).join(' · ')}</p>
       {/if}
     {:else}
-      <div class="legend" aria-label="Grafens signaturforklaring">
+      <p class="legend-hint">Vælg en eller flere modeller for at fremhæve deres kurver.</p>
+      <div class="legend" role="group" aria-label="Fremhæv modeller i graferne">
         {#if hasAverage}<span class="prominent"><i class="average"></i>Gennemsnit</span>{/if}
         {#each sources as source (source.id)}
-          <span class={{ prominent: source.id === 'yr' || source.id === 'dmi' || isActual(source.id) }}><i class={{ highlight: source.id === 'yr' || source.id === 'dmi', actual: isActual(source.id) }} style={`--line-color: ${source.color}`}></i>{source.label}</span>
+          {#if isActual(source.id)}
+            <span class="prominent"><i class="actual" style={`--line-color: ${source.color}`}></i>{source.label}</span>
+          {:else}
+            <button type="button" class:selected={activeHighlights.includes(source.id)} aria-pressed={activeHighlights.includes(source.id)} onclick={() => toggleSource(source.id)}>
+              <i class:highlight={source.id === 'yr' || source.id === 'dmi'} style={`--line-color: ${source.color}`}></i>{source.label}
+            </button>
+          {/if}
         {/each}
       </div>
+      {#if highlightedSources.length}
+        <button type="button" class="reset-sources" onclick={() => highlightedSources = []}>Vis alle modeller ens</button>
+      {/if}
       {#each charts as chart (chart.key)}
         <figure>
           <figcaption>{chart.label} <span>({chart.unit})</span></figcaption>
           {#if chart.graph}
-            {#if hasHistory}
-              {#each (actualHistory?.sources ?? []) as source (source.id)}
-                <p class="note">{source.label}: {actualAge(source, chart.key)}.</p>
-              {/each}
-            {/if}
-            {#if chart.key === 'precipitation'}
-              <p class="note">Nedbør sammenlignes for afsluttede timer. Stationsmålinger kan forekomme med kortere mellemrum end de øvrige serier.</p>
-            {/if}
             {#if chart.comparison}
-              <p class="accuracy">★ Tættest på {chart.comparison.reference.label}: {chart.comparison.winners.map(({ source }) => source.label).join(', ')}.
-                Gennemsnitlig absolut afvigelse {chart.comparison.winners[0].error.toFixed(2)} {chart.unit} over {chart.comparison.count} fælles timer.
-                Gul markering viser de sammenlignede punkter; overlappende kilder kan dele en linje.</p>
+              <div class="accuracy-summary">
+                <span class="accuracy-star" aria-hidden="true">★</span>
+                <span><strong>Nærmest reference</strong> · {chart.comparison.winners.map(({ source }) => source.label).join(', ')}</span>
+                <span class="accuracy-score">Afvigelse {chart.comparison.winners[0].error.toFixed(2)} {chart.unit} · {chart.comparison.count} fælles timer</span>
+              </div>
             {:else if hasHistory}
               <p class="note">Ikke nok sammenlignelige historiske data til at fremhæve en prognose.</p>
             {/if}
@@ -373,7 +384,7 @@
                   <text x={nowX} y="12" text-anchor="middle" class="now-label">Nu</text>
                 {/if}
                 {#snippet graphLine(line)}
-                  <g class={{ 'average-line': line.id === 'average', 'highlight-line': line.id === 'yr' || line.id === 'dmi', 'actual-line': isActual(line.id) }}>
+                  <g class={{ 'average-line': line.id === 'average', 'highlight-line': line.id === 'yr' || line.id === 'dmi', 'actual-line': isActual(line.id), 'selected-line': activeHighlights.includes(line.id), 'muted-line': activeHighlights.length > 0 && line.id !== 'average' && !isActual(line.id) && !activeHighlights.includes(line.id) }}>
                     {#if line.id === 'average'}
                       <path d={line.path} class="average-outline" />
                     {/if}
@@ -389,7 +400,7 @@
                   {@render graphLine(line)}
                 {/each}
                 {#each chart.highlights as highlight (highlight.id)}
-                  <g class="accuracy-highlight">
+                  <g class="accuracy-highlight" class:muted-line={activeHighlights.length > 0 && !activeHighlights.includes(highlight.id)}>
                     <path d={highlight.path} class="accuracy-outline" />
                     <path d={highlight.path} class="accuracy-line" stroke={highlight.color} />
                     {#each highlight.points as point (point.time)}
@@ -402,6 +413,24 @@
                 {/each}
               </svg>
             </div>
+            {#if hasHistory || chart.key === 'precipitation'}
+              <details class="chart-details">
+                <summary>Reference og datagrundlag</summary>
+                {#if hasHistory}
+                  {#each (actualHistory?.sources ?? []) as source (source.id)}
+                    <p class="note">{source.label}: {actualAge(source, chart.key)}.</p>
+                  {/each}
+                {/if}
+                {#if chart.key === 'precipitation'}
+                  <p class="note">Nedbør sammenlignes for afsluttede timer. Stationsmålinger kan forekomme med kortere mellemrum end de øvrige serier.</p>
+                {/if}
+                {#if chart.comparison}
+                  <p class="note">Tættest på {chart.comparison.reference.label}: {chart.comparison.winners.map(({ source }) => source.label).join(', ')}.
+                    Gennemsnitlig absolut afvigelse {chart.comparison.winners[0].error.toFixed(2)} {chart.unit} over {chart.comparison.count} fælles timer.
+                    Gul markering viser de sammenlignede punkter; overlappende kilder kan dele en linje.</p>
+                {/if}
+              </details>
+            {/if}
             <details>
               <summary>Vis {chart.label.toLowerCase()} som tabel</summary>
               <div class="table-scroll">
@@ -516,15 +545,21 @@
   select { width: 100%; min-width: 0; padding: .55rem; color: #eef6ff; background: #15273d; border: 1px solid #536d89; border-radius: 6px; }
   .note, .attribution { font-size: .85rem; }
   .attribution-compact { margin: 1rem 0 .4rem; padding-top: .75rem; border-top: 1px solid #253a55; font-size: .75rem; line-height: 1.5; }
-  .accuracy { color: #ffe294; font-size: .85rem; }
+  .accuracy-summary { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .65rem; margin-top: .65rem; color: #ffe294; font-size: .85rem; }
+  .accuracy-star { display: grid; place-items: center; width: 1.8rem; height: 1.8rem; border-radius: 50%; background: #4b3b1a; }
+  .accuracy-score { color: #d7c99d; font-variant-numeric: tabular-nums; }
   .source-details, .method-details, .attribution-details { color: #b7c8dc; font-size: .9rem; }
   .method-details, .source-details, .attribution-details, .fetch-status { margin-top: .75rem; }
   .source-details li + li { margin-top: .5rem; }
   .notice { color: #ffd78c; }
   .fetch-status { padding: .1rem .75rem; border-left: 3px solid #ffd78c; }
   .fetch-status p { margin: .4rem 0; }
-  .legend { display: flex; flex-wrap: wrap; gap: 1rem; margin: 1rem 0; }
-  .legend span { display: inline-flex; align-items: center; gap: .4rem; }
+  .legend-hint { color: #b7c8dc; font-size: .85rem; margin: 1rem 0 .4rem; }
+  .legend { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin: .4rem 0; }
+  .legend span, .legend button { display: inline-flex; align-items: center; gap: .4rem; }
+  .legend button, .reset-sources { color: #dceeff; background: #15273d; border: 1px solid #36506b; border-radius: 6px; padding: .35rem .55rem; cursor: pointer; font: inherit; font-size: .85rem; }
+  .legend button.selected { background: #294762; border-color: #b6dfff; }
+  .reset-sources { margin: .2rem 0; }
   .legend .prominent { font-weight: 700; }
   .legend i { width: 1.5rem; border-top: 1.5px solid var(--line-color); opacity: .7; }
   .legend i.highlight { border-top-width: 3px; opacity: 1; }
@@ -545,16 +580,19 @@
   .accuracy-line { stroke-width: 3; }
   .accuracy-highlight circle { stroke: #ffd34e; stroke-width: 2; opacity: 1; }
   svg .now-label { fill: #f9d776; }
-  .forecast-line { fill: none; stroke-width: 1.25; opacity: .7; }
+  .forecast-line { fill: none; stroke-width: 1.25; opacity: .5; }
   g:not(.highlight-line):not(.average-line) circle { opacity: .7; }
   .highlight-line .forecast-line { stroke-width: 2.75; opacity: 1; }
   .actual-line .forecast-line { stroke-width: 2.75; stroke-dasharray: 4 3; opacity: 1; }
+  .selected-line .forecast-line { stroke-width: 3; opacity: 1; }
+  .selected-line circle { opacity: 1 !important; }
+  .muted-line { opacity: .1; }
   .average-line .forecast-line, .average-outline { fill: none; stroke-dasharray: 8 5; stroke-linecap: round; }
   .average-line .forecast-line { stroke-width: 4; opacity: 1; }
   .average-outline { stroke: #07111f; stroke-width: 7; }
   details { margin-top: .4rem; }
   summary { cursor: pointer; color: #a9d8ff; }
-  summary:focus-visible, select:focus-visible, a:focus-visible, .chart-scroll:focus-visible { outline: 2px solid #a9d8ff; outline-offset: 3px; }
+  summary:focus-visible, select:focus-visible, button:focus-visible, a:focus-visible, .chart-scroll:focus-visible { outline: 2px solid #a9d8ff; outline-offset: 3px; }
   table { border-collapse: collapse; width: 100%; margin-top: .5rem; text-align: left; }
   th, td { padding: .4rem .7rem; border-bottom: 1px solid #253a55; white-space: nowrap; }
   th { font-weight: 600; }

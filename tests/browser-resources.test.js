@@ -253,6 +253,11 @@ test('grafen viser nærmeste historiske prognose og sammenligningsgrundlaget', a
     assert.ok(body.includes(`>${label}${label === 'I går' || label === 'I forgårs' || label.endsWith('dage siden') ? ' (' : '</option>'}`));
   }
   assert.match(body, /afvigelse 0\.00 °C over 4 fælles timer/);
+  assert.match(body, /Nærmest reference/);
+  assert.match(body, /Afvigelse 0\.00 °C · 4 fælles timer/);
+  assert.match(body, /<summary[^>]*>Reference og datagrundlag<\/summary>/);
+  assert.match(body, /<button[^>]*aria-pressed="false"[^>]*>[\s\S]*?MET Norway<\/button>/);
+  assert.match(body, /<button[^>]*aria-pressed="false"[^>]*>[\s\S]*?ICON<\/button>/);
   assert.match(body, /class="accuracy-outline\b/);
   assert.match(body, /Ikke nok sammenlignelige historiske data/);
   const temperatureGraph = body.match(/<svg[^>]*aria-label="Temperatur,[\s\S]*?<\/svg>/)?.[0];
