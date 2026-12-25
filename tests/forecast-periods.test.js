@@ -107,7 +107,7 @@ test('daily views cover 7, 14 and 21 local dates starting today, including empty
   }
 });
 
-test('six-hour local periods retain samples, gaps and precipitation coverage across DST', () => {
+test('two-hour local periods retain samples, gaps and precipitation coverage across DST', () => {
   const points = Array.from({ length: 5 }, (_, i) =>
     at(iso(Date.parse('2026-03-28T23:00:00Z') + i * hour), { temperature: i, precipitation: 1 }));
   points.push(at('2026-03-29T04:00:00Z', { temperature: 9 }));
@@ -115,16 +115,25 @@ test('six-hour local periods retain samples, gaps and precipitation coverage acr
   const periods = buildForecastPeriods(options(sources, '2026-03-28T12:00:00Z'));
   const day = periods.daily[7][1];
   const parts = splitForecastDays([day], sources, 'Europe/Copenhagen');
-  assert.deepEqual(parts.map(({ start }) => start), [
-    '2026-03-28T23:00:00.000Z', '2026-03-29T04:00:00.000Z',
-    '2026-03-29T10:00:00.000Z', '2026-03-29T16:00:00.000Z'
+  assert.equal(parts.length, 12);
+  assert.deepEqual(parts.slice(0, 4).map(({ start }) => start), [
+    '2026-03-28T23:00:00.000Z', '2026-03-29T01:00:00.000Z',
+    '2026-03-29T02:00:00.000Z', '2026-03-29T04:00:00.000Z'
   ]);
   assert.equal(parts.at(-1).end, day.end);
-  assert.equal(parts[0].sources[0].means.temperature, 2);
-  assert.equal(parts[0].sources[0].precipitation.total, 5);
-  assert.equal(parts[1].sources[0].means.temperature, 9);
-  assert.equal(parts[1].sources[0].precipitation.total, null);
-  assert.equal(parts[2].sources[0].means.temperature, null);
+  assert.equal(parts[0].sources[0].means.temperature, 0.5);
+  assert.equal(parts[0].sources[0].precipitation.total, 2);
+  assert.equal(parts[1].sources[0].means.temperature, 2);
+  assert.equal(parts[1].sources[0].precipitation.total, 1);
+  assert.equal(parts[3].sources[0].means.temperature, 9);
+  assert.equal(parts[3].sources[0].precipitation.total, null);
+  assert.equal(parts[4].sources[0].means.temperature, null);
+
+  const autumn = buildForecastPeriods(options([], '2026-10-24T12:00:00Z')).daily[7][1];
+  const fallParts = splitForecastDays([autumn], [], 'Europe/Copenhagen');
+  assert.equal(fallParts.length, 12);
+  assert.equal(Date.parse(fallParts[1].end) - Date.parse(fallParts[1].start), 3 * hour);
+  assert.equal(fallParts.at(-1).end, autumn.end);
 });
 
 test('future individual days and successive weeks use local calendar offsets and half-open boundaries', () => {

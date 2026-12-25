@@ -257,20 +257,18 @@ test('uge- og flerdøgnsgrafer viser flere perioder pr. dag uden at opfinde data
   t.mock.method(Date, 'now', () => Date.parse('2026-12-25T00:00:00Z'));
   const props = { city: cities.hurghada, sources: [{
     id: 'met', label: 'MET', color: '#fff',
-    points: [
-      { time: '2026-12-26T00:00:00Z', temperature: 10 },
-      { time: '2026-12-26T06:00:00Z', temperature: 12 },
-      { time: '2026-12-26T12:00:00Z', temperature: 14 },
-      { time: '2026-12-26T18:00:00Z', temperature: 16 }
-    ]
+    points: Array.from({ length: 12 }, (_, index) => ({
+      time: new Date(Date.parse('2026-12-25T22:00:00Z') + index * 2 * 3_600_000).toISOString(),
+      temperature: 10 + index
+    }))
   }] };
   for (const selection of ['7', '14', '21', 'weekThis']) {
     const body = await renderComponent('../src/lib/ForecastCharts.svelte', false, props, selection);
     const graph = body.match(/<svg[^>]*aria-label="Temperatur,[\s\S]*?<\/svg>/)?.[0];
     assert.ok(graph, selection);
-    assert.equal((graph.match(/<circle\b/g) ?? []).length, 4, selection);
-    for (const value of ['10.0', '12.0', '14.0', '16.0']) assert.match(graph, new RegExp(`${value}[^<]*°C`));
-    assert.match(body, /fire seks-timers perioder/);
+    assert.equal((graph.match(/<circle\b/g) ?? []).length, 12, selection);
+    for (let value = 10; value <= 21; value++) assert.match(graph, new RegExp(`${value}\\.0[^<]*°C`));
+    assert.match(body, /tolv to-timers perioder/);
   }
 });
 

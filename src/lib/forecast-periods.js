@@ -247,7 +247,9 @@ export function splitForecastDays(buckets, sources, timeZone) {
   const cal = calendar(timeZone);
   const data = sourceData(sources);
   return buckets.flatMap((day) => {
-    const boundaries = [Date.parse(day.start), ...[6, 12, 18].map((hour) => cal.boundary(day.date, hour)), Date.parse(day.end)];
+    const boundaries = [Date.parse(day.start),
+      ...Array.from({ length: 11 }, (_, index) => cal.boundary(day.date, (index + 1) * 2)),
+      Date.parse(day.end)];
     return boundaries.slice(0, -1).map((start, index) =>
       makeBucket(start, boundaries[index + 1], data, { date: day.date }, true));
   });

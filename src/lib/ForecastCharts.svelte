@@ -66,7 +66,7 @@
     : periods[selectedPeriod] ?? periods.centered);
   let domain = $derived(buckets
     ? { start: Date.parse(buckets[0].start), end: Date.parse(buckets.at(-1).end),
-      maxGap: 7 * 3_600_000 }
+      maxGap: (selectedPeriod === 'threeDays' ? 7 : 3) * 3_600_000 }
     : { start: Date.parse(currentPeriod.start), end: Date.parse(currentPeriod.end), hourlyTicks: true });
   let nowX = $derived(60 + (now - domain.start) * 900 / (domain.end - domain.start));
   let selectedSources = $derived(buckets
@@ -211,7 +211,7 @@
       <p class="note">Før nu vises tidligere gemte prognoser sammen med særskilt markerede faktiske værdier, når de er tilgængelige. DMI-stationsmålinger er rå punktmålinger; kommuneværdier er arealværdier. For Hurghada vises forsinkede stationsmålinger fra lufthavnen HEGN og Open-Meteos IFS-reanalyse. Reanalysen kombinerer observationer med en vejrmodel og er ikke en lokal stationsmåling. Stationen prioriteres i sammenligningen, når der er tilstrækkeligt mange fælles tidspunkter; ellers bruges reanalysen. Referenceværdier indgår ikke i prognosegennemsnittet. Efter nu vises aktuelle prognoser. Manglende data efterlades tomme.</p>
     {:else if buckets}
       <p class="note">Hvert punkt er et simpelt gennemsnit af de tilgængelige prognosepunkter fra samme kilde i perioden. Kildernes antal og tidsafstand kan variere; det er ikke nødvendigvis et repræsentativt tidsvægtet gennemsnit. Der beregnes ikke gennemsnit på tværs af kilder for disse perioder. Nedbør summeres kun, når alle timer i perioden har en gyldig værdi. I dag vises kun fremtidige punkter.</p>
-      {#if selectedPeriod !== 'threeDays'}<p class="note">Uge- og flerdøgnsvisningerne viser fire seks-timers perioder pr. lokal dag, med færre punkter hvor data mangler.</p>{/if}
+      {#if selectedPeriod !== 'threeDays'}<p class="note">Uge- og flerdøgnsvisningerne viser tolv to-timers perioder pr. lokal dag, med færre punkter hvor data mangler. Perioderne kan være kortere eller længere ved skift til og fra sommertid.</p>{/if}
       {#if calendarWeekIndex >= 0}
         <p class="note">Kalenderuge fra mandag til søndag i {city.timeZone}. Tidligere dage og dage uden tilgængelige prognoser er tomme.</p>
       {/if}
