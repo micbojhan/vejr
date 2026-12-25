@@ -1,6 +1,7 @@
 <script>
   import { onMount } from 'svelte';
   import { dev } from '$app/environment';
+  import BbcMaps from '../lib/BbcMaps.svelte';
   import CollectionStatus from '../lib/CollectionStatus.svelte';
   import DmiOverview from '../lib/DmiOverview.svelte';
   import DmiClimate from '../lib/DmiClimate.svelte';
@@ -507,21 +508,25 @@
             {#if bbcForecast.staleError}
               <p class="error" role="status">Viser gemt BBC-prognose fra {formatPeriod(bbcForecast.retrievedAt)}. Ny hentning fejlede: {bbcForecast.staleError}</p>
             {/if}
-            <p>Tilgængelige prognosetidspunkter i lokal tid. Nedbørsrisiko er ikke en nedbørsmængde.</p>
-            <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions Enable keyboard scrolling in the forecast region. -->
-            <div class="forecast" role="region" aria-label="BBC Weather prognose" tabindex="0" onkeydown={scrollHourlyForecast}>
-              {#each bbcForecast.points.filter((point) => Date.parse(point.time) >= Math.floor(Date.now() / 3600000) * 3600000) as point (point.time)}
-                <article class="forecast-item">
-                  <time datetime={point.time}>{formatPeriod(point.time)}</time>
-                  <strong>{formatNumber(point.temperature, 0)} °C</strong>
-                  <span>Føles som {formatNumber(point.apparentTemperature, 0)} °C</span>
-                  <span>Vind {formatNumber(point.windSpeed)} m/s</span>
-                  <span>Vindstød {formatNumber(point.windGust)} m/s</span>
-                  <span>Luftfugtighed {formatNumber(point.humidity, 0)} %</span>
-                  <span>Nedbørsrisiko {formatNumber(point.precipitationProbability, 0)} %</span>
-                </article>
-              {/each}
-            </div>
+            {#if bbcForecast.points.some((point) => Date.parse(point.time) >= Math.floor(Date.now() / 3600000) * 3600000)}
+              <p>Tilgængelige prognosetidspunkter i lokal tid. Nedbørsrisiko er ikke en nedbørsmængde.</p>
+              <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions Enable keyboard scrolling in the forecast region. -->
+              <div class="forecast" role="region" aria-label="BBC Weather prognose" tabindex="0" onkeydown={scrollHourlyForecast}>
+                {#each bbcForecast.points.filter((point) => Date.parse(point.time) >= Math.floor(Date.now() / 3600000) * 3600000) as point (point.time)}
+                  <article class="forecast-item">
+                    <time datetime={point.time}>{formatPeriod(point.time)}</time>
+                    <strong>{formatNumber(point.temperature, 0)} °C</strong>
+                    <span>Føles som {formatNumber(point.apparentTemperature, 0)} °C</span>
+                    <span>Vind {formatNumber(point.windSpeed)} m/s</span>
+                    <span>Vindstød {formatNumber(point.windGust)} m/s</span>
+                    <span>Luftfugtighed {formatNumber(point.humidity, 0)} %</span>
+                    <span>Nedbørsrisiko {formatNumber(point.precipitationProbability, 0)} %</span>
+                  </article>
+                {/each}
+              </div>
+            {:else}
+              <p role="status">Den gemte BBC-prognose indeholder ingen aktuelle eller fremtidige tidspunkter.</p>
+            {/if}
             <p>Kilde: <a href={`https://www.bbc.com/weather/${city.bbcId}`}>BBC Weather</a>.</p>
           {:else}
             <p role="status">Ingen BBC-prognose er tilgængelig.</p>
@@ -583,6 +588,8 @@
     </article>
 
     {#if city.coverage?.radar !== false}<div class="comparison"><RadarOverview {city} /></div>{/if}
+
+    <div class="comparison"><BbcMaps locations={city.bbcId ? [city.bbcId] : []} /></div>
 
     {#if hasDmiCoverage}
     <article class="card wide">

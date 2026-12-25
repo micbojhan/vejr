@@ -3,6 +3,7 @@ import { cities } from '../cities.js';
 import { stations } from '../stations.js';
 import { collectAdditionalCityFeeds, collectAdditionalGlobalFeeds } from './additional-weather-feeds.js';
 import { fetchBbcForecast } from './bbc-forecast.js';
+import { bbcMapStore, collectBbcMaps } from './bbc-maps.js';
 import { collectionStatus } from './collection-status.js';
 import { createDmiSiteCache } from './dmi-site-cache.js';
 import { getDiskRetention } from './disk-retention.js';
@@ -41,7 +42,7 @@ export function createWeatherCollector({
   status = cache ? undefined : collectionStatus,
   clients = {
     collectAdditionalCityFeeds, collectAdditionalGlobalFeeds, collectDmiClimateDetails, collectDmiStationMetadata,
-    getDmiClimate, getDmiSite, getYrSite, fetchBbcForecast, fetchDmiForecast, fetchKnmiForecast,
+    getDmiClimate, getDmiSite, getYrSite, fetchBbcForecast, collectBbcMaps, fetchDmiForecast, fetchKnmiForecast,
     fetchUkmoForecast, fetchIconForecast, fetchMetModel, fetchDmiObservations,
     fetchLongForecast: (city) => fetchLongForecast(undefined, city),
     collectDmiMapImage, collectDmiClimateMaps,
@@ -55,7 +56,7 @@ export function createWeatherCollector({
     const results = await Promise.allSettled([
       forecastHistory.cleanup({ retentionDays }), rawWeatherHistory.cleanup(),
       dmiMapImageStore.cleanup(), dmiRadarFrameStore.cleanup(), dmiSatelliteFrameStore.cleanup(),
-      dmiWmsFrameStore.cleanup()
+      dmiWmsFrameStore.cleanup(), bbcMapStore.cleanup()
     ]);
     const failures = results.filter((result) => result.status === 'rejected').map((result) => result.reason);
     if (failures.length) throw new AggregateError(failures, 'Vejrhistorikken kunne ikke ryddes op');
@@ -314,6 +315,14 @@ export function createWeatherCollector({
         [hasDmiPlaces ? 'collector-additional' : 'collector-additional-yr',
           () => clients.collectAdditionalGlobalFeeds({ dmi: hasDmiPlaces, yr: true, shouldStop: () => stopped })]
       ] : [];
+      const bbcLocations = [...new Set(places.map((city) => city.bbcId).filter(Boolean))];
+      if (mapEnabled && places.length) {
+        scheduled.push(['collector-bbc-maps', async () => {
+          const result = await clients.collectBbcMaps({ maxTiles: 24, locations: bbcLocations, shouldStop: () => stopped });
+          if (result.errors.length) throw new Error(`BBC-kortindsamling mislykkedes delvist: ${result.errors.join(', ')}`);
+          if (result.stopped) throw new Error('BBC-kortindsamling blev afbrudt');
+        }]);
+      }
       for (const city of places) {
         for (const [name, collect] of jobs) {
           if (!supportsCityJob(city, name)) continue;

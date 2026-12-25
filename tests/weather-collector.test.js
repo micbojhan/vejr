@@ -59,7 +59,8 @@ function fixtures() {
     collectAdditionalCityFeeds: async (id) => { calls.push(['additional', id]); },
     collectAdditionalGlobalFeeds: async () => { calls.push(['additional-global']); },
     collectDmiStationMetadata: async () => { calls.push(['station-metadata']); },
-    collectDmiClimateDetails: async (id) => { calls.push(['climate-details', id]); }
+    collectDmiClimateDetails: async (id) => { calls.push(['climate-details', id]); },
+    collectBbcMaps: async ({ locations }) => { calls.push(['bbc-maps', locations.join(',')]); return { errors: [] }; }
   };
   for (const [method, source] of [
     ['fetchIconForecast', 'icon'], ['fetchMetModel', 'met-model'], ['fetchDmiForecast', 'dmi-model'],
@@ -223,6 +224,23 @@ test('preserves archived BBC points but reports a failed refresh as a failed job
   assert.ok(fixture.errors.some(([message]) => message.includes('HTTP 503')));
 });
 
+test('continues collecting other sources when BBC map collection is partially unsuccessful', async () => {
+  const fixture = fixtures();
+  fixture.options.places = [cities.hurghada];
+  fixture.options.mapEnabled = true;
+  const records = [];
+  fixture.options.status = { record: async (...entry) => records.push(entry) };
+  fixture.clients.collectBbcMaps = async ({ maxTiles, locations }) => {
+    assert.equal(maxTiles, 24);
+    assert.deepEqual(locations, ['361291']);
+    return { errors: ['tile:world-satellite'] };
+  };
+  await createWeatherCollector(fixture.options).runOnce();
+  assert.equal(records.find(([key]) => key === 'collector-bbc-maps')[1], false);
+  assert.ok(fixture.errors.some(([message]) => message.includes('tile:world-satellite')));
+  assert.ok(fixture.saved.some((entry) => entry.forecasts?.[0]?.source === 'bbc'));
+});
+
 test('collects global sources for Hurghada without DMI or Nordic-only jobs', async () => {
   const fixture = fixtures();
   fixture.options.places = [cities.hurghada];
@@ -243,10 +261,11 @@ test('collects global sources for Hurghada without DMI or Nordic-only jobs', asy
   };
   await createWeatherCollector(fixture.options).runOnce();
   assert.deepEqual(fixture.calls.map(([name]) => name).sort(),
-    ['met', 'yr', 'met-long', 'additional', 'additional-global', 'icon', 'ukmo', 'bbc'].sort());
+    ['met', 'yr', 'met-long', 'additional', 'additional-global', 'icon', 'ukmo', 'bbc', 'bbc-maps'].sort());
   assert.deepEqual(additional, [['hurghada', { dmi: false, yr: true }]]);
   assert.deepEqual(globals, [{ dmi: false, yr: true }]);
   assert.equal(archivedMaps, 0);
+  assert.deepEqual(fixture.calls.filter(([name]) => name === 'bbc-maps'), [['bbc-maps', '361291']]);
   assert.deepEqual(fixture.saved.map(({ city, forecasts }) => [city, forecasts[0].source]).sort(),
     [['hurghada', 'met'], ['hurghada', 'yr'], ['hurghada', 'icon'], ['hurghada', 'ukmo'], ['hurghada', 'bbc']].sort());
   assert.deepEqual(fixture.errors, []);
@@ -504,6 +523,7 @@ test('a cached legacy image group does not suppress independent current-image jo
   fixture.options.nextMapLocation = async () => newDmiMapIds[0];
   await createWeatherCollector(fixture.options).runOnce();
   assert.deepEqual(kinds, ['pressure', 'radar', 'satellite', 'base-osm', 'base-states']);
+  assert.deepEqual(fixture.calls.filter(([name]) => name === 'bbc-maps'), [['bbc-maps', '']]);
   assert.deepEqual(fixture.errors, []);
 });
 

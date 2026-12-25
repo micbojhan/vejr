@@ -13,7 +13,7 @@ import { createObservationClient, fetchDmiObservations } from '../src/lib/server
 import { recordHistory } from '../src/lib/server/history-recording.js';
 import { cities } from '../src/lib/cities.js';
 import { stations } from '../src/lib/stations.js';
-import { fetchRadarTimeline } from '../src/lib/server/rainviewer.js';
+import { createRainviewerClient } from '../src/lib/server/rainviewer.js';
 
 const fetchedAt = '2026-12-19T12:34:56.000Z';
 
@@ -593,6 +593,9 @@ test('production clients archive only actual upstream requests', async (t) => {
   const directory = await mkdtemp(path.resolve('.env.met-cache-test-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const getMetJson = createMetClient(fetchArchivedWeather, undefined, { directory });
+  const fetchRadarTimeline = createRainviewerClient(fetchArchivedWeather, () => Date.now(), {
+    archive: { latest: async () => null }
+  });
   let requests = 0;
   const time = Math.floor(Date.now() / 1000);
   globalThis.fetch = async (input) => {

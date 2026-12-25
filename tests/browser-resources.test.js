@@ -64,6 +64,18 @@ test('forsiden viser lokalt arkiverede DMI-kort uden direkte billedkald', async 
   }
 });
 
+test('BBC forecast card is offered only for verified locations', async () => {
+  const supported = await renderComponent('../src/routes/+page.svelte', false, {
+    data: { city: cities.aarhus, climate, station }
+  });
+  assert.match(supported, /BBC Weather – Aarhus/);
+  assert.match(supported, /Henter BBC Weather/);
+  const unsupported = await renderComponent('../src/routes/+page.svelte', false, {
+    data: { city: cities.silkeborg, climate, station }
+  });
+  assert.doesNotMatch(unsupported, /BBC Weather – Silkeborg/);
+});
+
 test('DMI map image player renders archive status without contacting DMI in the browser', async () => {
   for (const type of ['satellite', 'pressure']) {
     const body = await renderComponent('../src/lib/DmiMapImage.svelte', false, {

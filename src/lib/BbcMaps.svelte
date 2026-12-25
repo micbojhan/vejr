@@ -10,13 +10,23 @@
   let loading = $state(true);
   let error = $state(null);
   let tileError = $state(false);
+  let loadingTiles = $state(false);
+  let displayedTimestamp = $state(null);
+  let fetchedAt = $state(null);
+  let indexStale = $state(false);
+  let indexArchiveOnly = $state(false);
   let observationsError = $state(null);
+  let observationsStale = $state(false);
+  let observationsArchiveOnly = $state(false);
+  let observationsFetchedAt = $state(null);
   let playing = $state(false);
+  let autoplay = true;
 
   let leaflet;
   let map;
   let baseLayer;
   let weatherLayer;
+  let loadingLayer;
   let observationLayer;
   let animationTimer;
   let destroyed = false;
@@ -32,13 +42,17 @@
   };
 
   function productLabel(product) {
-    const name = product.id.replace(/^(uk|world)-/, '').replaceAll('-', ' ');
-    const title = name.charAt(0).toUpperCase() + name.slice(1);
-    return `${product.region === 'uk' ? 'UK' : 'World'} · ${title}`;
+    const name = product.id.replace(/^(uk|world)-/, '');
+    const titles = {
+      'cloud-prec-fog': 'Skyer, nedbør og tåge', cloudforecast: 'Skyprognose',
+      fog: 'Tåge', precipitation: 'Nedbør', pressure: 'Lufttryk',
+      radar: 'Radar', satellite: 'Satellit'
+    };
+    return `${product.region === 'uk' ? 'Storbritannien' : 'Verden'} · ${titles[name] ?? name}`;
   }
 
   function displayTime(value) {
-    return new Date(value).toLocaleString('en-GB', {
+    return new Date(value).toLocaleString('da-DK', {
       timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short',
       hour: '2-digit', minute: '2-digit', timeZoneName: 'short'
     });
@@ -50,13 +64,30 @@
     playing = false;
   }
 
+  function start() {
+    if (!autoplay || playing || destroyed || document.hidden || tileError ||
+        !selectedProduct || selectedProduct.timeseries.length < 2) return;
+    playing = true;
+    animationTimer = setInterval(() => {
+      if (loadingTiles) return;
+      frameIndex = (frameIndex + 1) % selectedProduct.timeseries.length;
+      updateWeatherLayer();
+    }, 1500);
+  }
+
   function updateWeatherLayer() {
     if (!map || !selectedProduct || !selectedFrame) return;
     tileError = false;
-    if (weatherLayer) map.removeLayer(weatherLayer);
+    if (loadingLayer) map.removeLayer(loadingLayer);
     map.setMinZoom(selectedProduct.minZoom);
     map.setMaxZoom(selectedProduct.maxZoom);
-    weatherLayer = leaflet.tileLayer(
+    const bounds = selectedProduct.boundingBox
+      ? [
+          [selectedProduct.boundingBox.southWest.lat, selectedProduct.boundingBox.southWest.lng],
+          [selectedProduct.boundingBox.northEast.lat, selectedProduct.boundingBox.northEast.lng]
+        ]
+      : undefined;
+    const layer = leaflet.tileLayer(
       `/api/bbc-maps/tile/${selectedProduct.id}/${selectedFrame.key}/{z}/{x}/{y}`,
       {
         minZoom: selectedProduct.minZoom,
@@ -65,19 +96,46 @@
         maxNativeZoom: selectedProduct.maxZoom,
         tileSize: 512,
         tms: true,
-        opacity: 0.82,
+        bounds,
+        opacity: 0,
         attribution: 'BBC Weather'
       }
     );
-    weatherLayer.on('tileerror', () => { tileError = true; });
-    weatherLayer.on('tileload', () => { tileError = false; });
-    weatherLayer.addTo(map);
+    loadingLayer = layer;
+    loadingTiles = true;
+    let failed = false;
+    layer.on('tileerror', () => {
+      failed = true;
+      if (weatherLayer === layer) { tileError = true; stop(); }
+    });
+    layer.on('load', () => {
+      if (loadingLayer !== layer) return;
+      loadingTiles = false;
+      loadingLayer = undefined;
+      if (failed) {
+        map.removeLayer(layer);
+        tileError = true;
+        stop();
+        return;
+      }
+      if (weatherLayer) map.removeLayer(weatherLayer);
+      weatherLayer = layer;
+      displayedTimestamp = selectedFrame?.timestamp ?? null;
+      layer.setOpacity(0.82);
+      start();
+    });
+    layer.addTo(map);
   }
 
   function selectProduct(id) {
     const product = products.find((candidate) => candidate.id === id);
     if (!product) return;
     stop();
+    if (weatherLayer) { map.removeLayer(weatherLayer); weatherLayer = undefined; }
+    displayedTimestamp = null;
+    if (product.maxZoom < map.getMinZoom()) map.setMinZoom(product.minZoom);
+    map.setMaxZoom(product.maxZoom);
+    map.setMinZoom(product.minZoom);
     selectedProductId = id;
     const currentTime = Date.now();
     frameIndex = product.timeseries.reduce((nearest, frame, index) =>
@@ -101,6 +159,9 @@
     if (!map || !ids.length) {
       observationLayer?.clearLayers();
       observationsError = null;
+      observationsStale = false;
+      observationsArchiveOnly = false;
+      observationsFetchedAt = null;
       return;
     }
     observationController?.abort();
@@ -112,7 +173,7 @@
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
       if (!result?.data || result.data.type !== 'FeatureCollection' || !Array.isArray(result.data.features)) {
-        throw new Error('BBC returned an invalid observations collection');
+        throw new Error('BBC returnerede ugyldige observationer');
       }
       if (destroyed || request.signal.aborted) return;
       observationLayer?.clearLayers();
@@ -132,10 +193,13 @@
         marker.addTo(observationLayer);
       }
       observationsError = null;
+      observationsStale = result.stale === true;
+      observationsArchiveOnly = result.archiveOnly === true;
+      observationsFetchedAt = Number.isFinite(Date.parse(result.fetchedAt)) ? result.fetchedAt : null;
     } catch (cause) {
       if (!request.signal.aborted && !destroyed) {
         observationLayer?.clearLayers();
-        observationsError = cause instanceof Error ? cause.message : 'Could not load map observations.';
+        observationsError = cause instanceof Error ? cause.message : 'Observationerne kunne ikke hentes.';
       }
     }
   }
@@ -152,26 +216,34 @@
       if (!Array.isArray(result.products) || result.products.some((product) =>
         typeof product?.id !== 'string' || !Array.isArray(product.timeseries) ||
         product.timeseries.some((frame) =>
-          typeof frame?.key !== 'string' || !/^\d{4}-\d{2}-\d{2}-\d{4}$/.test(frame.key) ||
+          typeof frame?.key !== 'string' || !/^\d{4}-\d{2}-\d{2}-\d{4}-[a-f0-9]{12}$/.test(frame.key) ||
           !Number.isFinite(Date.parse(frame.timestamp))
-        ))) throw new Error('BBC returned an invalid map index');
+        ))) throw new Error('BBC returnerede et ugyldigt kortindeks');
       if (destroyed || request.signal.aborted) return;
+      const previousKey = selectedFrame?.key;
+      const previousTime = selectedFrame?.timestamp;
       products = result.products.filter((product) => product.timeseries.length > 0);
-      if (!products.length) throw new Error('BBC has no map products available.');
+      if (!products.length) throw new Error('BBC har ingen tilgængelige kortprodukter.');
+      fetchedAt = Number.isFinite(Date.parse(result.fetchedAt)) ? result.fetchedAt : null;
+      indexStale = result.stale === true;
+      indexArchiveOnly = result.archiveOnly === true;
       error = null;
       if (!selectedProductId || !products.some((product) => product.id === selectedProductId)) {
-        const preferred = products.some((product) => product.id === 'uk-radar')
-          ? 'uk-radar'
-          : products[0].id;
+        const preferred = products.find((product) => product.id === 'world-cloud-prec-fog')?.id ??
+          products.find((product) => product.region === 'world')?.id ?? products[0].id;
         selectProduct(preferred);
       } else {
-        frameIndex = Math.min(frameIndex, selectedProduct.timeseries.length - 1);
+        const frames = selectedProduct.timeseries;
+        let next = frames.findIndex((frame) => frame.key === previousKey);
+        if (next < 0 && previousTime) next = frames.findIndex((frame) => frame.timestamp === previousTime);
+        frameIndex = next >= 0 ? next : Math.min(frameIndex, frames.length - 1);
+        if (frames.length < 2) stop();
         updateWeatherLayer();
       }
       await loadObservations();
     } catch (cause) {
       if (!request.signal.aborted && !destroyed) {
-        error = cause instanceof Error ? cause.message : 'Could not load BBC map data.';
+        error = cause instanceof Error ? cause.message : 'BBC-kortdata kunne ikke hentes.';
       }
     } finally {
       if (indexController === request) indexController = undefined;
@@ -181,15 +253,12 @@
 
   function togglePlayback() {
     if (playing) {
+      autoplay = false;
       stop();
       return;
     }
-    if (!selectedProduct || selectedProduct.timeseries.length < 2) return;
-    playing = true;
-    animationTimer = setInterval(() => {
-      frameIndex = (frameIndex + 1) % selectedProduct.timeseries.length;
-      updateWeatherLayer();
-    }, 1500);
+    autoplay = true;
+    start();
   }
 
   onMount(() => {
@@ -199,7 +268,7 @@
       leaflet = module.default;
       map = leaflet.map(mapElement, { minZoom: 1, maxZoom: 8, zoomControl: true });
       baseLayer = leaflet.tileLayer('/api/bbc-maps/base/{z}/{x}/{y}', {
-        minZoom: 1, maxZoom: 10, maxNativeZoom: 7, tms: true, attribution: '© BBC'
+        minZoom: 1, maxZoom: 10, maxNativeZoom: 7, tms: true, attribution: 'MeteoGroup Broadcast'
       }).addTo(map);
       observationLayer = leaflet.layerGroup().addTo(map);
       map.setView([54.5, -3.5], 5);
@@ -208,9 +277,14 @@
     }).catch((cause) => {
       if (!destroyed) {
         loading = false;
-        error = cause instanceof Error ? cause.message : 'Could not initialize the map.';
+        error = cause instanceof Error ? cause.message : 'Kortet kunne ikke startes.';
       }
     });
+    const onVisibilityChange = () => {
+      if (document.hidden) stop();
+      else start();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
 
     return () => {
       active = false;
@@ -218,16 +292,18 @@
       indexController?.abort();
       observationController?.abort();
       stop();
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       clearInterval(indexTimer);
       map?.remove();
     };
   });
 </script>
 
-<section class="bbc-maps" aria-label="BBC weather maps">
+<section class="bbc-maps" aria-label="BBC-vejrkort">
+  <h3>BBC-vejrkort</h3>
   <div class="controls">
     <label>
-      Map
+      Kort
       <select value={selectedProductId} onchange={(event) => selectProduct(event.currentTarget.value)} disabled={!products.length}>
         {#each products as product (product.id)}
           <option value={product.id}>{productLabel(product)}</option>
@@ -235,10 +311,10 @@
       </select>
     </label>
     <button onclick={togglePlayback} disabled={!selectedProduct || selectedProduct.timeseries.length < 2}>
-      {playing ? 'Pause' : 'Play'}
+      {playing ? 'Pause' : 'Afspil'}
     </button>
     <label class="timeline">
-      Time
+      Tidspunkt
       <input
         type="range"
         min="0"
@@ -247,21 +323,27 @@
         value={frameIndex}
         disabled={!selectedProduct || selectedProduct.timeseries.length < 2}
         oninput={(event) => {
+          autoplay = false;
           stop();
           frameIndex = Number(event.currentTarget.value);
           updateWeatherLayer();
         }}
       />
     </label>
-    {#if selectedFrame}<output>{displayTime(selectedFrame.timestamp)}</output>{/if}
+    {#if displayedTimestamp}<output>{displayTime(displayedTimestamp)}</output>{/if}
+    {#if loadingTiles && selectedFrame}<span role="status">Henter {displayTime(selectedFrame.timestamp)}…</span>{/if}
   </div>
 
-  <div class="map" bind:this={mapElement} role="application" aria-label="Interactive BBC weather map"></div>
-  <p class="attribution">BBC map tiles and map data. Coverage and available times vary by product.</p>
-  {#if loading}<p class="note" role="status">Loading archived BBC map data…</p>{/if}
-  {#if error}<p class="notice" role="status">BBC maps are unavailable: {error}</p>{/if}
-  {#if tileError}<p class="notice" role="status">Some map tiles are not available in the local archive or from BBC.</p>{/if}
-  {#if observationsError}<p class="notice" role="status">BBC observations could not be loaded: {observationsError}</p>{/if}
+  <div class="map" bind:this={mapElement} role="application" aria-label="Interaktivt BBC-vejrkort"></div>
+  <p class="attribution">Kortfliser og kortdata fra BBC. Dækning og tidspunkter varierer mellem produkterne.</p>
+  {#if fetchedAt}<p class="note">Kortindeks hentet {displayTime(fetchedAt)}{indexArchiveOnly ? ' · fra arkiv' : ''}.</p>{/if}
+  {#if indexStale}<p class="notice" role="status">Et ældre kortindeks fra arkivet anvendes; det kan være forældet.</p>{/if}
+  {#if observationsStale}<p class="notice" role="status">Ældre observationer fra arkivet anvendes{observationsFetchedAt ? ` (hentet ${displayTime(observationsFetchedAt)})` : ''}; de kan være forældede.</p>
+  {:else if observationsArchiveOnly && observationsFetchedAt}<p class="note">Observationer fra arkiv, hentet {displayTime(observationsFetchedAt)}.</p>{/if}
+  {#if loading}<p class="note" role="status">Henter BBC-kortdata …</p>{/if}
+  {#if error}<p class="notice" role="status">BBC-kortet er ikke tilgængeligt: {error}</p>{/if}
+  {#if tileError}<p class="notice" role="status">Nogle kortfliser er ikke tilgængelige i arkivet eller hos BBC.</p>{/if}
+  {#if observationsError}<p class="notice" role="status">BBC-observationer kunne ikke hentes: {observationsError}</p>{/if}
 </section>
 
 <style>

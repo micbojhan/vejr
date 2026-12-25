@@ -4,7 +4,7 @@ import { getBbcMapObservations } from '../../../../lib/server/bbc-maps.js';
 export async function GET({ url }) {
   const locations = url.searchParams.get('locations');
   if (locations === null) {
-    return json({ error: 'Provide BBC location IDs in the locations parameter.' }, {
+    return json({ error: 'Angiv BBC-sted-id’er i locations-parameteren.' }, {
       status: 400,
       headers: { 'Cache-Control': 'no-store' }
     });
@@ -14,7 +14,7 @@ export async function GET({ url }) {
   } catch (error) {
     const invalid = error instanceof TypeError;
     if (!invalid) console.error('Could not load BBC map observations:', error);
-    return json({ error: invalid ? error.message : 'BBC map observations are not available.' }, {
+    return json({ error: invalid ? 'Ugyldige BBC-sted-id’er.' : 'BBC-kortobservationer er ikke tilgængelige.' }, {
       status: invalid ? 400 : 503,
       headers: { 'Cache-Control': 'no-store' }
     });
