@@ -3,7 +3,7 @@
   import { combineForecasts, compareHistoricalForecasts, forecastMetrics, makeAccuracyHighlights, makeForecastGraph } from './forecast-comparison.js';
   import { buildForecastPeriods } from './forecast-periods.js';
 
-  let { city, sources: availableSources, graphHistory, graphHistoryError, graphHistoryLoading, actualHistory, actualHistoryError, actualHistoryLoading, longForecast, dailyForecasts = [], yrError, metError, metModelError, iconError, dmiError, dmiModelError, knmiError, ukmoError, ecmwfError, meteoFranceError, chmiError, europeanError, gfsError, gemError, jmaError, globalError, bbcError, yrLoading, iconLoading, dmiLoading, dmiModelLoading, metModelLoading, europeanLoading, globalLoading, bbcLoading, historyErrors = [], onPeriodChange } = $props();
+  let { city, sources: availableSources, graphHistory, graphHistoryError, graphHistoryLoading, actualHistory, actualHistoryError, actualHistoryLoading, longForecast, dailyForecasts = [], yrError, metError, metModelError, iconError, dmiError, dmiModelError, knmiError, ukmoError, ecmwfError, meteoFranceError, chmiError, europeanError, gfsError, gemError, jmaError, cmaError, globalError, bbcError, yrLoading, iconLoading, dmiLoading, dmiModelLoading, metModelLoading, europeanLoading, globalLoading, bbcLoading, historyErrors = [], onPeriodChange } = $props();
 
   let now = $state(Date.now());
   let selectedPeriod = $state('centered');
@@ -204,6 +204,10 @@
         <li><strong>NOAA GFS / Open-Meteo:</strong> <a href="https://open-meteo.com/en/docs/gfs-api">USA's globale GFS-model</a>; Open-Meteo interpolerer nogle af de senere tidspunkter.</li>
         <li><strong>Canada GEM / Open-Meteo:</strong> <a href="https://open-meteo.com/en/docs/gem-api">Canadas globale GEM-model</a>; data i tretimers intervaller interpoleres til timer.</li>
         <li><strong>JMA GSM / Open-Meteo:</strong> <a href="https://open-meteo.com/en/docs/jma-api">Japans globale GSM-model</a>; sekstimers data interpoleres til timer, og nogle felter mangler.</li>
+        <li><strong>CMA GRAPES / Open-Meteo:</strong> <a href="https://open-meteo.com/en/docs/cma-api">Kinas globale GRAPES-model</a>; native prognoser er i tretimers intervaller og Open-Meteo kan interpolere til timer. Tilgængeligheden kan variere.</li>
+        {#if city.id === 'hurghada'}
+          <li>MeteoSwiss ICON-CH, KNMI HARMONIE, DMI HARMONIE, ItaliaMeteo, GeoSphere Austria og CHMI ALADIN er regionale modeller uden dækning ved Hurghada og hentes derfor ikke. DMI's separate byprognose er stadig tilgængelig.</li>
+        {/if}
         <li><strong>BBC Weather:</strong> Byprognosen hentes fra BBC's webtjeneste for Aarhus og Hurghada. Tjenesten er ikke et dokumenteret offentligt API og kan ændre sig.</li>
       </ul>
       <p><a href="https://vejr.tv2.dk/">TV 2</a> angiver også MET Norway som en kilde, men vi har ikke verificeret en selvstændig TV 2-prognose til sammenligning. Modellerne kan bruge fælles grunddata og er ikke nødvendigvis uafhængige.</p>
@@ -224,6 +228,7 @@
     {#if gfsError}<p class="notice" role="status">{gfsError}</p>{/if}
     {#if gemError}<p class="notice" role="status">{gemError}</p>{/if}
     {#if jmaError}<p class="notice" role="status">{jmaError}</p>{/if}
+    {#if cmaError}<p class="notice" role="status">{cmaError}</p>{/if}
     {#if bbcError}<p class="notice" role="status">BBC Weather kunne ikke hentes: {bbcError}</p>{/if}
     {#if !city.bbcId}<p class="note">BBC Weather er endnu ikke verificeret for {city.name}.</p>{/if}
     {#if yrLoading}<p role="status">Henter Yr-prognose...</p>{/if}

@@ -98,7 +98,7 @@ test('kilderne matcher sammenligningsdiagrammet og udelader tomme kilder', () =>
     ecmwfOpenDataForecast: points, dwdGlobalForecast: points, dwdAiconForecast: points, dwdEuForecast: points,
     dwdD2Forecast: points, dwdD2RucForecast: points, meteoFranceForecast: points,
     meteoFranceEuropeForecast: points, meteoFranceWorldForecast: points,
-    chmiForecast: points, gfsForecast: points, gemForecast: points, jmaForecast: points
+    chmiForecast: points, gfsForecast: points, gemForecast: points, jmaForecast: points, cmaForecast: points
   }), [
     { id: 'yr', label: 'Yr', color: '#f285a7', averageGroup: 'met-norway', points },
     { id: 'met', label: 'MET Norway', color: '#68c6ff', averageGroup: 'met-norway', points, duplicateOf: ['yr'] },
@@ -121,7 +121,8 @@ test('kilderne matcher sammenligningsdiagrammet og udelader tomme kilder', () =>
     { id: 'chmi', label: 'CHMI ALADIN', color: '#f5a4ec', averageGroup: 'chmi', points },
     { id: 'gfs', label: 'NOAA GFS', color: '#8bb9ff', averageGroup: 'noaa', points },
     { id: 'gem', label: 'Canada GEM', color: '#ffa98f', averageGroup: 'canada', points },
-    { id: 'jma', label: 'JMA GSM', color: '#d3b9f5', averageGroup: 'jma', points }
+    { id: 'jma', label: 'JMA GSM', color: '#d3b9f5', averageGroup: 'jma', points },
+    { id: 'cma', label: 'CMA GRAPES Global', color: '#efb0da', averageGroup: 'cma', points }
   ]);
   assert.deepEqual(createForecastSources({ metForecast: [], iconForecast: points }).map(({ id }) => id), ['icon']);
   assert.deepEqual(createForecastSources({ bbcForecast: points }), [

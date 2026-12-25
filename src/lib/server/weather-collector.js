@@ -20,7 +20,7 @@ import { fetchDmiForecast } from './dmi-forecast.js';
 import {
   fetchChmiForecast, fetchDwdAiconForecast, fetchDwdD2Forecast, fetchDwdD2RucForecast,
   fetchDwdEuropeForecast, fetchDwdGlobalForecast, fetchEcmwfForecast, fetchEcmwfOpenDataForecast,
-  fetchGemForecast, fetchGfsForecast, fetchJmaForecast, fetchKnmiForecast, fetchMeteoFranceEuropeForecast,
+  fetchCmaForecast, fetchGemForecast, fetchGfsForecast, fetchJmaForecast, fetchKnmiForecast, fetchMeteoFranceEuropeForecast,
   fetchMeteoFranceForecast, fetchMeteoFranceWorldForecast, fetchUkmoForecast
 } from './european-forecasts.js';
 import { forecastHistory } from './forecast-history.js';
@@ -51,7 +51,7 @@ export function createWeatherCollector({
     fetchUkmoForecast, fetchEcmwfForecast, fetchEcmwfOpenDataForecast,
     fetchDwdGlobalForecast, fetchDwdAiconForecast, fetchDwdEuropeForecast, fetchDwdD2Forecast, fetchDwdD2RucForecast,
     fetchMeteoFranceForecast, fetchMeteoFranceEuropeForecast, fetchMeteoFranceWorldForecast, fetchChmiForecast,
-    fetchGfsForecast, fetchGemForecast, fetchJmaForecast, fetchIconForecast, fetchMetModel, fetchDmiObservations,
+    fetchGfsForecast, fetchGemForecast, fetchJmaForecast, fetchCmaForecast, fetchIconForecast, fetchMetModel, fetchDmiObservations,
     fetchLongForecast: (city) => fetchLongForecast(undefined, city),
     collectDmiMapImage, collectDmiClimateMaps,
     collectDmiRadarFrame, collectDmiSatelliteFrames, collectDmiWmsFrames,
@@ -208,6 +208,7 @@ export function createWeatherCollector({
     ['gfs', async (city) => saveForecast(city, 'gfs', await clients.fetchGfsForecast(city))],
     ['gem', async (city) => saveForecast(city, 'gem', await clients.fetchGemForecast(city))],
     ['jma', async (city) => saveForecast(city, 'jma', await clients.fetchJmaForecast(city))],
+    ['cma', async (city) => saveForecast(city, 'cma', await clients.fetchCmaForecast(city))],
     ['bbc', async (city) => {
       const forecast = await clients.fetchBbcForecast(city);
       await saveForecast(city, 'bbc', forecast);

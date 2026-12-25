@@ -163,7 +163,8 @@ test('globale modeller dækker begge byer og caches i to timer efter succes', as
   const models = [
     ['fetchGfsForecast', 'ncep_gfs_seamless', '16'],
     ['fetchGemForecast', 'cmc_gem_seamless', '10'],
-    ['fetchJmaForecast', 'jma_seamless', '11']
+    ['fetchJmaForecast', 'jma_seamless', '11'],
+    ['fetchCmaForecast', 'cma_grapes_global', '10']
   ];
   for (const [method, model, days] of models) {
     for (const city of [cities.aarhus, cities.hurghada]) {
@@ -178,10 +179,10 @@ test('globale modeller dækker begge byer og caches i to timer efter succes', as
   }
   now += 2 * 60 * 60_000 - 1;
   for (const [method] of models) await client()[method](cities.hurghada);
-  assert.equal(urls.length, 6);
+  assert.equal(urls.length, 8);
   now++;
   for (const [method] of models) await client()[method](cities.hurghada);
-  assert.equal(urls.length, 9);
+  assert.equal(urls.length, 12);
 });
 
 test('global modelfejl genforsøges efter 30 minutter og skjuler ikke andre kilder', async (t) => {

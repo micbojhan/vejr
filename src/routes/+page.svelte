@@ -90,7 +90,7 @@
       'meteofrance-europe': europeanForecasts?.meteofranceEurope?.data?.retrievedAt,
       'meteofrance-world': europeanForecasts?.meteofranceWorld?.data?.retrievedAt,
       gfs: globalForecasts?.gfs?.data?.retrievedAt, gem: globalForecasts?.gem?.data?.retrievedAt,
-      jma: globalForecasts?.jma?.data?.retrievedAt,
+      jma: globalForecasts?.jma?.data?.retrievedAt, cma: globalForecasts?.cma?.data?.retrievedAt,
       bbc: bbcForecast?.retrievedAt
     };
     return createForecastSources({
@@ -116,6 +116,7 @@
       gfsForecast: globalForecasts?.gfs?.data?.points,
       gemForecast: globalForecasts?.gem?.data?.points,
       jmaForecast: globalForecasts?.jma?.data?.points,
+      cmaForecast: globalForecasts?.cma?.data?.points,
       bbcForecast: bbcForecast?.points
     }).map((source) => ({
       ...source, points: source.points.map((point) => ({ ...point, retrievedAt: fetched[source.id] }))
@@ -140,7 +141,8 @@
     { id: 'chmi', label: 'CHMI ALADIN', data: europeanForecasts?.chmi?.data },
     { id: 'gfs', label: 'NOAA GFS', data: globalForecasts?.gfs?.data },
     { id: 'gem', label: 'Canada GEM', data: globalForecasts?.gem?.data },
-    { id: 'jma', label: 'JMA GSM', data: globalForecasts?.jma?.data }
+    { id: 'jma', label: 'JMA GSM', data: globalForecasts?.jma?.data },
+    { id: 'cma', label: 'CMA GRAPES Global', data: globalForecasts?.cma?.data }
   ].filter((source) => source.data?.daily?.length || source.data?.dailyError));
   let forecastLoading = $derived((!weather && !error) || yrLoading || dmiLoading || iconLoading ||
     dmiModelLoading || metModelLoading || europeanLoading || globalLoading || bbcLoading);
@@ -169,6 +171,7 @@
     globalForecasts?.gfs?.error && `NOAA GFS: ${globalForecasts.gfs.error}`,
     globalForecasts?.gem?.error && `Canada GEM: ${globalForecasts.gem.error}`,
     globalForecasts?.jma?.error && `JMA GSM: ${globalForecasts.jma.error}`,
+    globalForecasts?.cma?.error && `CMA GRAPES Global: ${globalForecasts.cma.error}`,
     (bbcError || bbcForecast?.staleError) && `BBC Weather: ${bbcError || bbcForecast.staleError}`
   ].filter(Boolean));
   let failedMaps = $state([]);
@@ -573,6 +576,7 @@
         gfsError={globalForecasts?.gfs?.error}
         gemError={globalForecasts?.gem?.error}
         jmaError={globalForecasts?.jma?.error}
+        cmaError={globalForecasts?.cma?.error}
         {globalError}
         {globalLoading}
         bbcError={bbcError || bbcForecast?.staleError}

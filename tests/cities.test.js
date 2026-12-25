@@ -150,13 +150,13 @@ test('Hurghada bruger DMI- og Yr-stedprognoser, afviser regionale modeller og he
   ]);
   const globalResponse = await globalForecasts(request);
   const globalData = await globalResponse.json();
-  for (const source of ['gfs', 'gem', 'jma']) {
+  for (const source of ['gfs', 'gem', 'jma', 'cma']) {
     assert.equal(globalData[source].data.points[0].temperature, 25);
     assert.equal(globalData[source].data.retrievedAt, '2026-12-19T12:00:00Z');
   }
-  assert.equal(latest.mock.callCount(), 13);
+  assert.equal(latest.mock.callCount(), 14);
   assert.deepEqual(latest.mock.calls.slice(10).map((call) => call.arguments[0].resource).sort(),
-    ['forecast-cmc_gem_seamless', 'forecast-jma_seamless', 'forecast-ncep_gfs_seamless']);
+    ['forecast-cma_grapes_global', 'forecast-cmc_gem_seamless', 'forecast-jma_seamless', 'forecast-ncep_gfs_seamless']);
   assert.equal(fetch.mock.callCount(), 0);
 });
 
@@ -174,7 +174,8 @@ test('manglende prognoser forhindrer ikke de andre modeller i at svare', async (
   });
   t.mock.method(console, 'error', () => {});
   const latest = t.mock.method(rawWeatherHistory, 'latest', async ({ resource }) =>
-    ['forecast-ecmwf_ifs', 'forecast-meteofrance_seamless', 'forecast-cmc_gem_seamless'].includes(resource) ? null : ({
+    ['forecast-ecmwf_ifs', 'forecast-meteofrance_seamless', 'forecast-cmc_gem_seamless',
+      'forecast-cma_grapes_global'].includes(resource) ? null : ({
     payloadJson: JSON.stringify({
       hourly: { time: [1797688800], temperature_2m: [3], apparent_temperature: [1], precipitation: [0],
         wind_speed_10m: [4], cloud_cover: [80], relative_humidity_2m: [90], pressure_msl: [1000] },
@@ -197,9 +198,10 @@ test('manglende prognoser forhindrer ikke de andre modeller i at svare', async (
   assert.equal(globalData.gfs.data.points[0].temperature, 3);
   assert.equal(globalData.jma.data.points[0].temperature, 3);
   assert.match(globalData.gem.error, /ikke tilgængelig/);
-  assert.equal(fetch.mock.callCount(), 3);
+  assert.match(globalData.cma.error, /ikke tilgængelig/);
+  assert.equal(fetch.mock.callCount(), 4);
   assert.deepEqual(requests.map((url) => url.searchParams.get('models')).sort(),
-    ['cmc_gem_seamless', 'ecmwf_ifs', 'meteofrance_seamless']);
+    ['cma_grapes_global', 'cmc_gem_seamless', 'ecmwf_ifs', 'meteofrance_seamless']);
 });
 
 test('alle prognoser bruger den valgte by og caches adskilt', async (t) => {

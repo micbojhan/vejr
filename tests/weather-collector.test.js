@@ -70,7 +70,8 @@ function fixtures() {
     ['fetchDwdEuropeForecast', 'dwd-eu'], ['fetchDwdD2Forecast', 'dwd-d2'], ['fetchDwdD2RucForecast', 'dwd-d2-ruc'],
     ['fetchMeteoFranceForecast', 'meteofrance'], ['fetchMeteoFranceEuropeForecast', 'meteofrance-europe'],
     ['fetchMeteoFranceWorldForecast', 'meteofrance-world'], ['fetchChmiForecast', 'chmi'],
-    ['fetchGfsForecast', 'gfs'], ['fetchGemForecast', 'gem'], ['fetchJmaForecast', 'jma'], ['fetchBbcForecast', 'bbc']
+    ['fetchGfsForecast', 'gfs'], ['fetchGemForecast', 'gem'], ['fetchJmaForecast', 'jma'],
+    ['fetchCmaForecast', 'cma'], ['fetchBbcForecast', 'bbc']
   ]) {
     clients[method] = async (place) => {
       calls.push([source, place.id]);
@@ -118,12 +119,12 @@ test('collects all active JSON weather resources and municipality observations',
     'station', 'radar', 'met', 'yr', 'dmi', 'icon', 'met-model', 'dmi-model',
     'knmi', 'ukmo', 'ecmwf', 'ecmwf-open-data', 'dwd-global', 'dwd-aicon', 'dwd-eu', 'dwd-d2', 'dwd-d2-ruc',
     'meteofrance', 'meteofrance-europe', 'meteofrance-world', 'chmi', 'gfs', 'gem', 'jma',
-    'climate', 'climate-details', 'met-long', 'additional', 'additional-global', 'station-metadata'
+    'cma', 'climate', 'climate-details', 'met-long', 'additional', 'additional-global', 'station-metadata'
   ].sort());
   assert.deepEqual(fixture.saved.flatMap((entry) => entry.forecasts ?? []).map(({ source }) => source).sort(), [
     'met', 'yr', 'dmi', 'icon', 'met-model', 'dmi-model', 'knmi', 'ukmo', 'ecmwf', 'ecmwf-open-data',
     'dwd-global', 'dwd-aicon', 'dwd-eu', 'dwd-d2', 'dwd-d2-ruc', 'meteofrance', 'meteofrance-europe',
-    'meteofrance-world', 'chmi', 'gfs', 'gem', 'jma'
+    'meteofrance-world', 'chmi', 'gfs', 'gem', 'jma', 'cma'
   ].sort());
   const climate = fixture.saved.find((entry) => entry.observations?.length === 3);
   assert.equal(climate.city, 'aarhus');
@@ -132,7 +133,7 @@ test('collects all active JSON weather resources and municipality observations',
   ]);
   assert.deepEqual(fixture.errors, []);
   await collector.runOnce();
-  assert.equal(fixture.calls.length, 30);
+  assert.equal(fixture.calls.length, 31);
   assert.equal(fixture.getPruned(), 2);
 });
 
@@ -273,7 +274,7 @@ test('collects Hurghada DMI site data and global sources without regional DMI fe
   assert.deepEqual(fixture.calls.map(([name]) => name).sort(),
     ['met', 'yr', 'dmi', 'met-long', 'additional', 'additional-global', 'icon', 'ukmo', 'ecmwf',
       'ecmwf-open-data', 'dwd-global', 'dwd-aicon', 'meteofrance', 'meteofrance-world',
-      'gfs', 'gem', 'jma', 'bbc', 'bbc-maps'].sort());
+      'gfs', 'gem', 'jma', 'cma', 'bbc', 'bbc-maps'].sort());
   assert.deepEqual(additional, [['hurghada', { dmi: false, yr: true }]]);
   assert.deepEqual(globals, [{ dmi: false, yr: true }]);
   assert.equal(archivedMaps, 0);
@@ -282,7 +283,8 @@ test('collects Hurghada DMI site data and global sources without regional DMI fe
     [['hurghada', 'met'], ['hurghada', 'yr'], ['hurghada', 'dmi'], ['hurghada', 'icon'], ['hurghada', 'ukmo'],
       ['hurghada', 'ecmwf'], ['hurghada', 'ecmwf-open-data'], ['hurghada', 'dwd-global'],
       ['hurghada', 'dwd-aicon'], ['hurghada', 'meteofrance'], ['hurghada', 'meteofrance-world'],
-      ['hurghada', 'gfs'], ['hurghada', 'gem'], ['hurghada', 'jma'], ['hurghada', 'bbc']].sort());
+      ['hurghada', 'gfs'], ['hurghada', 'gem'], ['hurghada', 'jma'], ['hurghada', 'cma'],
+      ['hurghada', 'bbc']].sort());
   assert.deepEqual(fixture.errors, []);
   fixture.options.places = [cities.aarhus, cities.hurghada];
   fixture.options.mapEnabled = false;
@@ -304,7 +306,7 @@ test('mixed Danish and Hurghada collection keeps Danish DMI feeds only for Danis
   ]);
   assert.deepEqual(globals, [{ dmi: true, yr: true }]);
   for (const name of ['met', 'yr', 'dmi', 'met-long', 'bbc', 'meteofrance', 'meteofrance-world',
-    'ecmwf-open-data', 'dwd-global', 'dwd-aicon', 'gfs', 'gem', 'jma']) {
+    'ecmwf-open-data', 'dwd-global', 'dwd-aicon', 'gfs', 'gem', 'jma', 'cma']) {
     assert.deepEqual(fixture.calls.filter(([job]) => job === name).map(([, id]) => id).sort(), ['aarhus', 'hurghada']);
   }
   for (const name of ['dmi-model', 'climate', 'climate-details', 'met-model', 'knmi',
@@ -587,9 +589,9 @@ test('stores all city forecasts and municipality observations in SQLite', async 
   const db = new DatabaseSync(path.join(dir, 'history.sqlite'), { readOnly: true });
   try {
     const records = db.prepare('SELECT kind, city, source, record FROM snapshots').all();
-    assert.equal(records.length, 51);
+    assert.equal(records.length, 53);
     for (const id of ['aarhus', 'silkeborg']) {
-      assert.equal(records.filter((row) => row.kind === 'forecast' && row.city === id).length, 22);
+      assert.equal(records.filter((row) => row.kind === 'forecast' && row.city === id).length, 23);
       assert.equal(records.filter((row) => row.city === id && row.source.startsWith('dmi-climate-')).length, 3);
     }
     assert.equal(records.filter((row) => row.source === 'dmi-odum-06072').length, 1);
@@ -652,13 +654,13 @@ test('persists the minimum collection interval across restarts', async (t) => {
     cache: createDmiSiteCache({ directory: dir, now: () => time })
   });
   await create().runOnce();
-  assert.equal(fixture.calls.length, 30);
+  assert.equal(fixture.calls.length, 31);
   time += 15 * 60_000 - 1;
   await create().runOnce();
-  assert.equal(fixture.calls.length, 30);
+  assert.equal(fixture.calls.length, 31);
   time++;
   await create().runOnce();
-  assert.equal(fixture.calls.length, 60);
+  assert.equal(fixture.calls.length, 62);
 });
 
 test('collects DMI image frames through the persistent 15-minute collector cooldown', async (t) => {

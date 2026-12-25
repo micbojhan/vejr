@@ -416,6 +416,7 @@ test('archives complete responses with explicit identities and preserves the res
     ['https://api.open-meteo.com/v1/forecast?latitude=27.2579&longitude=33.8116&models=ncep_gfs_seamless', 'open-meteo', 'forecast-ncep_gfs_seamless', 'hurghada'],
     ['https://api.open-meteo.com/v1/forecast?latitude=56.1572&longitude=10.2108&models=cmc_gem_seamless', 'open-meteo', 'forecast-cmc_gem_seamless', 'aarhus'],
     ['https://api.open-meteo.com/v1/forecast?latitude=27.2579&longitude=33.8116&models=jma_seamless', 'open-meteo', 'forecast-jma_seamless', 'hurghada'],
+    ['https://api.open-meteo.com/v1/forecast?latitude=27.2579&longitude=33.8116&models=cma_grapes_global', 'open-meteo', 'forecast-cma_grapes_global', 'hurghada'],
     ['https://api.rainviewer.com/public/weather-maps.json', 'rainviewer', 'timeline'],
     ['https://opendataapi.dmi.dk/v2/metObs/collections/observation/items?stationId=06072&parameterId=temp_dry', 'dmi-observation', 'observation-06072-temp_dry'],
     ['https://opendataapi.dmi.dk/v2/climateData/collections/municipalityValue/items?municipalityId=0710&parameterId=mean_temp&timeResolution=hour', 'dmi-climate', 'municipality-0710-mean_temp-hour'],

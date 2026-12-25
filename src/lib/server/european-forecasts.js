@@ -27,6 +27,7 @@ export function createEuropeanForecasts({
   const loadGfs = createOpenMeteoForecastClient('ncep_gfs_seamless', 'NOAA GFS', fetchImpl, now);
   const loadGem = createOpenMeteoForecastClient('cmc_gem_seamless', 'Canada GEM', fetchImpl, now, undefined, 10);
   const loadJma = createOpenMeteoForecastClient('jma_seamless', 'JMA', fetchImpl, now, undefined, 11);
+  const loadCma = createOpenMeteoForecastClient('cma_grapes_global', 'CMA GRAPES Global', fetchImpl, now, undefined, 10);
 
   async function cachedForecast(key, city, load, successDuration = cacheDuration) {
     const result = await cache(key, async (policy) => {
@@ -55,7 +56,8 @@ export function createEuropeanForecasts({
     fetchChmiForecast: (city) => cachedForecast(`chmi-${city.id}`, city, loadChmi),
     fetchGfsForecast: (city) => cachedForecast(`gfs-${city.id}`, city, loadGfs, globalCacheDuration),
     fetchGemForecast: (city) => cachedForecast(`gem-${city.id}`, city, loadGem, globalCacheDuration),
-    fetchJmaForecast: (city) => cachedForecast(`jma-${city.id}`, city, loadJma, globalCacheDuration)
+    fetchJmaForecast: (city) => cachedForecast(`jma-${city.id}`, city, loadJma, globalCacheDuration),
+    fetchCmaForecast: (city) => cachedForecast(`cma-${city.id}`, city, loadCma, globalCacheDuration)
   };
 }
 
@@ -63,5 +65,5 @@ export const {
   fetchKnmiForecast, fetchUkmoForecast, fetchEcmwfForecast, fetchEcmwfOpenDataForecast,
   fetchDwdGlobalForecast, fetchDwdAiconForecast, fetchDwdEuropeForecast, fetchDwdD2Forecast,
   fetchDwdD2RucForecast, fetchMeteoFranceForecast, fetchMeteoFranceEuropeForecast, fetchMeteoFranceWorldForecast,
-  fetchChmiForecast, fetchGfsForecast, fetchGemForecast, fetchJmaForecast
+  fetchChmiForecast, fetchGfsForecast, fetchGemForecast, fetchJmaForecast, fetchCmaForecast
 } = createEuropeanForecasts({ fetchImpl: fetchArchivedWeather });

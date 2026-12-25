@@ -31,6 +31,7 @@ export const forecastSourceStyles = {
   gfs: { label: 'NOAA GFS', color: '#8bb9ff', averageGroup: 'noaa' },
   gem: { label: 'Canada GEM', color: '#ffa98f', averageGroup: 'canada' },
   jma: { label: 'JMA GSM', color: '#d3b9f5', averageGroup: 'jma' },
+  cma: { label: 'CMA GRAPES Global', color: '#efb0da', averageGroup: 'cma' },
   bbc: { label: 'BBC Weather', color: '#ffe2a0' }
 };
 
@@ -39,7 +40,7 @@ export function createForecastSources({
   dmiForecast, dmiModelForecast, knmiForecast, ukmoForecast, ecmwfForecast, meteoFranceForecast, chmiForecast,
   dwdGlobalForecast, dwdAiconForecast, dwdEuForecast, dwdD2Forecast, dwdD2RucForecast,
   ecmwfOpenDataForecast, meteoFranceEuropeForecast, meteoFranceWorldForecast,
-  gfsForecast, gemForecast, jmaForecast, bbcForecast
+  gfsForecast, gemForecast, jmaForecast, cmaForecast, bbcForecast
 } = {}) {
   return [
     ...(yrForecast?.length ? [{ id: 'yr', ...forecastSourceStyles.yr, points: yrForecast }] : []),
@@ -64,6 +65,7 @@ export function createForecastSources({
     ...(gfsForecast?.length ? [{ id: 'gfs', ...forecastSourceStyles.gfs, points: gfsForecast }] : []),
     ...(gemForecast?.length ? [{ id: 'gem', ...forecastSourceStyles.gem, points: gemForecast }] : []),
     ...(jmaForecast?.length ? [{ id: 'jma', ...forecastSourceStyles.jma, points: jmaForecast }] : []),
+    ...(cmaForecast?.length ? [{ id: 'cma', ...forecastSourceStyles.cma, points: cmaForecast }] : []),
     ...(bbcForecast?.length ? [{ id: 'bbc', ...forecastSourceStyles.bbc, points: bbcForecast }] : [])
   ];
 }
