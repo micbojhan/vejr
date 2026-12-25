@@ -5,7 +5,8 @@ import { normalizeArchivedRequestUrl, rawWeatherHistory } from './raw-weather-hi
 
 const liveWeatherContext = new AsyncLocalStorage();
 const archiveTimestamps = new AsyncLocalStorage();
-export const ensembleHourlyVariables = 'temperature_2m,apparent_temperature,precipitation,wind_speed_10m,cloud_cover,relative_humidity_2m,pressure_msl';
+const legacyEnsembleHourlyVariables = 'temperature_2m,apparent_temperature,precipitation,wind_speed_10m,cloud_cover,relative_humidity_2m,pressure_msl';
+export const ensembleHourlyVariables = `${legacyEnsembleHourlyVariables},temperature_2m_spread`;
 
 export function runWithLiveWeather(callback) {
   return liveWeatherContext.run(true, callback);
@@ -111,13 +112,14 @@ function identity(input, strict = false) {
   } else if (hostname === 'ensemble-api.open-meteo.com' && pathname === '/v1/ensemble') {
     const expected = new Set(['latitude', 'longitude', 'models', 'hourly', 'wind_speed_unit', 'timeformat', 'timezone', 'forecast_days']);
     if (params.get('models') !== 'ncep_gefs05_ensemble_mean' ||
-        params.get('hourly') !== ensembleHourlyVariables ||
+        ![legacyEnsembleHourlyVariables, ensembleHourlyVariables].includes(params.get('hourly')) ||
         params.get('wind_speed_unit') !== 'ms' || params.get('timeformat') !== 'unixtime' ||
         params.get('timezone') !== 'UTC' || params.get('forecast_days') !== '23' ||
         [...params.keys()].some((key) => !expected.has(key)) ||
         [...expected].some((key) => params.getAll(key).length !== 1)) return undefined;
     source = 'open-meteo';
-    resource = 'ensemble-ncep_gefs05_mean';
+    resource = params.get('hourly') === ensembleHourlyVariables
+      ? 'ensemble-ncep_gefs05_mean-spread' : 'ensemble-ncep_gefs05_mean';
     cityRequired = true;
     city = cityByCoordinates(params, 'latitude', 'longitude');
   } else if (hostname === 'archive-api.open-meteo.com' && pathname === '/v1/archive') {

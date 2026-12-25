@@ -183,11 +183,12 @@ test('Hurghada reads persisted completed-hour Open-Meteo reanalysis as the compa
     ] }
   };
   const observationHistory = { listObservations: async (query) => {
+    if (query.source === 'noaa-ghcnh-hegn') return [];
     assert.deepEqual(query, { city: 'hurghada', source: 'open-meteo-reanalysis' });
     return [older, latest];
   } };
   const result = await getActualGraphHistory('hurghada', undefined, { now, observationHistory });
-  assert.deepEqual(result.sources.map(({ id }) => id), ['open-meteo-reanalysis']);
+  assert.deepEqual(result.sources.map(({ id }) => id), ['open-meteo-reanalysis', 'noaa-ghcnh-hegn']);
   const [source] = result.sources;
   assert.equal(source.includeInAverage, false);
   assert.deepEqual(source.points.map((point) => point.time), [
@@ -197,7 +198,32 @@ test('Hurghada reads persisted completed-hour Open-Meteo reanalysis as the compa
   assert.equal(source.points[0].precipitation, 0.2);
   assert.equal(source.points[0].metadata.temperature.model, 'ecmwf_ifs025');
   assert.equal(source.points[0].metadata.temperature.fetchedAt, latest.sourceRetrievedAt);
-  assert.equal(result.errors.length, 0);
+  assert.ok(result.errors.some((error) => /ingen gemte målinger/.test(error)));
+});
+
+test('Hurghada exposes delayed airport observations separately without replacing reanalysis', async () => {
+  const savedAt = '2026-12-20T12:15:00.000Z';
+  const point = { time: '2026-12-17T10:00:00.000Z', temperature: 24, windSpeed: 3 };
+  const observationHistory = { listObservations: async ({ source }) => source === 'noaa-ghcnh-hegn' ? [{
+    type: 'observations', city: 'hurghada', source, savedAt, sourceRetrievedAt: savedAt,
+    observations: { station: 'EGI0000HEGN', points: [point] }
+  }] : [] };
+  const status = { list: async () => [{ key: 'collector-hurghada-ghcnh-observations',
+    lastAttempt: now - 60_000, lastSucceeded: 0 }] };
+  const result = await getActualGraphHistory('hurghada', undefined, { now, hours: 266, observationHistory, status });
+  assert.equal(result.sources[0].id, 'open-meteo-reanalysis');
+  const station = result.sources[1];
+  assert.equal(station.id, 'noaa-ghcnh-hegn');
+  assert.equal(station.points[0].time, point.time);
+  assert.equal(station.points[0].temperature, 24);
+  assert.equal(station.points[0].windSpeed, 3);
+  assert.equal(station.points[0].pressure, null);
+  assert.equal(station.points[0].metadata.temperature.observed, point.time);
+  assert.ok(result.errors.some((error) => error.includes('2026-12-17T10:00:00.000Z') && error.includes('forsinket')));
+  assert.ok(result.errors.some((error) => error.includes('seneste indsamling mislykkedes')));
+  const recent = await getActualGraphHistory('hurghada', undefined, { now, observationHistory });
+  assert.deepEqual(recent.sources[1].points, []);
+  assert.ok(recent.errors.some((error) => /ingen gemte målinger/.test(error)));
 });
 
 test('route matches page defaults and explicit station selection; municipality never follows an unrelated station', async (t) => {
@@ -238,10 +264,10 @@ test('route matches page defaults and explicit station selection; municipality n
   const outside = await GET({ url: new URL('http://localhost/api/actual-graph-history?city=hurghada') });
   assert.equal(outside.status, 200);
   const result = await outside.json();
-  assert.deepEqual(result.sources.map(({ id }) => id), ['open-meteo-reanalysis']);
+  assert.deepEqual(result.sources.map(({ id }) => id), ['open-meteo-reanalysis', 'noaa-ghcnh-hegn']);
   assert.ok(result.errors.some((error) => /indsamlingsjobbet/.test(error)));
   assert.equal(read.mock.callCount(), 0);
-  assert.equal(readObservations.mock.callCount(), 1);
+  assert.equal(readObservations.mock.callCount(), 2);
   assert.equal(fetch.mock.callCount(), 0);
 });
 

@@ -253,7 +253,15 @@ test('stops immediately when DMI throttles and honors Retry-After', async (t) =>
       return new Response('busy', { status: 429, headers: { 'Retry-After': '3600' } });
     }
   });
-  await assert.rejects(collect({ setMinimumDelay: (value) => { delay = value; } }), /HTTP 429/);
+  let error;
+  try {
+    await collect({ setMinimumDelay: (value) => { delay = value; } });
+  } catch (caught) {
+    error = caught;
+  }
+  assert.ok(error instanceof AggregateError);
+  assert.match(error.message, /HTTP 429/);
+  assert.equal(error.throttled, true);
   assert.equal(calls, 1);
   assert.equal(delay, 3_600_000);
   assert.deepEqual(await store.listRecent(), []);

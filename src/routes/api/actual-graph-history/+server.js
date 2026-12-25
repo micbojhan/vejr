@@ -19,6 +19,9 @@ const headers = { 'Cache-Control': 'no-store' };
 // precip_past1h uses observed minus one hour; acc_precip uses from/to. Both
 // describe the completed hour beginning at time, like next-hour forecasts.
 // Municipality mean_pressure is not asserted to be sea-level pressure.
+// Hurghada also has a separately archived NOAA GHCNh HEGN series. Its METAR
+// temperature and wind are timestamped station reports, often delayed by days;
+// they are not hourly means. ECMWF reanalysis remains a separate source.
 export async function GET({ url }) {
   const hours = parseGraphHistoryHours(url.searchParams);
   if (hours === null) return json({ error: 'Ugyldigt tidsinterval.' }, { status: 400, headers });

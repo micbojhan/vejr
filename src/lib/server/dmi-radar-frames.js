@@ -281,10 +281,10 @@ export function createDmiRadarFrameCollector({
     ];
     let attempts = 0;
     let saved = 0;
+    let throttled = false;
     const failures = [...errors];
     for (const frame of frames) {
       if (shouldStop()) throw new Error('DMI radar collection interrupted by shutdown');
-      let throttled = false;
       try {
         const exists = frame.kind === 'observation'
           ? await store.has(frame.value)
@@ -331,7 +331,11 @@ export function createDmiRadarFrameCollector({
         if (throttled) break;
       }
     }
-    if (failures.length) throw new AggregateError(failures.map((message) => new Error(message)), failures.join('; '));
+    if (failures.length) {
+      const error = new AggregateError(failures.map((message) => new Error(message)), failures.join('; '));
+      if (throttled) error.throttled = true;
+      throw error;
+    }
     return { saved, attempts };
   };
 }

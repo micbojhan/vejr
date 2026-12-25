@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { combineForecasts, compareHistoricalForecasts, createForecastSources, makeAccuracyHighlights, makeForecastGraph } from '../src/lib/forecast-comparison.js';
+import { combineForecasts, compareHistoricalForecasts, createForecastSources, forecastAverageContribution, makeAccuracyHighlights, makeForecastGraph } from '../src/lib/forecast-comparison.js';
 
 function accuracyFixture() {
   const start = Date.parse('2026-12-19T10:00:00Z');
@@ -142,8 +142,52 @@ test('kilderne matcher sammenligningsdiagrammet og udelader tomme kilder', () =>
   ]);
   assert.deepEqual(createForecastSources({ metForecast: [], iconForecast: points }).map(({ id }) => id), ['icon']);
   assert.deepEqual(createForecastSources({ bbcForecast: points }), [
-    { id: 'bbc', label: 'BBC Weather', color: '#ffe2a0', points }
+    {
+      id: 'bbc', label: 'BBC Weather', color: '#ffe2a0', points, includeInAverage: false,
+      includeInHistoricalComparison: true,
+      averageExclusionReason: 'BBCs prognosemetadata angiver ikke den underliggende model eller leverandør, så uafhængighed fra andre kilder kan ikke bekræftes.'
+    }
   ]);
+});
+
+test('viser BBC-prognosen, men tæller den ikke som en uafhængig gennemsnitsstemme', () => {
+  const time = '2026-12-19T14:00:00Z';
+  const sources = createForecastSources({
+    yrForecast: [{ time, temperature: 2 }],
+    iconForecast: [{ time, temperature: 4 }],
+    bbcForecast: [{ time, temperature: 100 }]
+  });
+  const [row] = combineForecasts(sources, Date.parse(time));
+  const contribution = forecastAverageContribution(sources, row, 'temperature');
+  const graph = makeForecastGraph([row], sources, 'temperature');
+
+  assert.equal(row.values.bbc.temperature, 100);
+  assert.equal(row.average.temperature, 3);
+  assert.equal(contribution.count, 2);
+  assert.equal(contribution.value, 3);
+  assert.equal(graph.lines.find((line) => line.id === 'bbc').points[0].value, 100);
+  assert.equal(sources.find((source) => source.id === 'bbc').includeInAverage, false);
+  assert.match(sources.find((source) => source.id === 'bbc').averageExclusionReason, /uafhængighed/);
+});
+
+test('BBC kan fortsat indgå som selvstændig kilde i historisk præcision', () => {
+  const start = Date.parse('2026-12-19T10:00:00Z');
+  const times = Array.from({ length: 4 }, (_, index) => new Date(start + index * 3_600_000).toISOString());
+  const forecastPoints = (temperature) => times.map((time) => ({
+    time, temperature, savedAt: new Date(Date.parse(time) - 3_600_000).toISOString()
+  }));
+  const sources = [
+    ...createForecastSources({
+      yrForecast: forecastPoints(3),
+      iconForecast: forecastPoints(4),
+      bbcForecast: forecastPoints(2)
+    }),
+    { id: 'dmi-observation', includeInAverage: false, points: times.map((time) => ({ time, temperature: 2 })) }
+  ];
+  const rows = combineForecasts(sources, start + 5 * 3_600_000, Infinity, start);
+  const comparison = compareHistoricalForecasts(rows, sources, 'temperature', start + 5 * 3_600_000);
+
+  assert.deepEqual(comparison.winners.map(({ source }) => source.id), ['bbc']);
 });
 
 test('grupperer samme leverandørs modelvarianter til ét gennemsnitsbidrag', () => {

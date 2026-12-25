@@ -33,7 +33,13 @@ export const forecastSourceStyles = {
   gem: { label: 'Canada GEM', color: '#ffa98f', averageGroup: 'canada' },
   jma: { label: 'JMA GSM', color: '#d3b9f5', averageGroup: 'jma' },
   cma: { label: 'CMA GRAPES Global', color: '#efb0da', averageGroup: 'cma' },
-  bbc: { label: 'BBC Weather', color: '#ffe2a0' }
+  bbc: {
+    label: 'BBC Weather',
+    color: '#ffe2a0',
+    includeInAverage: false,
+    includeInHistoricalComparison: true,
+    averageExclusionReason: 'BBCs prognosemetadata angiver ikke den underliggende model eller leverandør, så uafhængighed fra andre kilder kan ikke bekræftes.'
+  }
 };
 
 export function createForecastSources({
@@ -149,7 +155,8 @@ export function forecastAverageContribution(sources, row, metric) {
 }
 
 export function compareHistoricalForecasts(rows, sources, metric, now) {
-  const candidates = sources.filter((source) => source.includeInAverage !== false &&
+  const candidates = sources.filter((source) =>
+    (source.includeInAverage !== false || source.includeInHistoricalComparison === true) &&
     !(metric === 'precipitation' && ['yr', 'dmi'].includes(source.id)));
 
   for (const referenceId of ['dmi-observation', 'dmi-municipality', 'open-meteo-reanalysis']) {

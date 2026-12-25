@@ -73,6 +73,7 @@
   </div>
   <div class="body">
     <p>Vejret tidligere i dag og prognosen resten af i dag og i morgen, i lokal tid. Prognosen er et simpelt gennemsnit af de tilgængelige kilder, efter samme regler som sammenligningen nedenfor.</p>
+    {#if city.bbcId}<p class="note">BBC vises separat i sammenligningen, men indgår ikke i gennemsnittet. {forecastSourceStyles.bbc.averageExclusionReason}</p>{/if}
     {#if city.coverage?.dmi !== false}<p class="note">Tidligere vejr er DMI's beregnede kommuneværdier{climate?.municipality?.name ? ` for ${climate.municipality.name} Kommune` : ''}: temperatur og vind er timegennemsnit, og nedbøren gælder timen fra det viste tidspunkt. De er ikke punktmålinger og kan blive revideret. Prognosens nedbør gælder også den efterfølgende time.</p>{/if}
     {#if city.coverage?.dmi !== false}<p class="note">Gemt prognose er den seneste prognose pr. kilde, der var gemt før timen begyndte. Den beregnes med samme gennemsnitsregler som den aktuelle prognose. Tynde linjer viser de enkelte gemte kilder for temperatur og vind. Afvigelsen er prognose minus kommuneværdi; prognosens punktværdi og kommunens arealværdi er ikke direkte sammenlignelige.</p>{/if}
     <p class="note">Hvor kun én kilde har en værdi, vises den som enkeltkilde i stedet for et gennemsnit. Vindstød og nedbørsrisiko kommer kun fra MET Norway. Manglende værdier er ikke nul.</p>

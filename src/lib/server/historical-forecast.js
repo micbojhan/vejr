@@ -13,7 +13,8 @@ const sourceKeys = {
   'ecmwf-open-data': 'ecmwfOpenDataForecast',
   meteofrance: 'meteoFranceForecast', 'meteofrance-europe': 'meteoFranceEuropeForecast',
   'meteofrance-world': 'meteoFranceWorldForecast', chmi: 'chmiForecast',
-  gfs: 'gfsForecast', 'gefs-ensemble': 'gefsEnsembleForecast', gem: 'gemForecast', jma: 'jmaForecast', bbc: 'bbcForecast'
+  gfs: 'gfsForecast', 'gefs-ensemble': 'gefsEnsembleForecast', gem: 'gemForecast', jma: 'jmaForecast',
+  cma: 'cmaForecast', bbc: 'bbcForecast'
 };
 const metrics = ['temperature', 'precipitation', 'windSpeed'];
 

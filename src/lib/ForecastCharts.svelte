@@ -1,7 +1,7 @@
 <script>
   import { onMount } from 'svelte';
-  import { combineForecasts, compareHistoricalForecasts, forecastMetrics, makeAccuracyHighlights, makeForecastGraph } from './forecast-comparison.js';
-  import { buildForecastPeriods } from './forecast-periods.js';
+  import { combineForecasts, compareHistoricalForecasts, forecastMetrics, forecastSourceStyles, makeAccuracyHighlights, makeForecastGraph } from './forecast-comparison.js';
+  import { buildForecastPeriods, ensembleNoonTemperatureRanges } from './forecast-periods.js';
 
   let { city, sources: availableSources, graphHistory, graphHistoryError, graphHistoryLoading, actualHistory, actualHistoryError, actualHistoryLoading, longForecast, dailyForecasts = [], ensembleError, ensembleLoading, yrError, metError, metModelError, iconError, dmiError, dmiModelError, knmiError, ukmoError, ecmwfError, meteoFranceError, chmiError, europeanError, gfsError, gemError, jmaError, cmaError, globalError, bbcError, yrLoading, iconLoading, dmiLoading, dmiModelLoading, metModelLoading, europeanLoading, globalLoading, bbcLoading, historyErrors = [], onPeriodChange } = $props();
 
@@ -37,6 +37,7 @@
     points: source.points.filter((point) => Date.parse(point.time) >= now)
   })));
   let periods = $derived(buildForecastPeriods({ sources: futureSources, now, timeZone: city.timeZone }));
+  let ensembleRanges = $derived(ensembleNoonTemperatureRanges(periods.daily[21], city.timeZone));
   let buckets = $derived(selectedPeriod === 'threeDays' ? periods.threeDays
     : ['7', '14', '21'].includes(selectedPeriod) ? periods.daily[selectedPeriod] : null);
   const pastPeriodValues = Array.from({ length: 9 }, (_, index) => `past${10 - index}`);
@@ -168,6 +169,24 @@
     {/if}
     {#if selectedPeriod === '21'}
       <p class="note">NOAA GEFS er et gennemsnit af flere mulige modeludfald, ikke en sikker vejrudsigt. Især de sidste uger er meget usikre; Open-Meteo interpolerer modeldata til timer. Kurven viser ikke usikkerhedsspændet.</p>
+      {#if ensembleRanges.some((range) => range.mean !== null)}
+        <details>
+          <summary>NOAA GEFS: temperaturspredning kl. 12 lokal tid</summary>
+          <p class="note">Spændet er ensemblegennemsnittet plus/minus Open-Meteos temperaturspredning for netop kl. 12. Det er hverken dagens minimum og maksimum, et sandsynlighedsinterval eller en garanti. Manglende tidspunkter vises som –.</p>
+          <div class="table-scroll">
+            <table>
+              <thead><tr><th>Dato, lokal tid</th><th>Gennemsnit °C</th><th>Spænd °C</th></tr></thead>
+              <tbody>
+                {#each ensembleRanges as range (range.date)}
+                  <tr><td>{new Date(range.start).toLocaleDateString('da-DK', { timeZone: city.timeZone, dateStyle: 'medium' })}</td><td>{number(range.mean)}</td><td>{range.mean === null ? '–' : `${number(range.low)} til ${number(range.high)}`}</td></tr>
+                {/each}
+              </tbody>
+            </table>
+          </div>
+        </details>
+      {:else if !ensembleLoading}
+        <p class="notice" role="status">NOAA GEFS-temperaturspredning er ikke tilgængelig for de viste tidspunkter.</p>
+      {/if}
     {/if}
     {#if graphHistoryLoading}<p role="status">Henter gemt grafhistorik...</p>{/if}
     {#if graphHistoryError}<p class="notice" role="status">Gemt grafhistorik kunne ikke hentes: {graphHistoryError}</p>{/if}
@@ -212,7 +231,7 @@
         {#if city.id === 'hurghada'}
           <li>MeteoSwiss ICON-CH, KNMI HARMONIE, DMI HARMONIE, ItaliaMeteo, GeoSphere Austria og CHMI ALADIN er regionale modeller uden dækning ved Hurghada og hentes derfor ikke. DMI's separate byprognose er stadig tilgængelig.</li>
         {/if}
-        <li><strong>BBC Weather:</strong> Byprognosen hentes fra BBC's webtjeneste for Aarhus og Hurghada. Tjenesten er ikke et dokumenteret offentligt API og kan ændre sig.</li>
+        <li><strong>BBC Weather:</strong> Byprognosen hentes fra BBC's webtjeneste for Aarhus og Hurghada. Tjenesten er ikke et dokumenteret offentligt API og kan ændre sig. BBC vises separat, men indgår ikke i gennemsnittet: {forecastSourceStyles.bbc.averageExclusionReason}</li>
       </ul>
       <p><a href="https://vejr.tv2.dk/">TV 2</a> angiver også MET Norway som en kilde, men vi har ikke verificeret en selvstændig TV 2-prognose til sammenligning. Modellerne kan bruge fælles grunddata og er ikke nødvendigvis uafhængige.</p>
     </details>

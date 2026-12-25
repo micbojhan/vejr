@@ -231,3 +231,22 @@ export function buildForecastPeriods({ sources = [], now = Date.now(), timeZone 
     daily: { 7: daily.slice(0, 7), 14: daily.slice(0, 14), 21: daily }
   };
 }
+
+export function ensembleNoonTemperatureRanges(buckets, timeZone) {
+  const clock = new Intl.DateTimeFormat('en-GB', {
+    timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+  });
+  return buckets.map((bucket) => {
+    const points = (bucket.sources.find((source) => source.id === 'gefs-ensemble')?.points ?? [])
+      .filter((point) => Number.isFinite(instant(point.time)) && clock.format(instant(point.time)) === '12:00');
+    const point = points.length === 1 ? points[0] : null;
+    const available = Number.isFinite(point?.temperature) && Number.isFinite(point?.temperatureSpread) &&
+      point.temperatureSpread >= 0;
+    return {
+      date: bucket.date, start: bucket.start, time: point?.time ?? null,
+      mean: available ? point.temperature : null,
+      low: available ? point.temperature - point.temperatureSpread : null,
+      high: available ? point.temperature + point.temperatureSpread : null
+    };
+  });
+}

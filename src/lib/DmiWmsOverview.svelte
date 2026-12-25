@@ -1,6 +1,7 @@
 <script>
   import { onMount } from 'svelte';
   import { cities } from './cities.js';
+  import outlines from './dmi-map-outlines.json';
   import { dmiWmsLayers } from './dmi-wms-layers.js';
   import { DMI_ANIMATION_INTERVAL_MS, preloadSatelliteFrames, satellitePosition } from './satellite-player.js';
 
@@ -15,7 +16,6 @@
   let zoomIndex = $state(0);
   let background = $state('none');
   let osmError = $state(false);
-  let statesError = $state(false);
   let playing = $state(false);
   let autoplay = true;
   let loading = $state(true);
@@ -151,7 +151,7 @@
     <select id="dmi-wms-background" value={background} onchange={(event) => { background = event.currentTarget.value; }}>
       <option value="none">Ingen</option>
       <option value="osm">Kort og grænser</option>
-      <option value="states">Grænser</option>
+      <option value="states">Kyster og grænser</option>
     </select>
     <span>Zoom</span>
     <button aria-label="Zoom ud" disabled={zoomIndex === 0} onclick={() => zoomIndex--}>−</button>
@@ -167,7 +167,10 @@
         {/if}
         <img class={{ 'with-background': background === 'osm' && !osmError }} src={frame.url} alt={`DMI ${dmiWmsLayers.find((item) => item.id === layer)?.label}, ${displayTime(frame.time)}`} onerror={() => { stop(); imageError = true; }} />
         {#if background !== 'none'}
-          <img class="boundaries" src="/api/dmi-map-images/base-states/latest" alt="" onload={() => statesError = false} onerror={() => statesError = true} />
+          <svg class="boundaries" viewBox="0 0 512 512" aria-hidden="true">
+            <path class="halo" d={outlines.coastline + outlines.borders} />
+            <path class="outline" d={outlines.coastline + outlines.borders} />
+          </svg>
         {/if}
         {#each markers as marker (marker.id)}
           <div class={['marker', { selected: marker.id === city.id }]} style:left={`${marker.position.x}%`} style:top={`${marker.position.y}%`} style:transform={`translate(-50%, -50%) scale(${1 / zoomLevels[zoomIndex]})`} title={marker.name} aria-label={marker.name}>
@@ -195,8 +198,8 @@
   {#if error}<p class="notice" role="status">DMI-kortets tidslinje kunne ikke hentes: {error}.</p>{/if}
   {#if failed}<p class="notice" role="status">{failed} kortbillede(r) kunne ikke indlæses og er udeladt.</p>{/if}
   {#if background === 'osm' && osmError}<p class="notice" role="status">DMI's baggrundskort er endnu ikke tilgængeligt i det lokale arkiv.</p>{/if}
-  {#if background !== 'none' && statesError}<p class="notice" role="status">DMI's grænselag er endnu ikke tilgængeligt i det lokale arkiv.</p>{/if}
   {#if background === 'osm' && !osmError}<p class="note">Baggrundskort: DMI / <a href="https://www.openstreetmap.org/copyright">OpenStreetMap-bidragsydere</a>. Vejrlaget vises delvist gennemsigtigt.</p>{/if}
+  {#if background !== 'none'}<p class="note">Kyster og landegrænser: <a href="https://www.naturalearthdata.com/">Natural Earth</a> (1:10 mio.). Linjerne er vektorer; zoom giver ikke flere detaljer i DMI's 512 × 512 vejr- eller baggrundsbilleder.</p>{/if}
   <p class="note">DMI’s kortlag arkiveres i 24 timer. Alle gemte tidspunkter vises i tidsrækkefølge; prognosebilleder viser også modelkørslen. Manglende billeder indsamles gradvist i baggrunden. Kilde: <a href="https://www.dmi.dk/">DMI</a>.</p>
 </div>
 
@@ -207,10 +210,13 @@
   .viewport { width: min(100%, 512px); aspect-ratio: 1; overflow: hidden; background: #edf4f7; margin: .5rem auto; }
   .map { width: 100%; height: 100%; position: relative; isolation: isolate; }
   .map img { display: block; width: 100%; height: 100%; }
-  .map img.background, .map img.boundaries { position: absolute; inset: 0; pointer-events: none; }
+  .map img.background, .map svg.boundaries { position: absolute; inset: 0; pointer-events: none; }
   .map img.background { z-index: 0; }
-  .map img.with-background { position: relative; opacity: .75; }
-  .map img.boundaries { z-index: 1; mix-blend-mode: multiply; }
+  .map img.with-background { position: relative; opacity: .60; }
+  .map svg.boundaries { width: 100%; height: 100%; z-index: 1; fill: none; }
+  .boundaries path { vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke-linecap: round; }
+  .boundaries .halo { stroke: #fff; stroke-width: 3px; }
+  .boundaries .outline { stroke: #132d42; stroke-width: 1.2px; }
   .marker { position: absolute; z-index: 2; width: 11px; height: 11px; border: 2px solid white; border-radius: 50%; background: #dc2626; }
   .marker span { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); color: #fff; background: #15273d; padding: 1px 4px; border-radius: 3px; white-space: nowrap; font-size: .75rem; }
   .marker.selected { z-index: 3; }

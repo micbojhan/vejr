@@ -29,6 +29,7 @@ import { fetchIconForecast } from './icon.js';
 import { fetchEnsembleForecast } from './ensemble-forecast.js';
 import { fetchLongForecast } from './long-forecast.js';
 import { fetchHistoricalWeather } from './open-meteo-historical.js';
+import { fetchHurghadaObservations } from './hurghada-observations.js';
 import { fetchMetJson } from './met.js';
 import { fetchMetModel } from './met-model.js';
 import { rawWeatherHistory } from './raw-weather-history.js';
@@ -58,7 +59,7 @@ export function createWeatherCollector({
     collectDmiMapImage, collectDmiClimateMaps,
     collectDmiRadarFrame, collectDmiSatelliteFrames, collectDmiWmsFrames,
     fetchRadarTimeline,
-    fetchHistoricalWeather, fetchEnsembleForecast,
+    fetchHistoricalWeather, fetchHurghadaObservations, fetchEnsembleForecast,
     fetchMetForecast: (city) => fetchMetForecast(fetchMetJson, city, { includeAll: true })
   },
   save = recordHistory,
@@ -168,6 +169,16 @@ export function createWeatherCollector({
     if (failures.length) throw new Error(`Lagring mislykkedes: ${failures.join(', ')}`);
   }
 
+  async function collectHurghadaObservations(city) {
+    const result = await clients.fetchHurghadaObservations();
+    if (!Array.isArray(result?.points) || !result.points.length) throw new Error('NOAA GHCNh indeholder ingen observationer');
+    const failures = await save({ city: city.id, observations: [{
+      source: 'noaa-ghcnh-hegn', sourceRetrievedAt: result.retrievedAt,
+      observations: { station: 'EGI0000HEGN', points: result.points }
+    }] });
+    if (failures.length) throw new Error(`Lagring mislykkedes: ${failures.join(', ')}`);
+  }
+
   async function collectClimate(city) {
     const climate = await clients.getDmiClimate(city.id);
     if (climate.error) throw new Error(climate.error);
@@ -228,6 +239,7 @@ export function createWeatherCollector({
     ['jma', async (city) => saveForecast(city, 'jma', await clients.fetchJmaForecast(city))],
     ['cma', async (city) => saveForecast(city, 'cma', await clients.fetchCmaForecast(city))],
     ['historical-weather', collectHistoricalWeather, 6 * 60 * 60_000],
+    ['ghcnh-observations', collectHurghadaObservations, 12 * 60 * 60_000],
     ['bbc', async (city) => {
       const forecast = await clients.fetchBbcForecast(city);
       await saveForecast(city, 'bbc', forecast);
@@ -255,7 +267,7 @@ export function createWeatherCollector({
     if (name === 'chmi' && coverage.chmi === false) return false;
     if (['dwd-eu', 'dwd-d2', 'dwd-d2-ruc'].includes(name) && coverage.dwdRegional === false) return false;
     if (name === 'meteofrance-europe' && coverage.meteoFranceEurope === false) return false;
-    if (name === 'historical-weather' && city.id !== 'hurghada') return false;
+    if (['historical-weather', 'ghcnh-observations'].includes(name) && city.id !== 'hurghada') return false;
     if (name === 'bbc' && !city.bbcId) return false;
     return true;
   }

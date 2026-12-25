@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildForecastPeriods, DAY_PARTS } from '../src/lib/forecast-periods.js';
+import { buildForecastPeriods, DAY_PARTS, ensembleNoonTemperatureRanges } from '../src/lib/forecast-periods.js';
 import { cities } from '../src/lib/cities.js';
 
 const hour = 3_600_000;
@@ -150,6 +150,21 @@ test('city timezone governs dates and boundaries, not host or Danish timezone', 
   assert.equal(cairo.daily[7][0].start, '2026-12-19T22:00:00.000Z');
   assert.equal(copenhagen.daily[7][0].date, '2026-12-19');
   assert.equal(copenhagen.daily[7][0].start, '2026-12-18T23:00:00.000Z');
+});
+
+test('ensemble temperature ranges use the actual local noon, not daily averages or missing values', () => {
+  const points = [
+    at('2026-03-28T11:00:00Z', { temperature: 10, temperatureSpread: 2 }),
+    at('2026-03-28T12:00:00Z', { temperature: 30, temperatureSpread: 1 }),
+    at('2026-03-29T10:00:00Z', { temperature: 12, temperatureSpread: 3 }),
+    at('2026-03-30T10:00:00Z', { temperature: 9, temperatureSpread: null })
+  ];
+  const periods = buildForecastPeriods(options([{ id: 'gefs-ensemble', points }], '2026-03-28T00:00:00Z'));
+  const ranges = ensembleNoonTemperatureRanges(periods.daily[21], 'Europe/Copenhagen');
+  assert.deepEqual([ranges[0].mean, ranges[0].low, ranges[0].high], [10, 8, 12]);
+  assert.deepEqual([ranges[1].mean, ranges[1].low, ranges[1].high], [12, 9, 15]);
+  assert.equal(ranges[2].mean, null);
+  assert.equal(ranges[3].mean, null);
 });
 
 test('means are per source and metric; gaps and ambiguous duplicates do not create data', () => {

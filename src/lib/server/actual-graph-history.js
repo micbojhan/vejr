@@ -5,6 +5,7 @@ import { forecastTimestamp } from './forecast-timestamp.js';
 import { forecastHistory } from './forecast-history.js';
 import { rawWeatherHistory } from './raw-weather-history.js';
 import { isGraphHistoryHours } from '../graph-history-range.js';
+import { collectionStatus } from './collection-status.js';
 
 const HOUR = 3_600_000;
 const metrics = ['temperature', 'precipitation', 'windSpeed', 'humidity', 'pressure'];
@@ -255,8 +256,65 @@ async function readReanalysis(source, cityId, { now, start, hours, history, erro
   }
 }
 
+async function readHurghadaObservations(source, { now, start, hours, history, errors }) {
+  let records;
+  try {
+    records = await history.listObservations({ city: 'hurghada', source: source.id });
+  } catch {
+    errors.add(`${source.label}: historikdatabasen kunne ikke læses.`);
+    return;
+  }
+  records.sort((a, b) => forecastTimestamp(b.savedAt) - forecastTimestamp(a.savedAt));
+  const points = new Map();
+  const seen = new Set();
+  let latest = -Infinity;
+  for (const record of records) {
+    const saved = forecastTimestamp(record.savedAt);
+    const fetched = forecastTimestamp(record.sourceRetrievedAt);
+    if (record.type !== 'observations' || record.city !== 'hurghada' || record.source !== source.id ||
+        !Number.isFinite(saved) || saved > now || !Number.isFinite(fetched) || fetched > saved ||
+        record.observations?.station !== 'EGI0000HEGN' || !Array.isArray(record.observations.points)) {
+      errors.add(`${source.label}: ugyldig arkiveret observationspost.`);
+      continue;
+    }
+    for (const value of record.observations.points) {
+      const time = forecastTimestamp(value?.time);
+      if (!Number.isFinite(time) || time > fetched) {
+        errors.add(`${source.label}: ugyldigt observationstidspunkt.`);
+        continue;
+      }
+      if (seen.has(time)) continue;
+      seen.add(time);
+      const valid = ['temperature', 'windSpeed'].filter((metric) =>
+        validValue(metric, value[metric]) &&
+        (metric !== 'temperature' || (value[metric] >= -90 && value[metric] <= 65)) &&
+        (metric !== 'windSpeed' || value[metric] <= 150));
+      if (!valid.length) continue;
+      latest = Math.max(latest, time);
+      if (time < start || time > now) continue;
+      const point = points.get(time) ?? {
+        time: iso(time), ...Object.fromEntries(reanalysisMetrics.map((metric) => [metric, null])), metadata: {}, details: {}
+      };
+      for (const metric of valid) {
+        if (point[metric] !== null) continue;
+        point[metric] = value[metric];
+        point.metadata[metric] = { observed: iso(time), fetchedAt: record.sourceRetrievedAt,
+          stationId: 'HEGN', semantics: 'station-observation' };
+        point.details[metric] = `NOAA GHCNh, Hurghada lufthavn HEGN: ${iso(time)}`;
+      }
+      points.set(time, point);
+    }
+  }
+  source.points = [...points.values()].sort((a, b) => Date.parse(a.time) - Date.parse(b.time));
+  if (!source.points.length) errors.add(`${source.label}: ingen gemte målinger i de seneste ${hours} timer.`);
+  if (Number.isFinite(latest) && now - latest > 24 * HOUR) {
+    errors.add(`${source.label}: seneste gemte måling er ${iso(latest)}; kilden er forsinket.`);
+  }
+}
+
 export async function getActualGraphHistory(cityId, stationId, {
-  now = Date.now(), history = rawWeatherHistory, observationHistory = forecastHistory, hours = 12
+  now = Date.now(), history = rawWeatherHistory, observationHistory = forecastHistory,
+  status = collectionStatus, hours = 12
 } = {}) {
   if (!Object.hasOwn(cities, cityId) || !Number.isFinite(now) || !isGraphHistoryHours(hours)) throw new TypeError('Invalid actual history request');
   const city = cities[cityId];
@@ -273,6 +331,22 @@ export async function getActualGraphHistory(cityId, stationId, {
     };
     sources.push(source);
     await readReanalysis(source, cityId, { ...context, history: observationHistory });
+    if (cityId === 'hurghada') {
+      const stationSource = {
+        id: 'noaa-ghcnh-hegn', label: 'NOAA GHCNh: Hurghada lufthavn HEGN (forsinkede stationsmålinger)',
+        color: '#ffcf5c', includeInAverage: false, stationId: 'HEGN', points: []
+      };
+      sources.push(stationSource);
+      await readHurghadaObservations(stationSource, { ...context, history: observationHistory });
+      try {
+        const job = (await status.list()).find((entry) => entry.key === 'collector-hurghada-ghcnh-observations');
+        if (job?.lastSucceeded === 0 && Number.isFinite(job.lastAttempt) && job.lastAttempt <= now) {
+          errors.add(`${stationSource.label}: seneste indsamling mislykkedes ${iso(job.lastAttempt)}; arkiverede målinger er bevaret.`);
+        }
+      } catch {
+        errors.add(`${stationSource.label}: indsamlingsstatus kunne ikke læses.`);
+      }
+    }
     return { sources, errors: [...errors].sort() };
   }
   if (station) sources.push({

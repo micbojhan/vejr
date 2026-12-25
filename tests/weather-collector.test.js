@@ -54,6 +54,10 @@ function fixtures() {
       calls.push(['historical-weather', place.id]);
       return { points, retrievedAt: forecast.retrievedAt, model: 'ecmwf_ifs025' };
     },
+    fetchHurghadaObservations: async () => {
+      calls.push(['ghcnh-observations', 'hurghada']);
+      return { points, retrievedAt: forecast.retrievedAt };
+    },
     collectDmiMapImage: async () => {},
     collectDmiClimateMaps: async () => {},
     collectDmiRadarFrame: async () => { calls.push(['dmi-radar-frame']); },
@@ -93,12 +97,14 @@ function fixtures() {
       const data = await load({ setMinimumDelay: (value) => { minimumDelay = value; } });
       const result = { data };
       cached.set(key, result);
-      assert.equal(minimumDelay, key === 'collector-hurghada-historical-weather' || key.endsWith('-gefs-ensemble') ? 6 * 60 * 60_000 : 15 * 60_000);
+      assert.equal(minimumDelay, key === 'collector-hurghada-ghcnh-observations' ? 12 * 60 * 60_000 :
+        key === 'collector-hurghada-historical-weather' || key.endsWith('-gefs-ensemble') ? 6 * 60 * 60_000 : 15 * 60_000);
       return result;
     } catch (error) {
       const result = { error: error.message };
       cached.set(key, result);
-      assert.equal(minimumDelay, key === 'collector-hurghada-historical-weather' || key.endsWith('-gefs-ensemble') ? 6 * 60 * 60_000 : 15 * 60_000);
+      assert.equal(minimumDelay, key === 'collector-hurghada-ghcnh-observations' ? 12 * 60 * 60_000 :
+        key === 'collector-hurghada-historical-weather' || key.endsWith('-gefs-ensemble') ? 6 * 60 * 60_000 : 15 * 60_000);
       return result;
     }
   };
@@ -278,7 +284,7 @@ test('collects Hurghada DMI site data and global sources without regional DMI fe
   assert.deepEqual(fixture.calls.map(([name]) => name).sort(),
     ['met', 'yr', 'dmi', 'met-long', 'additional', 'additional-global', 'icon', 'ukmo', 'ecmwf',
       'ecmwf-open-data', 'dwd-global', 'dwd-aicon', 'meteofrance', 'meteofrance-world',
-      'gfs', 'gefs-ensemble', 'gem', 'jma', 'cma', 'historical-weather', 'bbc', 'bbc-maps'].sort());
+      'gfs', 'gefs-ensemble', 'gem', 'jma', 'cma', 'historical-weather', 'ghcnh-observations', 'bbc', 'bbc-maps'].sort());
   assert.deepEqual(fixture.calls[0], ['historical-weather', 'hurghada']);
   assert.deepEqual(additional, [['hurghada', { dmi: false, yr: true }]]);
   assert.deepEqual(globals, [{ dmi: false, yr: true }]);
@@ -297,6 +303,9 @@ test('collects Hurghada DMI site data and global sources without regional DMI fe
     source: 'open-meteo-reanalysis', sourceRetrievedAt: forecast.retrievedAt,
     observations: { model: 'ecmwf_ifs025', points }
   });
+  const station = fixture.saved.find((entry) => entry.observations?.[0]?.source === 'noaa-ghcnh-hegn');
+  assert.equal(station.city, 'hurghada');
+  assert.deepEqual(station.observations[0].observations, { station: 'EGI0000HEGN', points });
   assert.deepEqual(fixture.errors, []);
   fixture.options.places = [cities.aarhus, cities.hurghada];
   fixture.options.mapEnabled = false;
@@ -327,6 +336,30 @@ test('mixed Danish and Hurghada collection keeps Danish DMI feeds only for Danis
     assert.deepEqual(fixture.calls.filter(([job]) => job === name).map(([, id]) => id), ['aarhus']);
   }
   assert.deepEqual(fixture.errors, []);
+});
+
+test('GHCNh cooldown survives restart and a failed refresh does not replace archived observations', async (t) => {
+  const directory = await mkdtemp(path.resolve('.env.ghcnh-collector-test-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const fixture = fixtures();
+  fixture.options.places = [cities.hurghada];
+  let time = Date.parse('2026-12-20T12:30:00Z');
+  fixture.options.now = () => time;
+  fixture.options.cache = createDmiSiteCache({ directory, now: () => time });
+  await createWeatherCollector(fixture.options).runOnce();
+  assert.equal(fixture.calls.filter(([name]) => name === 'ghcnh-observations').length, 1);
+  const saved = fixture.saved.filter((entry) => entry.observations?.[0]?.source === 'noaa-ghcnh-hegn').length;
+  let attempts = 0;
+  fixture.clients.fetchHurghadaObservations = async () => { attempts++; throw new Error('test outage'); };
+  time += 60 * 60_000;
+  fixture.options.cache = createDmiSiteCache({ directory, now: () => time });
+  await createWeatherCollector(fixture.options).runOnce();
+  assert.equal(attempts, 0);
+  time += 11 * 60 * 60_000;
+  await createWeatherCollector(fixture.options).runOnce();
+  assert.equal(attempts, 1);
+  assert.equal(fixture.saved.filter((entry) => entry.observations?.[0]?.source === 'noaa-ghcnh-hegn').length, saved);
+  assert.ok(fixture.errors.some(([message]) => message.includes('test outage')));
 });
 
 test('collects each station once independently of cities and persists separate station keys', async () => {

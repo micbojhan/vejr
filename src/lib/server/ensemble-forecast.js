@@ -22,7 +22,18 @@ export function createEnsembleForecastClient({
         signal: AbortSignal.timeout(20_000)
       });
       if (!response.ok) throw new Error(`Open-Meteo ensemble svarede med HTTP ${response.status}`);
-      const points = parseOpenMeteoPoints(await response.json());
+      const data = await response.json();
+      const points = parseOpenMeteoPoints(data);
+      const spread = data.hourly.temperature_2m_spread;
+      if (!Array.isArray(spread) || spread.length !== points.length ||
+          spread.some((value) => value !== null && (!Number.isFinite(value) || value < 0))) {
+        throw new Error('Open-Meteo returnerede en ugyldig temperaturspredning');
+      }
+      if (data.hourly_units?.temperature_2m_spread !== '°C' &&
+          !(data.hourly_units?.temperature_2m_spread === 'undefined' && spread.every((value) => value === null))) {
+        throw new Error('Open-Meteo returnerede uventede enheder for temperaturspredning');
+      }
+      points.forEach((point, index) => { point.temperatureSpread = spread[index]; });
       if (!points.some((point) => Number.isFinite(point.temperature))) {
         throw new Error('NOAA GEFS ensemble har ingen temperaturprognose for stedet');
       }

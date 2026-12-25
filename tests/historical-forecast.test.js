@@ -10,7 +10,7 @@ const HOUR = 3_600_000;
 
 test('includes archived model forecasts before the target hour', async () => {
   const target = Date.parse('2026-01-02T01:00:00Z');
-  for (const source of ['ecmwf', 'meteofrance', 'chmi', 'gfs', 'gem', 'jma']) {
+  for (const source of ['ecmwf', 'meteofrance', 'chmi', 'gfs', 'gem', 'jma', 'cma']) {
     let query;
     const history = { listForecasts: async (args) => {
       query = args;
