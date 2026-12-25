@@ -349,6 +349,7 @@
       {:else}
         <p class="note" role="status">Der er endnu ikke arkiveret DMI-radarbilleder. Indsamlingen kan være stoppet eller have fejlet; se “Drift og dataindsamling”.</p>
       {/if}
+      {#if !dmiFrames.length}<p class="note">Billeddata hentet: ukendt.</p>{/if}
       <a href="https://www.dmi.dk/#radar">Åbn DMI’s interaktive radar</a>
     </article>
     <article>

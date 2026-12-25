@@ -156,6 +156,7 @@
       <p class="notice" role="status">Ingen prognosebilleder er tilgængelige for de næste 90 minutter; fremtidige forhold er ukendte.</p>
     {/if}
   {/if}
+  {#if supported && !selected}<p class="note">Billeddata hentet: ukendt.</p>{/if}
   <p class="note">DMI’s farver vises direkte; de omsættes ikke til nedbørsmængder her. Radardækning er ukendt for hvert enkelt billede, og fravær af farver eller billeder må ikke læses som tørvejr. Billedet er et landsdækkende DMI-radarudsnit, ikke et lokalt 10 km-kort. <a href="https://www.dmi.dk/#radar">Åbn DMI’s radarkort</a>.</p>
 </section>
 
