@@ -199,6 +199,7 @@
   {/if}
   {#if error}<p class="notice" role="status">Satellittidslinjen kunne ikke hentes: {error}.</p>{/if}
   {#if failed}<p class="notice" role="status">{failed} satellitbillede(r) kunne ikke indlæses og er udeladt af animationen.</p>{/if}
+  {#if !onTimelineChange && !frame}<p class="note">Billeddata hentet: ukendt.</p>{/if}
   <p class="note">Tidspunkterne er DMI’s observationstidspunkter. Zoom forstørrer det arkiverede billede; flere detaljer hentes ikke. Kilde: <a href="https://www.dmi.dk/satellitbilleder/">DMI</a>.</p>
 </div>
 

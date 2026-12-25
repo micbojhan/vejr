@@ -162,6 +162,7 @@
 {/if}
 {#if error}<p class="notice" role="status">DMI-billedet kunne ikke hentes fra det lokale arkiv: {error}.</p>{/if}
 {#if failed}<p class="notice" role="status">{failed} kortbillede(r) kunne ikke indlæses og er udeladt.</p>{/if}
+{#if !onTimelineChange && !frame}<p class="note">Datahentning: ukendt.</p>{/if}
 
 <style>
   .weather-image { display: block; width: 100%; max-height: 420px; object-fit: contain; background: #edf4f7; margin: .5rem 0; }

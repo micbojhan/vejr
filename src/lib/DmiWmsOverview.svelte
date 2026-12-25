@@ -228,6 +228,7 @@
   {#if background === 'osm' && osmError}<p class="notice" role="status">DMI's baggrundskort er endnu ikke tilgængeligt i det lokale arkiv.</p>{/if}
   {#if background === 'osm' && !osmError}<p class="note">Baggrundskort: DMI / <a href="https://www.openstreetmap.org/copyright">OpenStreetMap-bidragsydere</a>. Vejrlaget vises delvist gennemsigtigt.</p>{/if}
   {#if background !== 'none'}<p class="note">Kyster og landegrænser: <a href="https://www.naturalearthdata.com/">Natural Earth</a> (1:10 mio.). Linjerne er vektorer; zoom giver ikke flere detaljer i DMI's 512 × 512 vejr- eller baggrundsbilleder.</p>{/if}
+  {#if !onTimelineChange && !frame}<p class="note">Billeddata hentet: ukendt.</p>{/if}
   <p class="note">DMI’s kortlag arkiveres i 24 timer. Alle gemte tidspunkter vises i tidsrækkefølge; prognosebilleder viser også modelkørslen. Manglende billeder indsamles gradvist i baggrunden. Kilde: <a href="https://www.dmi.dk/">DMI</a>.</p>
 </div>
 
