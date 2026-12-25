@@ -18,7 +18,7 @@
 
   function updateTimeline(next) {
     timeline = next;
-    const time = next.times[next.index];
+    const time = 'displayedTime' in next ? next.displayedTime : next.times[next.index];
     if (Number.isFinite(time)) selectedTime = time;
   }
 
@@ -65,6 +65,11 @@
         <output for="weather-map-time" aria-live="polite">
           {timeline.source}: {displayTime(timeline.times[timeline.index])}
           {#if timeline.referenceTime}<small> · modelkørsel {displayTime(timeline.referenceTime)}</small>{/if}
+          {#if 'displayedTime' in timeline && !Number.isFinite(timeline.displayedTime)}
+            <small> · kortbilledet er ikke indlæst</small>
+          {:else if 'displayedTime' in timeline && timeline.displayedTime !== timeline.times[timeline.index]}
+            <small> · kortet viser {displayTime(timeline.displayedTime)}</small>
+          {/if}
         </output>
       {:else}
         <span role="status">Afventer tidslinje</span>
