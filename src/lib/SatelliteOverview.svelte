@@ -1,7 +1,7 @@
 <script>
   import { onMount } from 'svelte';
   import { cities } from './cities.js';
-  import { preloadSatelliteFrames, satellitePosition, validSatelliteFrames } from './satellite-player.js';
+  import { DMI_ANIMATION_INTERVAL_MS, preloadSatelliteFrames, satellitePosition, validSatelliteFrames } from './satellite-player.js';
 
   let { city } = $props();
   const layers = [
@@ -58,7 +58,7 @@
   function start() {
     if (autoplay && !playing && !loading && !imageError && frames.length > 1 && !document.hidden) {
       playing = true;
-      timer = setInterval(() => { index = (index + 1) % frames.length; }, 1500);
+      timer = setInterval(() => { index = (index + 1) % frames.length; }, DMI_ANIMATION_INTERVAL_MS);
     }
   }
 

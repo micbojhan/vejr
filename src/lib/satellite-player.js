@@ -1,5 +1,7 @@
 import proj4 from 'proj4';
 
+export const DMI_ANIMATION_INTERVAL_MS = 400;
+
 const projection = '+proj=laea +lat_0=90 +lon_0=10 +datum=WGS84 +units=m +no_defs';
 const bounds = { minX: -300000, minY: -4050000, maxX: 400000, maxY: -3350000 };
 
@@ -37,14 +39,24 @@ function loadImage(url, signal) {
       abort();
       return;
     }
-    image.onload = () => { cleanup(); resolve(image); };
+    image.onload = async () => {
+      try {
+        if (typeof image.decode === 'function') await image.decode();
+        if (signal.aborted) return;
+        cleanup();
+        resolve(image);
+      } catch (error) {
+        cleanup();
+        reject(error);
+      }
+    };
     image.onerror = () => { cleanup(); reject(new Error('Satellitbilledet kunne ikke hentes')); };
     signal.addEventListener('abort', abort, { once: true });
     image.src = url;
   });
 }
 
-export async function preloadSatelliteFrames(frames, { signal, onProgress = () => {}, onFrame = () => {}, load = loadImage }) {
+export async function preloadSatelliteFrames(frames, { signal, onProgress = () => {}, onFrame = () => {}, load = loadImage, previousImages = new Map() }) {
   const results = new Array(frames.length);
   let next = frames.length - 1;
   let completed = 0;
@@ -52,7 +64,8 @@ export async function preloadSatelliteFrames(frames, { signal, onProgress = () =
     while (next >= 0 && !signal.aborted) {
       const index = next--;
       try {
-        results[index] = { frame: frames[index], image: await load(frames[index].url, signal) };
+        const image = previousImages.get(frames[index].url) ?? await load(frames[index].url, signal);
+        results[index] = { frame: frames[index], image };
       } catch (error) {
         if (signal.aborted) throw error;
         results[index] = { frame: frames[index], error };

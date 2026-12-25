@@ -106,6 +106,69 @@ test('a late successful load does not publish an image after abort', async () =>
   assert.deepEqual(visible, []);
 });
 
+test('preloading reuses previous images and loads only new frames', async () => {
+  const image = { cached: true };
+  const requested = [];
+  const result = await preloadSatelliteFrames(frames.slice(0, 2), {
+    signal: new AbortController().signal,
+    previousImages: new Map([[frames[0].url, image]]),
+    load: async (url) => {
+      requested.push(url);
+      return { url };
+    }
+  });
+  assert.deepEqual(requested, [frames[1].url]);
+  assert.equal(result.loaded[0].image, image);
+});
+
+test('images are decoded before publication, and abort interrupts decoding', async (t) => {
+  const previousImage = globalThis.Image;
+  t.after(() => {
+    if (previousImage === undefined) delete globalThis.Image;
+    else globalThis.Image = previousImage;
+  });
+  let release;
+  let decoding;
+  const decodeStarted = new Promise((resolve) => { decoding = resolve; });
+  globalThis.Image = class {
+    set src(value) {
+      if (value) queueMicrotask(() => this.onload?.());
+    }
+    decode() {
+      decoding();
+      return new Promise((resolve) => { release = resolve; });
+    }
+  };
+  const controller = new AbortController();
+  const visible = [];
+  const preload = preloadSatelliteFrames([frames[0]], {
+    signal: controller.signal,
+    onFrame: (item) => visible.push(item)
+  });
+  await decodeStarted;
+  assert.deepEqual(visible, []);
+  controller.abort();
+  await assert.rejects(preload, { name: 'AbortError' });
+  release();
+  await Promise.resolve();
+  assert.deepEqual(visible, []);
+});
+
+test('decode failures are reported as failed frames', async (t) => {
+  const previousImage = globalThis.Image;
+  t.after(() => {
+    if (previousImage === undefined) delete globalThis.Image;
+    else globalThis.Image = previousImage;
+  });
+  globalThis.Image = class {
+    set src(value) { if (value) queueMicrotask(() => this.onload?.()); }
+    decode() { return Promise.reject(new Error('bad image')); }
+  };
+  const result = await preloadSatelliteFrames([frames[0]], { signal: new AbortController().signal });
+  assert.equal(result.failed, 1);
+  assert.deepEqual(result.loaded, []);
+});
+
 test('city markers are within the projected Denmark image and follow geographic position', () => {
   const aarhus = satellitePosition(cities.aarhus);
   const silkeborg = satellitePosition(cities.silkeborg);

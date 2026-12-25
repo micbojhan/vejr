@@ -19,7 +19,7 @@
 
 <script>
   import { onMount } from 'svelte';
-  import { preloadSatelliteFrames } from './satellite-player.js';
+  import { DMI_ANIMATION_INTERVAL_MS, preloadSatelliteFrames } from './satellite-player.js';
   import 'leaflet/dist/leaflet.css';
 
   let { city } = $props();
@@ -45,6 +45,7 @@
   let dmiController;
   let dmiFailed = $state(0);
   let dmiFramesLoading = $state(false);
+  let dmiRefreshing = $state(false);
   let dmiAnimationTimer;
   let metError = $state(false);
   let animationTimer;
@@ -109,19 +110,20 @@
   }
 
   function startDmiAnimation() {
-    if (!dmiAutoplay || dmiPlaying || dmiFramesLoading || dmiFrameImageError ||
+    if (!dmiAutoplay || dmiPlaying || (dmiFramesLoading && !dmiRefreshing) || dmiFrameImageError ||
         dmiFrames.length < 2 || document.hidden) return;
     dmiPlaying = true;
     dmiAnimationTimer = setInterval(() => {
       dmiFrameIndex = (dmiFrameIndex + 1) % dmiFrames.length;
       dmiFrameImageError = false;
-    }, 1500);
+    }, DMI_ANIMATION_INTERVAL_MS);
   }
 
   async function loadDmiFrames() {
     if (dmiFramesLoading || document.hidden) return;
     dmiFramesLoading = true;
-    stopDmiAnimation();
+    dmiRefreshing = dmiFrames.length > 0;
+    if (!dmiRefreshing) stopDmiAnimation();
     const request = new AbortController();
     dmiController = request;
     const previousUrl = dmiFrames[dmiFrameIndex]?.url;
@@ -133,21 +135,25 @@
       if (destroyed || document.hidden) return;
       const loaded = await preloadSatelliteFrames(result.frames, {
         signal: request.signal,
+        previousImages: new Map(dmiFrames.map((frame, frameIndex) => [frame.url, dmiImages[frameIndex]])),
         onFrame: ({ frame, image }) => {
           if (destroyed || request.signal.aborted) return;
           if (previousUrl) return;
-          dmiImages.push(image);
+          const imagesByUrl = new Map(dmiFrames.map((item, frameIndex) => [item.url, dmiImages[frameIndex]]));
+          imagesByUrl.set(frame.url, image);
           dmiFrames = [...dmiFrames.filter((item) => item.url !== frame.url), frame]
             .sort((a, b) => a.time - b.time);
+          dmiImages = dmiFrames.map((item) => imagesByUrl.get(item.url));
           dmiFrameIndex = dmiFrames.length - 1;
         }
       });
       if (destroyed || request.signal.aborted) return;
+      const currentUrl = dmiFrames[dmiFrameIndex]?.url;
       dmiImages = loaded.loaded.map((item) => item.image);
       dmiFrames = loaded.loaded.map((item) => item.frame);
       dmiFailed = loaded.failed;
       const lastObservation = dmiFrames.findLastIndex((frame) => frame.kind === 'observation');
-      const previousIndex = dmiFrames.findIndex((frame) => frame.url === previousUrl);
+      const previousIndex = previousUrl ? dmiFrames.findIndex((frame) => frame.url === currentUrl) : -1;
       dmiFrameIndex = previousIndex >= 0 ? previousIndex :
         lastObservation >= 0 ? lastObservation : Math.max(0, dmiFrames.length - 1);
       dmiFrameImageError = false;
@@ -161,6 +167,7 @@
       }
     } finally {
       dmiFramesLoading = false;
+      dmiRefreshing = false;
       dmiController = undefined;
       if (!destroyed) startDmiAnimation();
     }
@@ -293,9 +300,9 @@
       {:else if dmiFrames.length}
         <img src={dmiFrames[dmiFrameIndex].url} alt={`DMI-radar: ${dmiFrameLabel(dmiFrames[dmiFrameIndex])}`} onerror={() => { stopDmiAnimation(); dmiFrameImageError = true; }} />
         <div class="dmi-controls">
-          <button onclick={toggleDmiAnimation} disabled={dmiFramesLoading || dmiFrameImageError || dmiFrames.length < 2}>{dmiPlaying ? 'Pause' : 'Afspil'}</button>
+          <button onclick={toggleDmiAnimation} disabled={(dmiFramesLoading && !dmiRefreshing) || dmiFrameImageError || dmiFrames.length < 2}>{dmiPlaying ? 'Pause' : 'Afspil'}</button>
           <label for="dmi-radar-time">Tidspunkt</label>
-          <input id="dmi-radar-time" type="range" min="0" max={dmiFrames.length - 1} step="1" value={dmiFrameIndex} aria-valuetext={dmiFrameLabel(dmiFrames[dmiFrameIndex])} disabled={dmiFramesLoading || dmiFrames.length < 2} oninput={(event) => { dmiAutoplay = false; stopDmiAnimation(); dmiFrameIndex = Number(event.currentTarget.value); dmiFrameImageError = false; }} />
+          <input id="dmi-radar-time" type="range" min="0" max={dmiFrames.length - 1} step="1" value={dmiFrameIndex} aria-valuetext={dmiFrameLabel(dmiFrames[dmiFrameIndex])} disabled={(dmiFramesLoading && !dmiRefreshing) || dmiFrames.length < 2} oninput={(event) => { dmiAutoplay = false; stopDmiAnimation(); dmiFrameIndex = Number(event.currentTarget.value); dmiFrameImageError = false; }} />
           <output for="dmi-radar-time" aria-live="polite">{dmiFrameLabel(dmiFrames[dmiFrameIndex])}</output>
         </div>
         {#if dmiFrames[dmiFrameIndex].kind === 'forecast'}

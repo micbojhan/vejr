@@ -1,6 +1,6 @@
 <script>
   import { onMount } from 'svelte';
-  import { preloadSatelliteFrames } from './satellite-player.js';
+  import { DMI_ANIMATION_INTERVAL_MS, preloadSatelliteFrames } from './satellite-player.js';
 
   let { type, alt } = $props();
   let frames = $state([]);
@@ -47,7 +47,7 @@
     animationTimer = setInterval(() => {
       index = (index + 1) % frames.length;
       frameError = false;
-    }, 1500);
+    }, DMI_ANIMATION_INTERVAL_MS);
   }
 
   async function loadFrames() {

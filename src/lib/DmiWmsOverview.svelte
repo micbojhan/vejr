@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { cities } from './cities.js';
   import { dmiWmsLayers } from './dmi-wms-layers.js';
-  import { preloadSatelliteFrames, satellitePosition } from './satellite-player.js';
+  import { DMI_ANIMATION_INTERVAL_MS, preloadSatelliteFrames, satellitePosition } from './satellite-player.js';
 
   let { city } = $props();
   const markers = Object.values(cities).filter((item) => item.coverage?.dmi !== false)
@@ -54,7 +54,7 @@
   function start() {
     if (autoplay && !playing && !loading && !imageError && frames.length > 1 && !document.hidden) {
       playing = true;
-      timer = setInterval(() => { index = (index + 1) % frames.length; }, 1500);
+      timer = setInterval(() => { index = (index + 1) % frames.length; }, DMI_ANIMATION_INTERVAL_MS);
     }
   }
 
