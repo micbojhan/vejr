@@ -31,6 +31,8 @@ test('the background includes independent projected coastlines and attribution',
   assert.match(body, /class="boundaries\b/);
   assert.match(body, /Natural Earth/);
   assert.match(body, /OpenStreetMap-bidragsydere/);
+  assert.match(body, /Opdater dette kort/);
+  assert.match(body, /Billeddata hentet: ukendt/);
   assert.doesNotMatch(body, /DMI's baggrundskort er endnu ikke tilgængeligt/);
 });
 
@@ -63,5 +65,7 @@ test('shared timeline keeps the DMI layer controls and map visible', () => {
   assert.match(body, /id="dmi-wms-layer"/);
   assert.match(body, /id="dmi-wms-background"/);
   assert.match(body, /DMI-kort med Aarhus markeret/);
+  assert.doesNotMatch(body, /Opdater dette kort/);
+  assert.doesNotMatch(body, /Billeddata hentet:/);
   assert.doesNotMatch(body, /id="dmi-wms-time"/);
 });

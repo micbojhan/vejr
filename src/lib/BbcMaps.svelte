@@ -19,6 +19,7 @@
   let indexArchiveOnly = $state(false);
   let omittedProducts = $state([]);
   let observationsError = $state(null);
+  let observationsLoading = $state(false);
   let observationsStale = $state(false);
   let observationsArchiveOnly = $state(false);
   let observationsFetchedAt = $state(null);
@@ -44,6 +45,7 @@
     omittedProducts.length && `BBC-kort: Ugyldige eller ukendte produkter er udeladt: ${omittedProducts.join(', ')}.`
   ]);
   let indexTimer;
+  let observationTimer;
 
   const selectedProduct = $derived(products.find((product) => product.id === selectedProductId));
   const selectedFrame = $derived(selectedProduct?.timeseries[frameIndex]);
@@ -53,7 +55,8 @@
       index: frameIndex, playing, loading: loading || loadingTiles,
       source: `BBC · ${selectedProduct ? productLabel(selectedProduct) : 'vejrkort'}`,
       displayedTime: displayedTimestamp ? Date.parse(displayedTimestamp) : null,
-      select: selectTimelineIndex, toggle: togglePlayback
+      dataRetrievedAt: null, select: selectTimelineIndex, toggle: togglePlayback,
+      refresh: loadIndex
     });
   });
 
@@ -188,11 +191,13 @@
       observationsStale = false;
       observationsArchiveOnly = false;
       observationsFetchedAt = null;
+      observationsLoading = false;
       return;
     }
     observationController?.abort();
     const request = new AbortController();
     observationController = request;
+    observationsLoading = true;
     try {
       const query = new URLSearchParams({ locations: ids.join(',') });
       const response = await fetch(`/api/bbc-maps/observations?${query}`, { signal: request.signal });
@@ -224,12 +229,11 @@
       observationsFetchedAt = Number.isFinite(Date.parse(result.fetchedAt)) ? result.fetchedAt : null;
     } catch (cause) {
       if (!request.signal.aborted && !destroyed) {
-        observationLayer?.clearLayers();
-        observationsStale = false;
-        observationsArchiveOnly = false;
-        observationsFetchedAt = null;
         observationsError = cause instanceof Error ? cause.message : 'Observationerne kunne ikke hentes.';
       }
+    } finally {
+      if (observationController === request) observationController = undefined;
+      if (!request.signal.aborted) observationsLoading = false;
     }
   }
 
@@ -238,6 +242,7 @@
     indexController?.abort();
     const request = new AbortController();
     indexController = request;
+    loading = true;
     try {
       const response = await fetch('/api/bbc-maps', { signal: request.signal });
       const result = await response.json();
@@ -272,7 +277,6 @@
         if (frames.length < 2) stop();
         updateWeatherLayer();
       }
-      await loadObservations();
     } catch (cause) {
       if (!request.signal.aborted && !destroyed) {
         error = cause instanceof Error ? cause.message : 'BBC-kortdata kunne ikke hentes.';
@@ -305,7 +309,9 @@
       observationLayer = leaflet.layerGroup().addTo(map);
       map.setView([54.5, -3.5], 5);
       void loadIndex();
+      void loadObservations();
       indexTimer = setInterval(loadIndex, 5 * 60 * 1000);
+      observationTimer = setInterval(loadObservations, 5 * 60 * 1000);
     }).catch((cause) => {
       if (!destroyed) {
         loading = false;
@@ -326,6 +332,7 @@
       stop();
       document.removeEventListener('visibilitychange', onVisibilityChange);
       clearInterval(indexTimer);
+      clearInterval(observationTimer);
       map?.remove();
     };
   });
@@ -334,6 +341,8 @@
 <section class="bbc-maps" aria-label="BBC-vejrkort">
   <h3>BBC-vejrkort</h3>
   <div class="controls">
+    <button onclick={loadIndex} disabled={loading}>Opdater kortindeks</button>
+    <button onclick={loadObservations} disabled={observationsLoading}>Opdater observationer</button>
     <label>
       Kort
       <select value={selectedProductId} onchange={(event) => selectProduct(event.currentTarget.value)} disabled={!products.length}>
@@ -364,10 +373,14 @@
   <div class="map" bind:this={mapElement} role="application" aria-label="Interaktivt BBC-vejrkort"></div>
   <p class="attribution">Kortfliser og kortdata fra BBC. Dækning og tidspunkter varierer mellem produkterne.</p>
   {#if fetchedAt}<p class="note">Kortindeks hentet {displayTime(fetchedAt)}{indexArchiveOnly ? ' · fra arkiv' : ''}.</p>{/if}
+  {#if !onTimelineChange}<p class="note">Vejrkortets datahentning: ukendt.</p>{/if}
   {#if indexStale}<p class="notice" role="status">Et ældre kortindeks fra arkivet anvendes; det kan være forældet.</p>{/if}
   {#if omittedProducts.length}<p class="notice" role="status">Ugyldige eller ukendte kortprodukter er udeladt: {omittedProducts.join(', ')}.</p>{/if}
   {#if observationsStale}<p class="notice" role="status">Ældre observationer fra arkivet anvendes{observationsFetchedAt ? ` (hentet ${displayTime(observationsFetchedAt)})` : ''}; de kan være forældede.</p>
   {:else if observationsArchiveOnly && observationsFetchedAt}<p class="note">Observationer fra arkiv, hentet {displayTime(observationsFetchedAt)}.</p>{/if}
+  {#if observationsFetchedAt}<p class="note">BBC-observationer hentet {displayTime(observationsFetchedAt)}.</p>
+  {:else}<p class="note">BBC-observationernes datahentning: ukendt.</p>{/if}
+  {#if observationsLoading}<p class="note" role="status">Opdaterer BBC-observationer …</p>{/if}
   {#if loading}<p class="note" role="status">Henter BBC-kortdata …</p>{/if}
   {#if error}<p class="notice" role="status">BBC-kortet er ikke tilgængeligt: {error}</p>{/if}
   {#if tileError}<p class="notice" role="status">Nogle kortfliser er ikke tilgængelige i arkivet eller hos BBC.</p>{/if}

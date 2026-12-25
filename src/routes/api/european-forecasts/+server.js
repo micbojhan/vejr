@@ -8,7 +8,7 @@ import {
 } from '../../../lib/server/european-forecasts.js';
 import { historyWarning, recordHistory } from '../../../lib/server/history-recording.js';
 
-const sources = [
+const availableSources = [
   { key: 'knmi', id: 'knmi', label: 'KNMI HARMONIE', fetch: fetchKnmiForecast, coverage: 'knmi' },
   { key: 'ukmo', id: 'ukmo', label: 'Met Office', fetch: fetchUkmoForecast, coverage: 'ukmo' },
   { key: 'ecmwf', id: 'ecmwf', label: 'ECMWF IFS HRES', fetch: fetchEcmwfForecast },
@@ -27,6 +27,12 @@ const sources = [
 export async function GET({ url }) {
   const city = getCity(url.searchParams);
   if (!city) return json({ error: 'Ukendt by.' }, { status: 400, headers: { 'Cache-Control': 'no-store' } });
+  const requested = url.searchParams.getAll('source');
+  if (requested.length > 1 || (requested.length && !availableSources.some((source) => source.id === requested[0]))) {
+    return json({ error: 'Ukendt model.' }, { status: 400, headers: { 'Cache-Control': 'no-store' } });
+  }
+  const sources = requested.length
+    ? availableSources.filter((source) => source.id === requested[0]) : availableSources;
 
   const results = new Map();
   for (let index = 0; index < sources.length; index += 4) {

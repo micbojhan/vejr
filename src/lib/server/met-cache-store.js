@@ -205,7 +205,7 @@ export function createMetCacheStore({
 
       const startedAt = now();
       const savedPrevious = previous
-        ? { payload: previous.payload, lastModified: previous.lastModified }
+        ? { payload: previous.payload, lastModified: previous.lastModified, retrievedAt: previous.retrievedAt }
         : undefined;
       write({ version: 1, url, state: 'in-progress', startedAt, previous: savedPrevious });
 

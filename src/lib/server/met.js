@@ -8,7 +8,7 @@ const minimumCacheTime = 30 * 60 * 1000;
 export function createMetClient(fetchImpl = fetch, now = () => Date.now(), { directory = path.resolve('.env.met-cache') } = {}) {
   const getCached = createMetCacheStore({ directory, now, failureCooldown: minimumCacheTime });
 
-  return async function fetchMetJson(url) {
+  async function withMetadata(url) {
     const archiveOnly = isWeatherArchiveOnly();
     const load = async (previous, { observeResponse = () => {} } = {}) => {
       const headers = {
@@ -34,19 +34,34 @@ export function createMetClient(fetchImpl = fetch, now = () => Date.now(), { dir
 
       const data = response.status === 304 ? previous?.payload : await response.json();
       const expires = Date.parse(response.headers.get('Expires') ?? '');
+      const sourceTime = response.headers.get('x-weather-source-fetched-at');
       return {
         payload: data,
         expiresAt: Math.max(now() + minimumCacheTime, Number.isNaN(expires) ? 0 : expires),
+        retrievedAt: response.status === 304 ? previous?.retrievedAt ?? null
+          : sourceTime && Number.isFinite(Date.parse(sourceTime)) ? sourceTime
+            : archiveOnly ? null : new Date(now()).toISOString(),
         lastModified: response.status === 304
           ? response.headers.get('Last-Modified') ?? previous.lastModified
           : response.headers.get('Last-Modified')
       };
     };
 
-    if (archiveOnly) return (await load()).payload;
-    return (await getCached(url.toString(), load)).payload;
-  };
+    const result = archiveOnly ? await load() : await getCached(url.toString(), load);
+    return {
+      data: result.payload,
+      retrievedAt: typeof result.retrievedAt === 'string' && Number.isFinite(Date.parse(result.retrievedAt))
+        ? result.retrievedAt : null
+    };
+  }
+
+  async function fetchMetJson(url) {
+    return (await withMetadata(url)).data;
+  }
+  fetchMetJson.withMetadata = withMetadata;
+  return fetchMetJson;
 }
 
 export const fetchMetJson = createMetClient(fetchArchivedWeather);
+export const fetchMetJsonWithMetadata = fetchMetJson.withMetadata;
 

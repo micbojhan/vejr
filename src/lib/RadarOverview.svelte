@@ -68,7 +68,8 @@
     onTimelineChange?.({
       times: (timeline?.frames ?? []).map((frame) => frame.time * 1000),
       index, playing, loading: !timeline || radarTileError,
-      source: 'RainViewer · radarobservation', select: selectTimelineIndex, toggle: toggleAnimation
+      source: 'RainViewer · radarobservation', dataRetrievedAt: null,
+      select: selectTimelineIndex, toggle: toggleAnimation, refresh: loadTimeline
     });
   });
 
@@ -173,6 +174,7 @@
         }
       });
       if (destroyed || request.signal.aborted) return;
+      if (dmiFrames.length && !loaded.loaded.length) throw new Error('Ingen DMI-radarbilleder kunne opdateres');
       const currentUrl = dmiFrames[dmiFrameIndex]?.url;
       dmiImages = loaded.loaded.map((item) => item.image);
       dmiFrames = loaded.loaded.map((item) => item.frame);
@@ -187,7 +189,6 @@
     } catch (cause) {
       if (!destroyed && !request.signal.aborted) {
         stopDmiAnimation();
-        dmiFrames = [];
         dmiFramesError = cause instanceof Error ? cause.message : 'Ukendt fejl ved DMI’s radarkort.';
       }
     } finally {
@@ -217,8 +218,6 @@
     } catch (cause) {
       if (!destroyed) {
         stop();
-        timeline = null;
-        if (radarLayer && map?.hasLayer(radarLayer)) map.removeLayer(radarLayer);
         error = cause instanceof Error ? cause.message : 'Ukendt fejl ved radarkortet.';
       }
     } finally {
@@ -303,7 +302,9 @@
   <p>Se nedbøren bevæge sig mod Danmark på et samlet europæisk radarkort. Kortet viser <strong>tidligere observationer</strong>, ikke en prognose.</p>
   <p class="note">RainViewer samler radarer fra flere lande og angiver blandt andre DMI, Meteorologisk institutt og tyske DWD som kilder. Dækningen kan variere; mørke områder angiver manglende radardækning. Kortets tidspunkt er billedets genereringstid, ikke nødvendigvis måletiden for alle radarer.</p>
   <div class="radar-map" bind:this={mapElement} role="region" aria-label={`Europæisk radarkort med ${city.name} markeret`}></div>
+  {#if !onTimelineChange}<p class="note">RainViewer-datahentning: ukendt.</p>{/if}
   {#if !onTimelineChange}<div class="controls">
+    <button onclick={loadTimeline} disabled={pending}>Opdater RainViewer-radar</button>
     <button onclick={toggleAnimation} disabled={!timeline}>{playing ? 'Pause' : 'Afspil'}</button>
     <label for="radar-time">Tidspunkt</label>
     <input id="radar-time" type="range" min="0" max={Math.max(0, (timeline?.frames.length ?? 1) - 1)} step="1" value={index} disabled={!timeline} oninput={(event) => selectTimelineIndex(Number(event.currentTarget.value))} />
@@ -323,9 +324,8 @@
     <article>
       <h4>DMI – dansk radar</h4>
       <p class="note">Tidslinjen viser observationer og eventuelle fremskrivninger. Fremskrivning er en prognose, ikke en måling.</p>
-      {#if dmiFramesError}
-        <p class="notice" role="status">DMI’s radartidslinje kunne ikke hentes.</p>
-      {:else if dmiFrames.length}
+      <button onclick={loadDmiFrames} disabled={dmiFramesLoading}>Opdater DMI-radardata</button>
+      {#if dmiFrames.length}
         <img src={dmiFrames[dmiFrameIndex].url} alt={`DMI-radar: ${dmiFrameLabel(dmiFrames[dmiFrameIndex])}`} onerror={() => { stopDmiAnimation(); dmiFrameImageError = true; }} />
         <div class="dmi-controls">
           <button onclick={toggleDmiAnimation} disabled={(dmiFramesLoading && !dmiRefreshing) || dmiFrameImageError || dmiFrames.length < 2}>{dmiPlaying ? 'Pause' : 'Afspil'}</button>
@@ -336,8 +336,14 @@
         {#if dmiFrames[dmiFrameIndex].kind === 'forecast'}
           <p class="note">Prognosens referencetid: {displayDmiFrameTime(dmiFrames[dmiFrameIndex].referenceTime)}.</p>
         {/if}
+        <p class="note">Billeddata hentet: {dmiFrames[dmiFrameIndex].capturedAt
+          ? displayDmiFrameTime(Date.parse(dmiFrames[dmiFrameIndex].capturedAt))
+          : 'ukendt'}</p>
         {#if dmiFrameImageError}<p class="notice" role="status">DMI-radarbilledet kunne ikke vises.</p>{/if}
         {#if dmiFailed}<p class="notice" role="status">{dmiFailed} radarbillede(r) kunne ikke indlæses og er udeladt.</p>{/if}
+        {#if dmiFramesError}<p class="notice" role="status">DMI-radartidslinjen kunne ikke opdateres; tidligere billeder vises stadig.</p>{/if}
+      {:else if dmiFramesError}
+        <p class="notice" role="status">DMI’s radartidslinje kunne ikke hentes.</p>
       {:else if dmiFramesLoading}
         <p class="note" role="status">Henter DMI-radarbilleder …</p>
       {:else}

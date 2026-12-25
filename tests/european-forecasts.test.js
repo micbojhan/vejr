@@ -5,7 +5,9 @@ import path from 'node:path';
 import { cities } from '../src/lib/cities.js';
 import { createDmiSiteCache } from '../src/lib/server/dmi-site-cache.js';
 import { createEuropeanForecasts } from '../src/lib/server/european-forecasts.js';
+import { rawWeatherHistory } from '../src/lib/server/raw-weather-history.js';
 import { GET } from '../src/routes/api/european-forecasts/+server.js';
+import { GET as getGlobalForecasts } from '../src/routes/api/global-forecasts/+server.js';
 
 const units = { time: 'unixtime', temperature_2m: '°C', apparent_temperature: '°C', precipitation: 'mm', wind_speed_10m: 'm/s', cloud_cover: '%', relative_humidity_2m: '%', pressure_msl: 'hPa' };
 const hourly = {
@@ -225,5 +227,44 @@ test('afviser ukendte og gentagne byer uden upstream-kald', async () => {
     const response = await GET({ url: new URL(`http://localhost/${search}`) });
     assert.equal(response.status, 400);
     assert.equal(response.headers.get('cache-control'), 'no-store');
+  }
+});
+
+test('en enkelt model kan genindlæses uden forespørgsler til de øvrige modeller', async (t) => {
+  const originalEnv = process.env.NODE_ENV;
+  t.after(() => {
+    if (originalEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = originalEnv;
+  });
+  process.env.NODE_ENV = 'development';
+  const resources = [];
+  t.mock.method(rawWeatherHistory, 'latest', async ({ resource }) => {
+    resources.push(resource);
+    return {
+      fetchedAt: '2026-12-19T12:00:00Z',
+      payloadJson: JSON.stringify({ hourly_units: units, hourly })
+    };
+  });
+  const european = await GET({ url: new URL('http://localhost/?city=aarhus&source=ecmwf-open-data') });
+  const europeanData = await european.json();
+  assert.equal(european.status, 200);
+  assert.ok(europeanData.ecmwfOpenData.data);
+  assert.equal(europeanData.knmi, undefined);
+  assert.deepEqual(resources, ['forecast-ecmwf_ifs025']);
+  resources.length = 0;
+  const global = await getGlobalForecasts({ url: new URL('http://localhost/?city=aarhus&source=gem') });
+  const globalData = await global.json();
+  assert.equal(global.status, 200);
+  assert.ok(globalData.gem.data);
+  assert.equal(globalData.gfs, undefined);
+  assert.deepEqual(resources, ['forecast-cmc_gem_seamless']);
+  resources.length = 0;
+  const unsupported = await GET({ url: new URL('http://localhost/?city=hurghada&source=dwd-d2') });
+  assert.match((await unsupported.json()).dwdD2.unavailable, /dækker ikke/);
+  assert.deepEqual(resources, []);
+  for (const get of [GET, getGlobalForecasts]) {
+    for (const source of ['unknown', '', 'gfs&source=gfs']) {
+      assert.equal((await get({ url: new URL(`http://localhost/?city=aarhus&source=${source}`) })).status, 400);
+    }
   }
 });

@@ -54,6 +54,9 @@ test('valgt DMI-billede, skyder og tidsangivelse skelner observation fra prognos
     props: { city, testFrames: [observation, forecast], testIndex }
   }).body;
   const observed = bodyFor(0);
+  assert.match(observed, /Opdater RainViewer-radar/);
+  assert.match(observed, /Opdater DMI-radardata/);
+  assert.doesNotMatch(observed, /Billeddata hentet: ukendt/);
   assert.match(observed, /alt="DMI-radar: Observation –/);
   assert.match(observed, /aria-valuetext="Observation –/);
   assert.match(observed, /<output[^>]*>Observation –/);

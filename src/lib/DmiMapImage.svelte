@@ -27,7 +27,7 @@
   $effect(() => {
     onTimelineChange?.({
       times: frames.map((item) => item.time), index, playing, loading: loading || frameError,
-      source: alt, select: selectTimelineIndex, toggle
+      source: alt, dataRetrievedAt: null, select: selectTimelineIndex, toggle, refresh: loadFrames
     });
   });
 
@@ -146,11 +146,14 @@
 {#if frame}
   <img class="weather-image" src={frame.url} alt={`${alt} · ${displayTime(frame.time)}`} onerror={() => { stop(); frameError = true; }} />
   {#if !onTimelineChange}<div class="controls">
+    <button onclick={loadFrames} disabled={loading}>Opdater dette kort</button>
     <button onclick={toggle} disabled={loading || frameError || frames.length < 2}>{playing ? 'Pause' : 'Afspil'}</button>
     <label for={`${type}-image-time`}>Tidspunkt</label>
     <input id={`${type}-image-time`} type="range" min="0" max={frames.length - 1} step="1" value={index} disabled={loading || frames.length < 2} oninput={(event) => selectTimelineIndex(Number(event.currentTarget.value))} />
     <output for={`${type}-image-time`}>{displayTime(frame.time)}</output>
   </div>{/if}
+  {#if loading}<p class="note" role="status">Opdaterer DMI-billeder …</p>{/if}
+  {#if !onTimelineChange}<p class="note">Datahentning: ukendt.</p>{/if}
   {#if frameError}<p class="notice" role="status">Billedet kunne ikke vises.</p>{/if}
 {:else if loading}
   <p class="note" role="status">Henter arkiverede DMI-billeder …</p>

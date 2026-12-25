@@ -1,5 +1,5 @@
 <script>
-  import { onMount, setContext } from 'svelte';
+  import { setContext, untrack } from 'svelte';
   import { dev } from '$app/environment';
   import CollectionStatus from '../lib/CollectionStatus.svelte';
   import { hasDmiSiteCoverage } from '../lib/cities.js';
@@ -16,6 +16,7 @@
   import TodayTomorrow from '../lib/TodayTomorrow.svelte';
   import YrOverview from '../lib/YrOverview.svelte';
   import WeatherMaps from '../lib/WeatherMaps.svelte';
+  import SourceControl from '../lib/SourceControl.svelte';
   import { createForecastSources } from '../lib/forecast-comparison.js';
   import { EXTENDED_GRAPH_HISTORY_HOURS, LONG_GRAPH_HISTORY_HOURS } from '../lib/graph-history-range.js';
   import { weatherErrorsContext } from '../lib/weather-errors.svelte.js';
@@ -74,6 +75,9 @@
   let actualHistory = $state(null);
   let actualHistoryError = $state(null);
   let actualHistoryLoading = $state(false);
+  let controls = $state({});
+  let sourceResults = $state({});
+  let refreshModel = $state(() => {});
   let loadOlderHistory = () => {};
   function requestOlderHistory(period) {
     if (period.startsWith('past')) loadOlderHistory();
@@ -131,7 +135,7 @@
       bbcForecast: bbcForecast?.points
     }).map((source) => ({
       ...source, issuedAt: source.id === 'met' ? weather?.forecastUpdatedAt : undefined,
-      points: source.points.map((point) => ({ ...point, retrievedAt: fetched[source.id] }))
+      points: source.points.map((point) => ({ ...point, retrievedAt: source.id === 'met' ? weather?.forecastRetrievedAt : fetched[source.id] }))
     }));
   });
   let dailyForecasts = $derived([
@@ -156,8 +160,9 @@
     { id: 'jma', label: 'JMA GSM', data: globalForecasts?.jma?.data },
     { id: 'cma', label: 'CMA GRAPES Global', data: globalForecasts?.cma?.data }
   ].filter((source) => source.data?.daily?.length || source.data?.dailyError));
-  let forecastLoading = $derived((!weather && !error) || yrLoading || dmiLoading || iconLoading ||
-    dmiModelLoading || metModelLoading || europeanLoading || globalLoading || bbcLoading);
+  let forecastLoading = $derived((!weather && !error) || (yrLoading && !yrSite) || (dmiLoading && !dmiSite) || (iconLoading && !iconForecast) ||
+    (dmiModelLoading && !dmiModel) || (metModelLoading && !metModel) || (europeanLoading && !europeanForecasts) ||
+    (globalLoading && !globalForecasts) || (bbcLoading && !bbcForecast));
   let additionalForecastErrors = $derived([
     europeanForecasts?.ecmwfOpenData?.error && `ECMWF IFS Open Data: ${europeanForecasts.ecmwfOpenData.error}`,
     europeanForecasts?.dwdGlobal?.error && `DWD ICON Global: ${europeanForecasts.dwdGlobal.error}`,
@@ -193,6 +198,26 @@
   let hasDmiCoverage = $derived(city.coverage?.dmi !== false);
   let hasDmiSite = $derived(hasDmiSiteCoverage(city));
   let hasMetNordicCoverage = $derived(city.coverage?.metNordic !== false);
+
+  const europeanModels = [
+    ['knmi', 'knmi', 'KNMI HARMONIE'], ['ukmo', 'ukmo', 'Met Office'],
+    ['ecmwf', 'ecmwf', 'ECMWF IFS'], ['ecmwfOpenData', 'ecmwf-open-data', 'ECMWF IFS Open Data'],
+    ['dwdGlobal', 'dwd-global', 'DWD ICON Global'], ['dwdAicon', 'dwd-aicon', 'DWD AICON'],
+    ['dwdEurope', 'dwd-eu', 'DWD ICON Europe'], ['dwdD2', 'dwd-d2', 'DWD ICON-D2'],
+    ['dwdD2Ruc', 'dwd-d2-ruc', 'DWD ICON-D2 RUC'], ['meteofrance', 'meteofrance', 'Météo-France'],
+    ['meteofranceEurope', 'meteofrance-europe', 'Météo-France Europe'],
+    ['meteofranceWorld', 'meteofrance-world', 'Météo-France World'], ['chmi', 'chmi', 'CHMI ALADIN']
+  ];
+  const globalModels = [['gfs', 'gfs', 'NOAA GFS'], ['gem', 'gem', 'Canada GEM'],
+    ['jma', 'jma', 'JMA GSM'], ['cma', 'cma', 'CMA GRAPES Global']];
+  function resourceItem(label, raw, value) {
+    return { label, time: value?.data?.retrievedAt ?? value?.retrievedAt,
+      unavailable: raw?.unavailable, error: raw?.error ?? raw?.staleError,
+      retained: Boolean((raw?.error || raw?.staleError) && (value?.data || value?.points)) };
+  }
+  function siteItems(id, value, names) {
+    return names.map(([key, label]) => resourceItem(label, sourceResults[id]?.[key], value?.[key]));
+  }
 
   const formatNumber = (value, decimals = 1) =>
     value === null || value === undefined ? '--' : Number(value).toFixed(decimals);
@@ -249,213 +274,175 @@
     event.preventDefault();
   }
 
-  onMount(() => {
+  $effect(() => {
+    const cityId = city.id;
+    const stationId = station?.id;
+    const dmiSiteAvailable = hasDmiSite;
+    const dmiAvailable = hasDmiCoverage;
+    const metAvailable = hasMetNordicCoverage;
+    const bbcAvailable = Boolean(city.bbcId);
+    let active = true;
+    const pending = new Set();
+    const controller = new AbortController();
+    const current = () => active && city.id === cityId && station?.id === stationId;
+    const request = async (id, path, apply, setError, setLoading, merge = (next) => next, query = '') => {
+      if (!current() || pending.has(id)) return;
+      pending.add(id);
+      setLoading?.(true);
+      try {
+        const stationQuery = stationId && (id === 'weather' || id === 'actual') ? `&station=${encodeURIComponent(stationId)}` : '';
+        const response = await fetch(`/api/${path}?city=${encodeURIComponent(cityId)}${stationQuery}${query}`, { signal: controller.signal });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
+        if (!current()) return;
+        const value = merge(result);
+        apply(value);
+        if (id === 'weather' && query) {
+          const previous = { ...sourceResults[id] };
+          if (query.includes('part=forecast')) delete previous.forecastError;
+          if (query.includes('part=observations')) { delete previous.observationError; delete previous.observationErrors; }
+          sourceResults[id] = { ...previous, ...result };
+        } else {
+          sourceResults[id] = query ? { ...sourceResults[id], ...result } : result;
+        }
+        setError?.(null);
+      } catch (cause) {
+        if (current()) setError?.(cause instanceof Error ? cause.message : 'Ukendt fejl');
+      } finally {
+        pending.delete(id);
+        if (current()) setLoading?.(false);
+      }
+    };
+    // Keep a successful resource when a grouped response reports a later failure.
+    const mergeResources = (previous, next) => {
+      if (!previous || !next || typeof next !== 'object' || Array.isArray(next)) return next;
+      if (next.error && !next.data && previous.data) return { ...previous };
+      const merged = { ...next };
+      for (const key of Object.keys(next)) {
+        if (next[key] && typeof next[key] === 'object' && !Array.isArray(next[key])) {
+          merged[key] = mergeResources(previous[key], next[key]);
+        }
+      }
+      return merged;
+    };
+    const mergeWeather = (next) => {
+      const merged = { observations: {}, forecast: [], forecastExtended: [], forecastAll: [], dailyForecast: [], ...weather, ...next };
+      if (Object.hasOwn(next, 'forecastAll') && !next.forecastError) delete merged.forecastError;
+      if (Object.hasOwn(next, 'observations') && !next.observationError) {
+        delete merged.observationError;
+        delete merged.observationErrors;
+      }
+      if (!weather) return merged;
+      if (next.forecastError && weather.forecastAll?.length) {
+        for (const key of ['forecast', 'forecastExtended', 'forecastAll', 'dailyForecast', 'forecastUpdatedAt', 'forecastRetrievedAt']) merged[key] = weather[key];
+      }
+      if (next.observationError) {
+        merged.observations = { ...next.observations };
+        for (const key of Object.keys(next.observationErrors ?? {})) {
+          if (weather.observations?.[key]) {
+            merged.observations[key] = weather.observations[key];
+            merged.updatedAt = null;
+          }
+        }
+      }
+      return merged;
+    };
+    untrack(() => {
+      weather = error = longForecast = longForecastError = ensembleForecast = ensembleError = null;
+      iconForecast = iconError = dmiSite = dmiError = yrSite = yrError = null;
+      dmiModel = dmiModelError = metModel = metModelError = europeanForecasts = europeanError = null;
+      globalForecasts = globalError = bbcForecast = bbcError = climate = climateError = null;
+      historicalForecast = []; historicalError = graphHistory = graphHistoryError = actualHistory = actualHistoryError = null;
+      sourceResults = {}; controls = {}; failedMaps = [];
+    });
     let historyHours = EXTENDED_GRAPH_HISTORY_HOURS;
     let graphRequest = 0;
     let actualRequest = 0;
-    async function loadWeather() {
-      try {
-        const stationQuery = station ? `&station=${encodeURIComponent(station.id)}` : '';
-        const response = await fetch(`/api/weather?city=${encodeURIComponent(city.id)}${stationQuery}`);
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
-        weather = data;
-        if (data.forecastError) error = data.forecastError;
-      } catch (cause) {
-        error = cause instanceof Error ? cause.message : 'Ukendt fejl';
-      }
-    }
-
-    async function loadLongForecast() {
-      try {
-        const response = await fetch(`/api/long-forecast?city=${encodeURIComponent(city.id)}`);
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
-        longForecast = result;
-      } catch (cause) {
-        longForecastError = cause instanceof Error ? cause.message : 'Ukendt fejl';
-      }
-    }
-
-    async function loadEnsembleForecast() {
-      try {
-        const response = await fetch(`/api/ensemble-forecast?city=${encodeURIComponent(city.id)}`);
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
-        ensembleForecast = result;
-        ensembleError = null;
-      } catch (cause) {
-        ensembleError = cause instanceof Error ? cause.message : 'Ukendt fejl';
-      } finally {
-        ensembleLoading = false;
-      }
-    }
-
-    async function loadIconForecast() {
-      try {
-        const response = await fetch(`/api/icon-forecast?city=${encodeURIComponent(city.id)}`);
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
-        iconForecast = result;
-      } catch (cause) {
-        iconError = cause instanceof Error ? cause.message : 'Ukendt fejl';
-      } finally {
-        iconLoading = false;
-      }
-    }
-
-    async function loadDmiSite() {
-      try {
-        const response = await fetch(`/api/dmi-site?city=${encodeURIComponent(city.id)}`);
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
-        dmiSite = result;
-      } catch (cause) {
-        dmiError = cause instanceof Error ? cause.message : 'Ukendt fejl';
-      } finally {
-        dmiLoading = false;
-      }
-    }
-
-    async function loadDmiModel() {
-      try {
-        const response = await fetch(`/api/dmi-forecast?city=${encodeURIComponent(city.id)}`);
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
-        dmiModel = result;
-      } catch (cause) {
-        dmiModelError = cause instanceof Error ? cause.message : 'Ukendt fejl';
-      } finally {
-        dmiModelLoading = false;
-      }
-    }
-
-    async function loadYrSite() {
-      try {
-        const response = await fetch(`/api/yr-site?city=${encodeURIComponent(city.id)}`);
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
-        yrSite = result;
-      } catch (cause) {
-        yrError = cause instanceof Error ? cause.message : 'Ukendt fejl';
-      } finally {
-        yrLoading = false;
-      }
-    }
-
-    async function loadMetModel() {
-      try {
-        const response = await fetch(`/api/met-model?city=${encodeURIComponent(city.id)}`);
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
-        metModel = result;
-      } catch (cause) {
-        metModelError = cause instanceof Error ? cause.message : 'Ukendt fejl';
-      } finally {
-        metModelLoading = false;
-      }
-    }
-
-    async function loadEuropeanForecasts() {
-      try {
-        const response = await fetch(`/api/european-forecasts?city=${encodeURIComponent(city.id)}`);
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
-        europeanForecasts = result;
-      } catch (cause) {
-        europeanError = cause instanceof Error ? cause.message : 'Ukendt fejl';
-      } finally {
-        europeanLoading = false;
-      }
-    }
-
-    async function loadGlobalForecasts() {
-      try {
-        const response = await fetch(`/api/global-forecasts?city=${encodeURIComponent(city.id)}`);
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
-        globalForecasts = result;
-      } catch (cause) {
-        globalError = cause instanceof Error ? cause.message : 'Ukendt fejl';
-      } finally {
-        globalLoading = false;
-      }
-    }
-
-    async function loadBbcForecast() {
-      try {
-        const response = await fetch(`/api/bbc-forecast?city=${encodeURIComponent(city.id)}`);
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
-        bbcForecast = result;
-      } catch (cause) {
-        bbcError = cause instanceof Error ? cause.message : 'Ukendt fejl';
-      } finally {
-        bbcLoading = false;
-      }
-    }
-
-    async function loadClimate() {
-      try {
-        const response = await fetch(`/api/dmi-climate?city=${encodeURIComponent(city.id)}`);
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
-        climate = result;
-      } catch (cause) {
-        climateError = cause instanceof Error ? cause.message : 'Ukendt fejl';
-      } finally {
-        climateLoading = false;
-      }
-    }
-
-    async function loadHistoricalForecast() {
-      try {
-        const response = await fetch(`/api/historical-forecast?city=${encodeURIComponent(city.id)}`);
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
-        if (!Array.isArray(result.points)) throw new Error('Ugyldigt svar fra prognosehistorikken');
-        historicalForecast = result.points;
-      } catch (cause) {
-        historicalError = cause instanceof Error ? cause.message : 'Ukendt fejl';
-      } finally {
-        historicalLoading = false;
-      }
-    }
+    let graphRunning = false;
+    let actualRunning = false;
+    let graphQueued = false;
+    let actualQueued = false;
+    const busy = (id, setter) => (value) => { controls[id] = { ...controls[id], loading: value }; setter?.(value); };
+    const fail = (id, setter) => (value) => { controls[id] = { ...controls[id], error: value }; setter?.(value); };
+    const load = (id, path, apply, setter, loading, merge) => () =>
+      request(id, path, apply, fail(id, setter), busy(id, loading), merge);
+    const loadWeather = load('weather', 'weather', (v) => weather = v, (v) => error = v, null, mergeWeather);
+    const loadWeatherPart = (part) => () => request('weather', 'weather', (v) => weather = v,
+      (v) => {
+        fail(part, part === 'forecast' ? (message) => error = message : null)(v);
+        if (!v) controls.weather = { ...controls.weather, error: null };
+      }, busy('weather'), mergeWeather, `&part=${part}`);
+    const loadLongForecast = load('long', 'long-forecast', (v) => longForecast = v, (v) => longForecastError = v);
+    const loadEnsembleForecast = load('ensemble', 'ensemble-forecast', (v) => ensembleForecast = v, (v) => ensembleError = v, (v) => ensembleLoading = v);
+    const loadIconForecast = load('icon', 'icon-forecast', (v) => iconForecast = v, (v) => iconError = v, (v) => iconLoading = v);
+    const loadDmiSite = load('dmi', 'dmi-site', (v) => dmiSite = v, (v) => dmiError = v, (v) => dmiLoading = v, (v) => mergeResources(dmiSite, v));
+    const loadDmiModel = load('dmiModel', 'dmi-forecast', (v) => dmiModel = v, (v) => dmiModelError = v, (v) => dmiModelLoading = v);
+    const loadYrSite = load('yr', 'yr-site', (v) => yrSite = v, (v) => yrError = v, (v) => yrLoading = v, (v) => mergeResources(yrSite, v));
+    const loadMetModel = load('metModel', 'met-model', (v) => metModel = v, (v) => metModelError = v, (v) => metModelLoading = v);
+    const loadEuropeanForecasts = load('european', 'european-forecasts', (v) => europeanForecasts = v, (v) => europeanError = v, (v) => europeanLoading = v, (v) => mergeResources(europeanForecasts, v));
+    const loadGlobalForecasts = load('global', 'global-forecasts', (v) => globalForecasts = v, (v) => globalError = v, (v) => globalLoading = v, (v) => mergeResources(globalForecasts, v));
+    const loadBbcForecast = load('bbc', 'bbc-forecast', (v) => bbcForecast = v, (v) => bbcError = v, (v) => bbcLoading = v);
+    const loadClimate = load('climate', 'dmi-climate', (v) => climate = v, (v) => climateError = v, (v) => climateLoading = v, (v) => mergeResources(climate, v));
+    const loadModel = (group, id) => () => {
+      const european = group === 'european';
+      const previous = european ? europeanForecasts : globalForecasts;
+      return request(group, european ? 'european-forecasts' : 'global-forecasts',
+        (v) => { if (european) europeanForecasts = v; else globalForecasts = v; },
+        fail(group, european ? (v) => europeanError = v : (v) => globalError = v),
+        busy(group, european ? (v) => europeanLoading = v : (v) => globalLoading = v),
+        (v) => ({ ...previous, ...mergeResources(previous, v) }), `&source=${encodeURIComponent(id)}`);
+    };
+    const loadHistoricalForecast = load('historical', 'historical-forecast', (v) => {
+      if (!Array.isArray(v.points)) throw new Error('Ugyldigt svar fra prognosehistorikken');
+      historicalForecast = v.points;
+    }, (v) => historicalError = v, (v) => historicalLoading = v);
 
     async function loadGraphHistory() {
+      if (graphRunning) { graphQueued = true; return; }
+      graphRunning = true;
       const request = ++graphRequest;
       graphHistoryLoading = true;
       try {
-        const response = await fetch(`/api/forecast-graph-history?city=${encodeURIComponent(city.id)}&hours=${historyHours}`);
+        const response = await fetch(`/api/forecast-graph-history?city=${encodeURIComponent(cityId)}&hours=${historyHours}`, { signal: controller.signal });
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
         if (!Array.isArray(result.points)) throw new Error('Ugyldigt svar fra grafhistorikken');
-        if (request !== graphRequest) return;
+        if (!current() || request !== graphRequest || graphQueued) return;
         graphHistory = result;
         graphHistoryError = null;
       } catch (cause) {
-        if (request === graphRequest) graphHistoryError = cause instanceof Error ? cause.message : 'Ukendt fejl';
+        if (current() && request === graphRequest && !graphQueued) graphHistoryError = cause instanceof Error ? cause.message : 'Ukendt fejl';
       } finally {
-        if (request === graphRequest) graphHistoryLoading = false;
+        graphRunning = false;
+        if (current() && request === graphRequest) {
+          if (graphQueued) { graphQueued = false; loadGraphHistory(); }
+          else graphHistoryLoading = false;
+        }
       }
     }
 
     async function loadActualHistory() {
+      if (actualRunning) { actualQueued = true; return; }
+      actualRunning = true;
       const request = ++actualRequest;
       actualHistoryLoading = true;
       try {
-        const stationQuery = station ? `&station=${encodeURIComponent(station.id)}` : '';
-        const response = await fetch(`/api/actual-graph-history?city=${encodeURIComponent(city.id)}${stationQuery}&hours=${historyHours}`);
+        const stationQuery = stationId ? `&station=${encodeURIComponent(stationId)}` : '';
+        const response = await fetch(`/api/actual-graph-history?city=${encodeURIComponent(cityId)}${stationQuery}&hours=${historyHours}`, { signal: controller.signal });
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
         if (!Array.isArray(result.sources) || !Array.isArray(result.errors)) throw new Error('Ugyldigt svar fra målehistorikken');
-        if (request !== actualRequest) return;
+        if (!current() || request !== actualRequest || actualQueued) return;
         actualHistory = result;
         actualHistoryError = null;
       } catch (cause) {
-        if (request === actualRequest) actualHistoryError = cause instanceof Error ? cause.message : 'Ukendt fejl';
+        if (current() && request === actualRequest && !actualQueued) actualHistoryError = cause instanceof Error ? cause.message : 'Ukendt fejl';
       } finally {
-        if (request === actualRequest) actualHistoryLoading = false;
+        actualRunning = false;
+        if (current() && request === actualRequest) {
+          if (actualQueued) { actualQueued = false; loadActualHistory(); }
+          else actualHistoryLoading = false;
+        }
       }
     }
 
@@ -470,31 +457,40 @@
       loadActualHistory();
     };
 
-    loadWeather();
-    loadLongForecast();
-    loadEnsembleForecast();
-    loadIconForecast();
-    if (hasDmiSite) loadDmiSite();
-    else dmiLoading = false;
-    loadYrSite();
-    if (hasDmiCoverage) {
-      loadDmiModel();
-      loadClimate();
-    } else {
-      dmiModelLoading = false;
-      climateLoading = false;
-    }
-    if (hasMetNordicCoverage) loadMetModel();
-    else metModelLoading = false;
-    loadEuropeanForecasts().then(loadGlobalForecasts);
-    if (city.bbcId) loadBbcForecast();
-    else bbcLoading = false;
-    loadHistoricalForecast();
-    loadGraphHistory();
-    loadActualHistory();
+    untrack(() => {
+      const loaders = { weather: loadWeather, long: loadLongForecast, ensemble: loadEnsembleForecast,
+        icon: loadIconForecast, dmi: loadDmiSite, yr: loadYrSite, dmiModel: loadDmiModel,
+        metModel: loadMetModel, european: loadEuropeanForecasts, global: loadGlobalForecasts,
+        bbc: loadBbcForecast, climate: loadClimate, historical: loadHistoricalForecast };
+      for (const [id, refresh] of Object.entries(loaders)) controls[id] = { refresh };
+      controls.forecast = { refresh: loadWeatherPart('forecast') };
+      controls.observations = { refresh: loadWeatherPart('observations') };
+      controls.graph = { refresh: loadGraphHistory };
+      controls.actual = { refresh: loadActualHistory };
+      refreshModel = (group, id) => loadModel(group, id)();
+      loadWeather();
+      loadLongForecast();
+      loadEnsembleForecast();
+      loadIconForecast();
+      if (dmiSiteAvailable) loadDmiSite();
+      else dmiLoading = false;
+      loadYrSite();
+      if (dmiAvailable) { loadDmiModel(); loadClimate(); }
+      else { dmiModelLoading = false; climateLoading = false; }
+      if (metAvailable) loadMetModel();
+      else metModelLoading = false;
+      loadEuropeanForecasts().then(() => { if (current()) loadGlobalForecasts(); });
+      if (bbcAvailable) loadBbcForecast();
+      else bbcLoading = false;
+      loadHistoricalForecast();
+      loadGraphHistory();
+      loadActualHistory();
+    });
     const graphHistoryTimer = setInterval(loadGraphHistory, 15 * 60_000);
     const actualHistoryTimer = setInterval(loadActualHistory, 15 * 60_000);
     return () => {
+      active = false;
+      controller.abort();
       graphRequest++;
       actualRequest++;
       loadOlderHistory = () => {};
@@ -596,6 +592,50 @@
   {/if}
   <CollectionStatus />
   <div class="grid">
+    <div class="comparison source-panel">
+      <details>
+        <summary>Prognosekilder · hentetider og opdatering</summary>
+        <p>Opdatering spørger serveren igen; cache, arkiv og udbydernes ventetider respekteres. Et nyt upstream-kald er ikke garanteret.</p>
+        <div class="source-grid">
+          <SourceControl label="NOAA GEFS ensemble" timeZone={city.timeZone} {...controls.ensemble}
+            items={[resourceItem('Ensemble', ensembleForecast, ensembleForecast)]} />
+          <SourceControl label="DWD ICON" timeZone={city.timeZone} {...controls.icon}
+            items={[resourceItem('ICON', iconForecast, iconForecast)]} />
+          {#if hasMetNordicCoverage}<SourceControl label="MET Nordic" timeZone={city.timeZone} {...controls.metModel}
+            items={[resourceItem('MET Nordic', metModel, metModel)]} />{/if}
+          {#if hasDmiCoverage}<SourceControl label="DMI HARMONIE" timeZone={city.timeZone} {...controls.dmiModel}
+            items={[resourceItem('HARMONIE', dmiModel, dmiModel)]} />{/if}
+          {#if city.bbcId}<SourceControl label="BBC Weather" timeZone={city.timeZone} {...controls.bbc}
+            items={[resourceItem('BBC', bbcForecast, bbcForecast)]} />{/if}
+          <SourceControl label="Gemte timeprognoser" timeZone={city.timeZone} {...controls.historical}
+            items={[{ label: 'Arkivsøgning' }]} />
+        </div>
+        <details>
+          <summary>Europæiske modeller</summary>
+          <p>Hver knap anmoder kun om den navngivne model. Modellerne deler en anmodelseskø.</p>
+          {#if controls.european?.error}<p role="status">{controls.european.error}</p>{/if}
+          <div class="source-grid">
+            {#each europeanModels as [key, id, label] (id)}
+              <SourceControl {label} timeZone={city.timeZone} loading={controls.european?.loading}
+                refresh={() => refreshModel('european', id)}
+                items={[resourceItem(label, sourceResults.european?.[key], europeanForecasts?.[key])]} />
+            {/each}
+          </div>
+        </details>
+        <details>
+          <summary>Globale modeller</summary>
+          <p>Hver knap anmoder kun om den navngivne model. Modellerne deler en anmodelseskø.</p>
+          {#if controls.global?.error}<p role="status">{controls.global.error}</p>{/if}
+          <div class="source-grid">
+            {#each globalModels as [key, id, label] (id)}
+              <SourceControl {label} timeZone={city.timeZone} loading={controls.global?.loading}
+                refresh={() => refreshModel('global', id)}
+                items={[resourceItem(label, sourceResults.global?.[key], globalForecasts?.[key])]} />
+            {/each}
+          </div>
+        </details>
+      </details>
+    </div>
     {#if hasDmiCoverage && station}
       <article class="card full">
       <div class="card-header">
@@ -627,29 +667,62 @@
     {/if}
 
     <div class="comparison">
+      <SourceControl label="MET Norway prognose" timeZone={city.timeZone} refresh={controls.forecast?.refresh}
+        loading={controls.weather?.loading} error={controls.forecast?.error || controls.weather?.error}
+        items={[{ label: 'MET-prognose', time: weather?.forecastRetrievedAt, error: sourceResults.weather?.forecastError, retained: Boolean(weather?.forecastAll?.length) }]} />
+      {#if hasDmiCoverage}
+        <SourceControl label="DMI stationsmålinger" timeZone={city.timeZone} refresh={controls.observations?.refresh}
+          loading={controls.weather?.loading} error={controls.observations?.error || controls.weather?.error}
+          items={[{ label: 'Samlet konservativ hentetid (ældste kendte parameter)', time: weather?.updatedAt, error: sourceResults.weather?.observationError, retained: Boolean(weather?.observations && sourceResults.weather?.observationError) }]} />
+      {/if}
+    </div>
+    <div class="comparison">
       <TodayTomorrow {city} sources={forecastSources} {climate} {climateLoading} {climateError} {forecastLoading} {forecastErrors} {historicalForecast} {historicalLoading} {historicalError} onchartkeydown={scrollHourlyForecast} />
-      {#if hasDmiCoverage}<DmiClimate {city} {climate} loading={climateLoading} error={climateError} />{/if}
+      {#if hasDmiCoverage}
+        <SourceControl label="DMI kommuneværdier (samlet)" timeZone={city.timeZone} {...controls.climate}
+          items={siteItems('climate', climate, [['mean_temp', 'Temperatur'], ['acc_precip', 'Nedbør'], ['mean_wind_speed', 'Vind']])} />
+        <DmiClimate {city} {climate} loading={climateLoading && !climate} error={climate ? null : climateError} />
+      {/if}
     </div>
 
     {#if hasDmiSite}
       <div class="comparison">
-        <DmiOverview {city} site={dmiSite} loading={dmiLoading} error={dmiError} {today} />
+        <SourceControl label="DMI webdata (samlet)" timeZone={city.timeZone} {...controls.dmi}
+          items={[...siteItems('dmi', dmiSite, [['forecast', 'Prognose'], ['location', 'Regionaludsigt og sol'], ['warnings', 'Varsler']]),
+            ...(city.id === 'aarhus' ? [
+              resourceItem('Vandstandsmålinger', sourceResults.dmi?.seaLevel?.data?.observations ?? sourceResults.dmi?.seaLevel, dmiSite?.seaLevel?.data?.observations),
+              resourceItem('Vandstandsprognose', sourceResults.dmi?.seaLevel?.data?.forecast ?? sourceResults.dmi?.seaLevel, dmiSite?.seaLevel?.data?.forecast)
+            ] : [])]} />
+        <DmiOverview {city} site={dmiSite} loading={dmiLoading && !dmiSite} error={dmiSite ? null : dmiError} {today} />
       </div>
     {/if}
 
     <div class="comparison">
-      <YrOverview {city} site={yrSite} loading={yrLoading} error={yrError} />
+      <SourceControl label="Yr webdata (samlet)" timeZone={city.timeZone} {...controls.yr}
+        items={siteItems('yr', yrSite, [['forecast', 'Prognose'], ['location', 'Sted'], ['warnings', 'Varsler'], ['celestial', 'Sol og måne']])} />
+      <YrOverview {city} site={yrSite} loading={yrLoading && !yrSite} error={yrSite ? null : yrError} />
     </div>
 
     <div class="comparison">
+      <details class="history-controls">
+        <summary>Grafhistorik · opdater arkivsøgninger</summary>
+        <div class="source-grid">
+          <SourceControl label="Prognosehistorik" timeZone={city.timeZone} refresh={controls.graph?.refresh}
+            loading={graphHistoryLoading} error={graphHistoryError} items={[{ label: 'Arkivsøgning' }]} />
+          <SourceControl label="Målehistorik" timeZone={city.timeZone} refresh={controls.actual?.refresh}
+            loading={actualHistoryLoading} error={actualHistoryError} items={[{ label: 'Arkivsøgning' }]} />
+        </div>
+      </details>
       {@render comparisonChart()}
     </div>
 
     <article class="card full">
       <div class="card-header"><h2>21-dages prognose</h2><small>MET Norway</small></div>
       <div class="card-body">
+        <SourceControl label="MET langtidsprognose" timeZone={city.timeZone} {...controls.long}
+          items={[{ label: '21 dage', time: longForecast?.retrievedAt }]} />
         <p class="chart-note">Usikker langtidsprognose · hver søjle dækker 24 timer · risiko = over 0,5 mm{longForecast?.updatedAt ? ` · opdateret ${formatPeriod(longForecast.updatedAt)}` : ''}</p>
-        {#if longForecastError}
+        {#if longForecastError && !longForecast}
           <div class="error" role="status">{longForecastError}</div>
         {:else if !longForecast}
           <div class="error">Henter langtidsprognose...</div>
@@ -664,7 +737,7 @@
     <article class="card full">
       <div class="card-header"><h2>Vejrudsigt de kommende dage</h2><small>MET Norway</small></div>
       <div class="card-body">
-        {#if error}
+        {#if error && !weather}
           <div class="error">Prognosen kunne ikke hentes.</div>
         {:else if !weather}
           <div class="error">Henter prognose...</div>
@@ -775,6 +848,13 @@
   .card.wide { grid-column: span 8; }
   .card.full { grid-column: 1 / -1; }
   .comparison { grid-column: 1 / -1; min-width: 0; }
+  .source-panel { padding: .8rem 1rem; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); }
+  .source-panel summary { cursor: pointer; font-weight: 600; }
+  .source-panel p { margin: .6rem 0; color: var(--muted); font-size: .85rem; }
+  .source-panel details details { margin-top: .75rem; }
+  .source-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: .5rem; margin-top: .6rem; }
+  .history-controls { margin: .75rem 0; color: var(--muted); font-size: .85rem; }
+  .history-controls summary { cursor: pointer; }
   .card h2, .card h3 { margin: 0; }
   .card-header { display: flex; align-items: center; justify-content: space-between; padding: .9rem 1rem; border-bottom: 1px solid var(--border); }
   .card-header small { color: var(--muted); }

@@ -38,6 +38,7 @@
   let imageError = $state(false);
   let controller;
   let pending = false;
+  let destroyed = false;
   reportWeatherErrors('precipitation-nowcast', () => [
     error && `Radarfremskrivning: ${error}`,
     imageError && 'Radarfremskrivning: Billedet kunne ikke vises.'
@@ -57,37 +58,37 @@
     imageError = false;
   }
 
-  onMount(() => {
-    if (!supported || data) return;
-    async function refresh() {
-      if (document.hidden || pending) return;
-      pending = true;
-      controller = new AbortController();
-      const requestUrl = new URL(endpoint, window.location.origin);
-      requestUrl.searchParams.set('city', city.id);
-      loading = !data;
-      error = null;
-      try {
-        const response = await fetch(requestUrl, { signal: controller.signal });
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
-        if (!validRadarNowcast(result, city.id)) throw new Error('Ugyldig radartidslinje');
-        const previousUrl = data?.frames?.[selectedIndex]?.url;
-        data = result;
-        const previousIndex = previousUrl ? result.frames.findIndex((frame) => frame.url === previousUrl) : -1;
-        const lastObservation = result.frames.findLastIndex((frame) => frame.kind === 'observation');
-        selectedIndex = previousIndex >= 0 ? previousIndex : lastObservation >= 0 ? lastObservation : 0;
-        imageError = false;
-      } catch (cause) {
-        if (!controller.signal.aborted) error = cause instanceof Error ? cause.message : 'Ukendt fejl';
-      } finally {
-        if (!controller.signal.aborted) {
-          loading = false;
-          pending = false;
-          controller = undefined;
-        }
-      }
+  async function refresh() {
+    if (!supported || document.hidden || pending) return;
+    pending = true;
+    const request = new AbortController();
+    controller = request;
+    const requestUrl = new URL(endpoint, window.location.origin);
+    requestUrl.searchParams.set('city', city.id);
+    loading = !data;
+    error = null;
+    try {
+      const response = await fetch(requestUrl, { signal: request.signal });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
+      if (!validRadarNowcast(result, city.id)) throw new Error('Ugyldig radartidslinje');
+      if (destroyed || request.signal.aborted) return;
+      const previousUrl = data?.frames?.[selectedIndex]?.url;
+      data = result;
+      const previousIndex = previousUrl ? result.frames.findIndex((frame) => frame.url === previousUrl) : -1;
+      const lastObservation = result.frames.findLastIndex((frame) => frame.kind === 'observation');
+      selectedIndex = previousIndex >= 0 ? previousIndex : lastObservation >= 0 ? lastObservation : 0;
+      imageError = false;
+    } catch (cause) {
+      if (!request.signal.aborted && !destroyed) error = cause instanceof Error ? cause.message : 'Ukendt fejl';
+    } finally {
+      if (controller === request) controller = undefined;
+      pending = false;
+      if (!destroyed && !request.signal.aborted) loading = false;
     }
+  }
+
+  onMount(() => {
     function onVisibilityChange() {
       if (!document.hidden) refresh();
     }
@@ -95,6 +96,7 @@
     const timer = setInterval(refresh, 5 * 60 * 1000);
     document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
+      destroyed = true;
       clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisibilityChange);
       controller?.abort();
@@ -106,15 +108,24 @@
   <h2 id="precipitation-nowcast-title">Nedbør nu og de næste 90 minutter</h2>
   {#if !supported}
     <p role="status">Denne visning er ikke understøttet for {city?.name ?? 'den valgte by'}. Den understøtter foreløbig kun Aarhus; dækning og tilgængelige billeder kan variere.</p>
-  {:else if loading}
-    <p role="status">Henter DMI’s radarobservationer og fremskrivninger …</p>
-  {:else if data && !validRadarNowcast(data, city.id)}
-    <p role="status">Radartidslinjen er ugyldig. Nedbørsforholdene er ukendte.</p>
-  {:else if error}
-    <p role="status">Radartidslinjen er ikke tilgængelig ({error}). Nedbørsforholdene er ukendte.</p>
-  {:else if !data?.frames?.length}
-    <p role="status">Der er ingen tilgængelige DMI-radarbilleder for tidsrummet. Nedbørsforholdene er ukendte.</p>
   {:else}
+    <button onclick={refresh} disabled={pending}>Opdater radardata</button>
+    {#if loading && !data}
+    <p role="status">Henter DMI’s radarobservationer og fremskrivninger …</p>
+    {:else if data && !validRadarNowcast(data, city.id)}
+    <p role="status">Radartidslinjen er ugyldig. Nedbørsforholdene er ukendte.</p>
+    {:else if data}
+    {#if loading}<p class="note" role="status">Opdaterer radardata …</p>{/if}
+    {#if error}<p class="notice" role="status">Opdateringen mislykkedes; tidligere data vises stadig ({error}).</p>{/if}
+    {:else if error}
+    <p role="status">Radartidslinjen er ikke tilgængelig ({error}). Nedbørsforholdene er ukendte.</p>
+    {:else}
+    <p role="status">Afventer radardata.</p>
+    {/if}
+  {/if}
+  {#if supported && data && validRadarNowcast(data, city.id) && data.frames.length === 0}
+    <p role="status">Der er ingen tilgængelige DMI-radarbilleder for tidsrummet. Nedbørsforholdene er ukendte.</p>
+  {:else if supported && data && validRadarNowcast(data, city.id)}
     <p class="note">Hvert tidspunkt er mærket som <strong>observation</strong> eller <strong>prognose</strong>. Der vises kun indsamlede billeder; manglende tidspunkter udfyldes ikke.</p>
     <div class="timeline" aria-label="DMI-radartidslinje">
       {#each data.frames as frame, index}
@@ -126,6 +137,9 @@
     </div>
     {#if selected}
       <p class="selected-time"><strong>{kindLabel(selected)} – {formatTime(selected.time)}</strong></p>
+      <p class="note">Billeddata hentet: {selected.capturedAt
+        ? formatTime(Date.parse(selected.capturedAt))
+        : 'ukendt'}.</p>
       {#if imageError}
         <p class="notice" role="status">Dette radarbillede kunne ikke hentes. Det er ikke tegn på tørvejr.</p>
       {:else}

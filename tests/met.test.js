@@ -50,6 +50,40 @@ test('overholder udløbstid, deler samtidige kald og genvaliderer med Last-Modif
   assert.equal(requests.length, 3);
 });
 
+test('hentetid følger det faktiske MET-svar gennem cache, genstart og 304', async (t) => {
+  const directory = await createCacheDirectory(t);
+  let now = Date.parse('2026-12-19T12:00:00Z');
+  let calls = 0;
+  const fetchImpl = async () => {
+    calls++;
+    return calls === 2 ? new Response(null, { status: 304 }) : Response.json({ value: calls });
+  };
+  const url = new URL('https://api.met.no/weatherapi/locationforecast/2.0/complete');
+  const first = createMetClient(fetchImpl, () => now, { directory });
+  const initial = await first.withMetadata(url);
+  assert.equal(initial.retrievedAt, '2026-12-19T12:00:00.000Z');
+  now += 1_000;
+  const restarted = createMetClient(fetchImpl, () => now, { directory });
+  assert.deepEqual(await restarted.withMetadata(url), initial);
+  assert.equal(calls, 1);
+  now += 1_799_000;
+  assert.deepEqual(await restarted.withMetadata(url), initial);
+  assert.equal(calls, 2);
+  now += 1_800_000;
+  const next = await restarted.withMetadata(url);
+  assert.equal(next.retrievedAt, '2026-12-19T13:00:00.000Z');
+  assert.deepEqual(next.data, { value: 3 });
+});
+
+test('arkivets hentetid bevares frem for tidspunktet for cacheopslag', async (t) => {
+  const directory = await createCacheDirectory(t);
+  const client = createMetClient(async () => Response.json({ value: 1 }, {
+    headers: { 'x-weather-source-fetched-at': '2026-12-18T10:00:00Z' }
+  }), () => Date.parse('2026-12-19T12:00:00Z'), { directory });
+  const result = await client.withMetadata(new URL('https://api.met.no/weatherapi/subseasonal/1.0/complete'));
+  assert.equal(result.retrievedAt, '2026-12-18T10:00:00Z');
+});
+
 test('venter efter et fejlsvar og genoptager derefter MET-forespørgsler', async (t) => {
   const directory = await createCacheDirectory(t);
   let now = 0;
@@ -241,6 +275,7 @@ test('importerer eksisterende JSON-cache til SQLite uden ekstra leverandørkald'
     return Response.json({ value: 7 });
   }, () => 1_000_000, { directory });
   assert.deepEqual(await client(url), { value: 42 });
+  assert.deepEqual(await client.withMetadata(url), { data: { value: 42 }, retrievedAt: null });
   const db = new DatabaseSync(path.join(directory, 'met-cache.sqlite'), { readOnly: true });
   try {
     const row = db.prepare('SELECT record FROM met_cache WHERE cache_key = ?').get(key);

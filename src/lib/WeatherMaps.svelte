@@ -33,6 +33,13 @@
       weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'
     });
   }
+
+  function displayRetrievedAt(value) {
+    return Number.isFinite(value) ? new Date(value).toLocaleString('da-DK', {
+      timeZone: city.timeZone ?? 'Europe/Copenhagen',
+      weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'
+    }) : 'ukendt';
+  }
 </script>
 
 <section class="weather-maps" aria-labelledby="maps-title">
@@ -54,6 +61,9 @@
     </div>
     <p class="note">Én kilde vises ad gangen. Ved skift vælges det nærmeste tilgængelige tidspunkt; kildernes dækning og tidsintervaller kan være forskellige.</p>
     <div class="timeline" aria-label="Fælles tidslinje for vejrkort">
+      <button onclick={() => timeline?.refresh?.()} disabled={!timeline?.refresh || timeline.loading}>
+        Opdater dette kort
+      </button>
       <button onclick={() => timeline?.toggle()} disabled={!timeline || timeline.loading || timeline.times.length < 2}>
         {timeline?.playing ? 'Pause' : 'Afspil'}
       </button>
@@ -75,6 +85,7 @@
         <span role="status">Afventer tidslinje</span>
       {/if}
     </div>
+    <p class="note" aria-live="polite">Data hentet: {displayRetrievedAt(timeline?.dataRetrievedAt)}</p>
     {#key selectedMap}
       {#if selectedMap === 'radar'}
         <RadarOverview {city} requestedTime={selectedTime} onTimelineChange={updateTimeline} />

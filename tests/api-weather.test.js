@@ -152,3 +152,62 @@ test('returns archived measurements when MET fails, then falls back live when ob
   assert.equal(dmiNetwork, 8);
   assert.equal(metNetwork, 1);
 });
+
+test('MET API responses retain archived retrieval times separately from forecast issue times', async (t) => {
+  const originalEnv = process.env.NODE_ENV;
+  t.after(() => {
+    if (originalEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = originalEnv;
+  });
+  process.env.NODE_ENV = 'development';
+  t.mock.method(rawWeatherHistory, 'latest', async ({ resource }) => ({
+    fetchedAt: '2026-12-19T12:10:00Z',
+    payloadJson: JSON.stringify({ properties: {
+      meta: { updated_at: '2026-12-19T11:00:00Z' },
+      timeseries: resource === 'locationforecast'
+        ? [{ time: '2026-12-19T13:00:00Z', data: { instant: { details: { air_temperature: 5 } } } }]
+        : [{ time: '2026-12-19T13:00:00Z', data: { next_24_hours: { details: {} } } }]
+    } })
+  }));
+  const weather = await (await GET({ url: new URL('http://localhost/api/weather?city=hurghada') })).json();
+  assert.equal(weather.forecastRetrievedAt, '2026-12-19T12:10:00Z');
+  assert.equal(weather.forecastUpdatedAt, '2026-12-19T11:00:00Z');
+  const { GET: getLongForecast } = await import('../src/routes/api/long-forecast/+server.js');
+  const longForecast = await (await getLongForecast({
+    url: new URL('http://localhost/api/long-forecast?city=hurghada')
+  })).json();
+  assert.equal(longForecast.retrievedAt, '2026-12-19T12:10:00Z');
+  assert.equal(longForecast.updatedAt, '2026-12-19T11:00:00Z');
+});
+
+test('forecast and station observations can be refreshed independently', async (t) => {
+  const originalEnv = process.env.NODE_ENV;
+  t.after(() => {
+    if (originalEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = originalEnv;
+  });
+  process.env.NODE_ENV = 'development';
+  const requested = [];
+  t.mock.method(rawWeatherHistory, 'latest', async ({ resource }) => {
+    requested.push(resource);
+    return {
+      fetchedAt: '2026-12-19T12:10:00Z',
+      payloadJson: JSON.stringify(resource === 'locationforecast'
+        ? { properties: { timeseries: [{ time: '2026-12-19T13:00:00Z', data: { instant: { details: {} } } }] } }
+        : { features: [] })
+    };
+  });
+  const forecast = await GET({ url: new URL('http://localhost/api/weather?city=aarhus&part=forecast') });
+  assert.equal(forecast.status, 200);
+  assert.equal((await forecast.json()).forecastRetrievedAt, '2026-12-19T12:10:00Z');
+  assert.deepEqual(requested, ['locationforecast']);
+  requested.length = 0;
+  const observations = await GET({ url: new URL('http://localhost/api/weather?city=aarhus&part=observations') });
+  assert.equal(observations.status, 200);
+  assert.ok(requested.length > 0);
+  assert.ok(requested.every((resource) => resource.startsWith('observation-')));
+  assert.equal((await GET({ url: new URL('http://localhost/api/weather?city=hurghada&part=observations') })).status, 400);
+  for (const part of ['', 'bad', 'forecast&part=forecast']) {
+    assert.equal((await GET({ url: new URL(`http://localhost/api/weather?part=${part}`) })).status, 400);
+  }
+});

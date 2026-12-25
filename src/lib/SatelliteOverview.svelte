@@ -41,7 +41,9 @@
   $effect(() => {
     onTimelineChange?.({
       times: frames.map((item) => item.time), index, playing, loading: loading || imageError,
-      source: 'DMI satellit · observation', select: selectTimelineIndex, toggle
+      source: 'DMI satellit · observation',
+      dataRetrievedAt: Number.isSafeInteger(frame?.capturedAt) ? frame.capturedAt : null,
+      select: selectTimelineIndex, toggle, refresh: loadFrames
     });
   });
 
@@ -117,6 +119,7 @@
         }
       });
       if (request.signal.aborted || destroyed) return;
+      if (frames.length && !preloaded.loaded.length) throw new Error('Ingen satellitbilleder kunne opdateres');
       images = preloaded.loaded.map((item) => item.image);
       frames = preloaded.loaded.map((item) => item.frame);
       failed = preloaded.failed;
@@ -180,11 +183,13 @@
       </div>
     </div>
     {#if !onTimelineChange}<div class="controls">
+      <button onclick={loadFrames} disabled={loading}>Opdater dette kort</button>
       <button onclick={toggle} disabled={loading || frames.length < 2 || imageError}>{playing ? 'Pause' : 'Afspil'}</button>
       <label for="satellite-time">Tidspunkt</label>
       <input id="satellite-time" type="range" min="0" max={frames.length - 1} step="1" value={index} disabled={loading || frames.length < 2} oninput={(event) => selectTimelineIndex(Number(event.currentTarget.value))} />
       <output for="satellite-time" aria-live="polite">{displayTime(frame.time)}</output>
     </div>{/if}
+    {#if !onTimelineChange}<p class="note">Billeddata hentet: {Number.isSafeInteger(frame.capturedAt) ? displayTime(frame.capturedAt) : 'ukendt'}.</p>{/if}
     {#if loading}<p class="note" role="status">Forindlæser øvrige satellitbilleder {progress} …</p>{/if}
     {#if imageError}<p class="notice" role="status">Satellitbilledet kunne ikke vises.</p>{/if}
   {:else if loading}

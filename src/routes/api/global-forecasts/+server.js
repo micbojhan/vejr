@@ -3,37 +3,35 @@ import { getCity } from '../../../lib/cities.js';
 import { fetchCmaForecast, fetchGemForecast, fetchGfsForecast, fetchJmaForecast } from '../../../lib/server/european-forecasts.js';
 import { historyWarning, recordHistory } from '../../../lib/server/history-recording.js';
 
+const sources = [
+  { id: 'gfs', label: 'GFS', fetch: fetchGfsForecast },
+  { id: 'gem', label: 'GEM', fetch: fetchGemForecast },
+  { id: 'jma', label: 'JMA', fetch: fetchJmaForecast },
+  { id: 'cma', label: 'CMA', fetch: fetchCmaForecast }
+];
+
 export async function GET({ url }) {
   const city = getCity(url.searchParams);
   if (!city) return json({ error: 'Ukendt by.' }, { status: 400, headers: { 'Cache-Control': 'no-store' } });
-
-  const [gfs, gem, jma, cma] = await Promise.allSettled([
-    fetchGfsForecast(city), fetchGemForecast(city), fetchJmaForecast(city), fetchCmaForecast(city)
-  ]);
-  if (gfs.status === 'rejected') console.error('Kunne ikke hente GFS-prognosen:', gfs.reason);
-  if (gem.status === 'rejected') console.error('Kunne ikke hente GEM-prognosen:', gem.reason);
-  if (jma.status === 'rejected') console.error('Kunne ikke hente JMA-prognosen:', jma.reason);
-  if (cma.status === 'rejected') console.error('Kunne ikke hente CMA-prognosen:', cma.reason);
-
+  const requested = url.searchParams.getAll('source');
+  if (requested.length > 1 || (requested.length && !sources.some((source) => source.id === requested[0]))) {
+    return json({ error: 'Ukendt model.' }, { status: 400, headers: { 'Cache-Control': 'no-store' } });
+  }
+  const selected = requested.length ? sources.filter((source) => source.id === requested[0]) : sources;
+  const results = await Promise.allSettled(selected.map((source) => source.fetch(city)));
   const forecasts = [];
-  if (gfs.status === 'fulfilled') forecasts.push({
-    source: 'gfs', points: gfs.value.points, sourceRetrievedAt: gfs.value.retrievedAt
-  });
-  if (gem.status === 'fulfilled') forecasts.push({
-    source: 'gem', points: gem.value.points, sourceRetrievedAt: gem.value.retrievedAt
-  });
-  if (jma.status === 'fulfilled') forecasts.push({
-    source: 'jma', points: jma.value.points, sourceRetrievedAt: jma.value.retrievedAt
-  });
-  if (cma.status === 'fulfilled') forecasts.push({
-    source: 'cma', points: cma.value.points, sourceRetrievedAt: cma.value.retrievedAt
-  });
+  const response = {};
+  for (const [index, source] of selected.entries()) {
+    const result = results[index];
+    if (result.status === 'fulfilled') {
+      forecasts.push({ source: source.id, points: result.value.points, sourceRetrievedAt: result.value.retrievedAt });
+      response[source.id] = { data: result.value };
+    } else {
+      console.error(`Kunne ikke hente ${source.label}-prognosen:`, result.reason);
+      response[source.id] = { error: `${source.label}-prognosen fra Open-Meteo er ikke tilgængelig.` };
+    }
+  }
+
   const failures = await recordHistory({ city: city.id, forecasts });
-  return json({
-    gfs: gfs.status === 'fulfilled' ? { data: gfs.value } : { error: 'GFS-prognosen fra Open-Meteo er ikke tilgængelig.' },
-    gem: gem.status === 'fulfilled' ? { data: gem.value } : { error: 'GEM-prognosen fra Open-Meteo er ikke tilgængelig.' },
-    jma: jma.status === 'fulfilled' ? { data: jma.value } : { error: 'JMA-prognosen fra Open-Meteo er ikke tilgængelig.' },
-    cma: cma.status === 'fulfilled' ? { data: cma.value } : { error: 'CMA-prognosen fra Open-Meteo er ikke tilgængelig.' },
-    ...historyWarning(failures)
-  }, { headers: { 'Cache-Control': 'no-store' } });
+  return json({ ...response, ...historyWarning(failures) }, { headers: { 'Cache-Control': 'no-store' } });
 }

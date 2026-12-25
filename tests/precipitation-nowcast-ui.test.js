@@ -45,6 +45,8 @@ test('accepts the exact archived observation and forecast representation only', 
 
 test('labels observations and forecasts separately and never interprets missing data as dry', () => {
   const body = render(PrecipitationNowcast, { props: { city, nowcast } }).body;
+  assert.match(body, /Opdater radardata/);
+  assert.match(body, /Billeddata hentet:/);
   assert.match(body, /Observation/);
   assert.match(body, /Prognose/);
   assert.match(body, /Radardækning er ukendt/);

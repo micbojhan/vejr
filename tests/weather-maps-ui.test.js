@@ -16,6 +16,8 @@ test('one map selector and common timeline expose available Danish layers', () =
   const body = render(WeatherMaps, { props: { city: cities.aarhus } }).body;
   assert.match(body, /Kort og kilde/);
   assert.match(body, /Fælles tidslinje for vejrkort/);
+  assert.match(body, /Opdater dette kort/);
+  assert.match(body, /Data hentet: ukendt/);
   assert.match(body, /Radar · RainViewer/);
   assert.match(body, /Satellit · DMI/);
   assert.match(body, /Radar, nedbør, vind og temperatur · DMI/);
