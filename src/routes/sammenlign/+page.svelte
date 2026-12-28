@@ -239,4 +239,11 @@
   table { border-collapse: collapse; font-size: .85rem; white-space: nowrap; }
   th, td { padding: .4rem .6rem; text-align: left; border-bottom: 1px solid #253a55; }
   a { color: #a9d8ff; }
+  @media (max-width: 600px) {
+    h1 { font-size: 1.65rem; }
+    .cities, .local-times { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
+    .city-toggle { font-size: .85rem; padding: .5rem; }
+    .city small, .local-times span { font-size: .75rem; }
+    .swatch { width: 1.4rem; margin-right: .35rem; }
+  }
 </style>
