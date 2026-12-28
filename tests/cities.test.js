@@ -3,6 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { cities, getCity, hasDmiSiteCoverage } from '../src/lib/cities.js';
+import { stations, stationForCity } from '../src/lib/stations.js';
 import { load } from '../src/routes/+page.server.js';
 import { forecastHistory } from '../src/lib/server/forecast-history.js';
 import { rawWeatherHistory } from '../src/lib/server/raw-weather-history.js';
@@ -43,7 +44,20 @@ const event = (query = '') => ({ url: new URL(`http://localhost/${query}`) });
 
 test('byvalg har en standard og afviser ukendte eller gentagne værdier', async () => {
   assert.equal(getCity(new URLSearchParams()), cities.aarhus);
-  assert.equal(load(event('?city=langaa')).city, cities.langaa);
+  assert.deepEqual(Object.keys(cities), ['aarhus', 'silkeborg', 'hurghada', 'playa-del-ingles']);
+  assert.deepEqual(Object.keys(stations).sort(), ['05135', '06039', '06068', '06072']);
+  assert.equal(stationForCity('aarhus').id, '06072');
+  assert.equal(load(event('?city=aarhus')).station, stations['06072']);
+  assert.equal(load(event('?station=06072')).city, cities.aarhus);
+  assert.equal(load(event('?station=06072')).station, stations['06072']);
+  assert.equal(stationForCity('silkeborg').id, '06068');
+  assert.equal(load(event('?city=playa-del-ingles')).city, cities['playa-del-ingles']);
+  assert.equal(load(event('?city=playa-del-ingles')).station, undefined);
+  assert.equal(cities['playa-del-ingles'].timeZone, 'Atlantic/Canary');
+  assert.equal(hasDmiSiteCoverage(cities['playa-del-ingles']), false);
+  for (const removed of ['langaa', 'laurbjerg', 'hadsten', 'sparkaer']) {
+    assert.throws(() => load(event(`?city=${removed}`)), (error) => error.status === 404);
+  }
   assert.equal(load(event('?city=hurghada')).city, cities.hurghada);
   assert.equal(load(event('?city=hurghada')).station, undefined);
   assert.equal(load(event('?city=hurghada')).climate, null);

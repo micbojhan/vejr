@@ -16,8 +16,6 @@ const indexFreshMs = 5 * 60 * 1000;
 const observationsFreshMs = 10 * 60 * 1000;
 const failureCooldownMs = 15 * 60 * 1000;
 const maxImageBytes = 2 * 1024 * 1024;
-const maxArchivedTiles = 8_000;
-const maxArchivedTileBytes = 256 * 1024 * 1024;
 const dbFilename = 'bbc-maps.sqlite';
 
 function currentTimestamp(now) {
@@ -242,17 +240,8 @@ export function createBbcMapStore({ directory = path.resolve('.env.bbc-maps'), n
       Number(db.prepare('DELETE FROM bbc_map_json_history WHERE archived_at < ?').run(jsonBefore).changes) +
       Number(db.prepare('DELETE FROM bbc_map_request_urls WHERE requested_at < ?').run(jsonBefore).changes) +
       Number(db.prepare('DELETE FROM bbc_map_tiles WHERE archived_at < ?').run(before).changes);
-    const extra = Number(db.prepare(`DELETE FROM bbc_map_tiles WHERE tile_key IN (
-      SELECT tile_key FROM bbc_map_tiles ORDER BY archived_at DESC, tile_key LIMIT -1 OFFSET ?
-    )`).run(maxArchivedTiles).changes);
-    const oversized = Number(db.prepare(`DELETE FROM bbc_map_tiles WHERE tile_key IN (
-      SELECT tile_key FROM (
-        SELECT tile_key, SUM(length(image)) OVER (ORDER BY archived_at DESC, tile_key) AS total_bytes
-        FROM bbc_map_tiles
-      ) WHERE total_bytes > ?
-    )`).run(maxArchivedTileBytes).changes);
-    if (deleted || extra || oversized) db.exec('PRAGMA incremental_vacuum');
-    return deleted + extra + oversized;
+    if (deleted) db.exec('PRAGMA incremental_vacuum');
+    return deleted;
   }
 
   async function saveResource(resource, payload, { archivePayload = payload } = {}) {

@@ -28,7 +28,7 @@ async function renderComponent(path, dev, props, selectedPeriod) {
 }
 
 const city = { id: 'aarhus', name: 'Aarhus', yrId: '2624652', lat: 56, lon: 10 };
-const station = stations['06072'];
+const station = stations['06039'];
 const climate = { date: '2026-12-19', maps: [{ id: '601', name: 'Nedbør', url: '/api/dmi-map-images/climate/601-20261219' }] };
 
 test('Yr celestial display shows each source retrieval time in the selected city timezone', async () => {
@@ -161,7 +161,7 @@ test('stationsvalg viser alle stationer og den tilknyttede by uden at forveksle 
   });
   assert.match(nav, /<details class="stations[^"]*" open="">/);
   const cityNav = await renderComponent('../src/lib/Navigation.svelte', false, {
-    city, station: stations['06072'], selectedStation: false
+    city, station: stations['06039'], selectedStation: false
   });
   assert.match(cityNav, /<details class="stations[^"]*">/);
   for (const item of Object.values(stations)) {
@@ -169,6 +169,7 @@ test('stationsvalg viser alle stationer og den tilknyttede by uden at forveksle 
     assert.ok(nav.includes(item.name));
   }
   assert.match(nav, /station=05135" aria-current="page"/);
+  assert.match(nav, /href="\/sammenlign"[^>]*>Sammenlign byer/);
   for (const item of Object.values(stations)) {
     const data = load({ url: new URL(`http://localhost/?station=${item.id}`) });
     assert.equal(data.station.id, item.id);
@@ -183,9 +184,21 @@ test('stationsvalg viser alle stationer og den tilknyttede by uden at forveksle 
   for (const city of Object.values(cities)) {
     assert.equal(Boolean(load({ url: new URL(`http://localhost/?city=${city.id}`) }).station), city.coverage.dmi);
   }
-  assert.equal(load({ url: new URL('http://localhost/?city=sparkaer') }).station.id, '06069');
+  assert.throws(() => load({ url: new URL('http://localhost/?city=sparkaer') }), { status: 404 });
   assert.throws(() => load({ url: new URL('http://localhost/?station=invalid') }), { status: 404 });
   assert.throws(() => load({ url: new URL('http://localhost/?station=06072&station=06039') }), { status: 404 });
+});
+
+test('bysammenligningen har selvstændig navigation og viser indlæsningstilstanden', async () => {
+  const nav = await renderComponent('../src/lib/Navigation.svelte', false, { comparison: true });
+  assert.match(nav, /href="\/sammenlign" aria-current="page"/);
+  assert.doesNotMatch(nav, /Vejrstationer/);
+  const body = await renderComponent('../src/routes/sammenlign/+page.svelte', false, {});
+  assert.match(body, /Sammenlign byernes vejr/);
+  assert.match(body, /Henter sammenlignelige prognoser/);
+  for (const city of Object.values(cities)) assert.ok(body.includes(city.name));
+  assert.match(body, /24 timer/);
+  assert.match(body, /48 timer/);
 });
 
 test('historiske målinger vises særskilt fra prognoser i grafen', async () => {
@@ -280,7 +293,7 @@ test('grafen viser nærmeste historiske prognose og sammenligningsgrundlaget', a
       points: points.map(({ time }) => ({ time, temperature: 2 })) }], errors: [] }
   });
   assert.match(body, /Tættest på DMI station: Ødum: MET Norway/);
-  for (const label of ['I forgårs', ...Array.from({ length: 8 }, (_, index) => `${index + 3} dage siden`),
+  for (const label of ['I forgårs', ...Array.from({ length: 28 }, (_, index) => `${index + 3} dage siden`),
     'I går', 'I dag', '18 timer før og efter nu', '24 timer før og efter nu']) {
     assert.ok(body.includes(`>${label}${label === 'I går' || label === 'I forgårs' || label.endsWith('dage siden') ? ' (' : '</option>'}`));
   }

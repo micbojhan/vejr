@@ -13,5 +13,5 @@ export async function getDiskRetention({ directory = path.resolve('.'), getStats
     throw new Error('Kan ikke bestemme ledig diskplads');
   }
   const lowSpace = freeBytes < LOW_SPACE_BYTES && freeBytes / totalBytes < 0.1;
-  return { freeBytes, totalBytes, lowSpace, retentionDays: lowSpace ? 14 : 30 };
+  return { freeBytes, totalBytes, lowSpace, retentionDays: 30 };
 }

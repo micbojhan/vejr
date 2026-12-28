@@ -8,7 +8,7 @@ const minimumCacheTime = 5 * 60 * 1000;
 export function createNordicRadarClient(fetchImpl = fetch, now = () => Date.now(), { directory = path.resolve('.env.met-cache') } = {}) {
   const getCached = createMetCacheStore({ directory, now, failureCooldown: minimumCacheTime });
 
-  return async function fetchNordicRadar() {
+  async function fetchNordicRadar() {
     const record = await getCached(url, async (previous, { observeResponse }) => {
       const headers = { Accept: 'image/gif', 'User-Agent': userAgent };
       if (previous?.lastModified) headers['If-Modified-Since'] = previous.lastModified;
@@ -50,7 +50,9 @@ export function createNordicRadarClient(fetchImpl = fetch, now = () => Date.now(
       retrievedAt: typeof record.retrievedAt === 'string' && Number.isFinite(Date.parse(record.retrievedAt))
         ? record.retrievedAt : null
     };
-  };
+  }
+  fetchNordicRadar.cleanup = () => getCached.cleanupImage(url, 24 * 60 * 60 * 1000);
+  return fetchNordicRadar;
 }
 
 export const fetchNordicRadar = createNordicRadarClient((...args) => fetch(...args));

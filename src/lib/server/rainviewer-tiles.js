@@ -5,9 +5,8 @@ import { PNG } from 'pngjs';
 import { fetchRadarTimeline } from './rainviewer.js';
 
 const maxBytes = 1024 * 1024;
-const maxTiles = 400;
 const day = 24 * 60 * 60 * 1000;
-const maxAge = 7 * day;
+const maxAge = day;
 
 export class RainviewerTileInputError extends Error {}
 
@@ -118,8 +117,8 @@ export function createRainviewerTileClient({
       }
     }
     const cached = await withDatabase((db) => db.prepare(
-      'SELECT image, expires_at FROM rainviewer_tiles WHERE tile_key = ? AND expires_at > ?'
-    ).get(key, now()));
+      'SELECT image, expires_at FROM rainviewer_tiles WHERE tile_key = ? AND expires_at > ? AND fetched_at > ?'
+    ).get(key, now(), now() - maxAge));
     if (cached) return { image: Buffer.from(cached.image), expiresAt: cached.expires_at };
 
     const prefix = tile.kind === 'radar' ? `radar/${tile.frame}` : 'coverage/0';
@@ -142,10 +141,7 @@ export function createRainviewerTileClient({
           db.prepare(`INSERT INTO rainviewer_tiles (tile_key, fetched_at, expires_at, image) VALUES (?, ?, ?, ?)
             ON CONFLICT(tile_key) DO UPDATE SET fetched_at = excluded.fetched_at,
               expires_at = excluded.expires_at, image = excluded.image`).run(key, fetchedAt, expiresAt, image);
-          db.prepare('DELETE FROM rainviewer_tiles WHERE expires_at <= ?').run(fetchedAt);
-          db.prepare(`DELETE FROM rainviewer_tiles WHERE tile_key IN (
-            SELECT tile_key FROM rainviewer_tiles ORDER BY fetched_at DESC, tile_key LIMIT -1 OFFSET ?
-          )`).run(maxTiles);
+          db.prepare('DELETE FROM rainviewer_tiles WHERE fetched_at <= ?').run(fetchedAt - maxAge);
           db.exec('COMMIT');
         } catch (error) {
           db.exec('ROLLBACK');
@@ -156,13 +152,18 @@ export function createRainviewerTileClient({
     return { image, expiresAt };
   }
 
-  return function getTile(key) {
+  function getTile(key) {
     const tile = parseTile(key);
     if (pending.has(key)) return pending.get(key);
     const request = load(key, tile).finally(() => pending.delete(key));
     pending.set(key, request);
     return request;
-  };
+  }
+  getTile.cleanup = () => withDatabase((db) => {
+    const time = now();
+    return db.prepare('DELETE FROM rainviewer_tiles WHERE fetched_at <= ?').run(time - maxAge).changes;
+  });
+  return getTile;
 }
 
 export const fetchRainviewerTile = createRainviewerTileClient();

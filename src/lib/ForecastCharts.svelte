@@ -56,7 +56,7 @@
     ? splitForecastDays(buckets, futureSources, city.timeZone) : buckets);
   let ensembleRanges = $derived(ensembleNoonTemperatureRanges(
     ['week2', 'week3'].includes(selectedPeriod) || calendarWeekIndex >= 0 ? buckets : periods.daily[21], city.timeZone));
-  const pastPeriodValues = Array.from({ length: 9 }, (_, index) => `past${10 - index}`);
+  const pastPeriodValues = Array.from({ length: 29 }, (_, index) => `past${30 - index}`);
   const futurePeriodValues = Array.from({ length: 18 }, (_, index) => `day${index + 3}`);
   let hasHistory = $derived(pastPeriodValues.includes(selectedPeriod) || ['yesterday', 'today', 'centered3', 'centered', 'centered18', 'centered24'].includes(selectedPeriod));
   let hasPendingLoads = $derived(Boolean(graphHistoryLoading || (hasHistory && actualHistoryLoading) ||
@@ -593,7 +593,8 @@
       <summary>Kilder og licenser</summary>
       <p class="attribution">Prognoser fra <a href="https://www.yr.no/">Yr</a>, <a href="https://api.met.no/">MET Norway</a>, <a href="https://www.dmi.dk/">DMI</a>, DWD, <a href="https://www.knmi.nl/">KNMI</a>, <a href="https://www.ecmwf.int/">ECMWF</a>, <a href="https://meteofrance.com/">Météo-France</a>, <a href="https://www.chmi.cz/">CHMI</a> og <a href="https://www.metoffice.gov.uk/">Met Office</a>; modellerne fra DWD, KNMI, ECMWF, Météo-France, CHMI og Met Office leveres og bearbejdes af <a href="https://open-meteo.com/">Open-Meteo</a>. Data er bearbejdet og sammenlignet. ECMWF, MET Norway, KNMI og Open-Meteo: <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. Powered by Met Office data: <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>; beregninger baseret på Met Office-data skal deles på samme eller kompatible vilkår.</p>
       <p class="attribution">Globale prognoser fra <a href="https://www.weather.gov/">NOAA</a>, <a href="https://weather.gc.ca/">Canadas vejrtjeneste</a> og <a href="https://www.jma.go.jp/">JMA</a>, leveret og bearbejdet af <a href="https://open-meteo.com/">Open-Meteo</a> (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>).</p>
-      {#if city.id === 'hurghada'}<p class="attribution">Historiske målinger: <a href="https://registry.opendata.aws/noaa-ghcnh/">NOAA GHCNh</a>, Hurghada lufthavn HEGN (CC0; forsinkede data). Supplerende reference: <a href="https://open-meteo.com/en/docs/historical-weather-api">Open-Meteo Historical Weather API</a>, ECMWF IFS 9 km reanalyse (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>). Reanalyse er en observationstilpasset modelanalyse, ikke en lokal målestation.</p>{/if}
+      {#if city.id === 'hurghada'}<p class="attribution">Historiske målinger: <a href="https://registry.opendata.aws/noaa-ghcnh/">NOAA GHCNh</a>, Hurghada lufthavn HEGN (CC0; forsinkede data).</p>{/if}
+      {#if city.coverage?.dmi === false}<p class="attribution">Historisk reanalyse: <a href="https://open-meteo.com/en/docs/historical-weather-api">Open-Meteo Historical Weather API</a>, ECMWF IFS 9 km (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>). Reanalyse er en observationstilpasset modelanalyse, ikke en lokal målestation.</p>{/if}
       {#if city.bbcId}<p class="attribution">Prognose fra <a href={`https://www.bbc.com/weather/${city.bbcId}`}>BBC Weather</a>.</p>{/if}
     </details>
     <details class="method-details">

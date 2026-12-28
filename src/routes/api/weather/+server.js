@@ -3,7 +3,7 @@ import { fetchDmiObservations, fetchMetForecast, fetchWeather } from '../../../l
 import { fetchMetJsonWithMetadata } from '../../../lib/server/met.js';
 import { historyWarning, recordHistory } from '../../../lib/server/history-recording.js';
 import { getCity } from '../../../lib/cities.js';
-import { stations } from '../../../lib/stations.js';
+import { stations, stationForCity } from '../../../lib/stations.js';
 
 export async function GET({ url } = { url: new URL('http://localhost/') }) {
   const city = getCity(url.searchParams);
@@ -14,7 +14,7 @@ export async function GET({ url } = { url: new URL('http://localhost/') }) {
     return json({ error: 'Ukendt vejrdataområde.' }, { status: 400, headers: { 'Cache-Control': 'no-store' } });
   }
   const hasDmiCoverage = city.coverage?.dmi !== false;
-  const stationId = hasDmiCoverage ? (stationValues.length ? stationValues[0] : '06072') : null;
+  const stationId = hasDmiCoverage ? (stationValues.length ? stationValues[0] : stationForCity(city.id)?.id) : null;
   if (stationValues.length > 1 || (hasDmiCoverage && !Object.hasOwn(stations, stationId)) ||
       (!hasDmiCoverage && stationValues.length > 0)) {
     return json({ error: 'Ukendt station.' }, { status: 400, headers: { 'Cache-Control': 'no-store' } });

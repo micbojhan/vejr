@@ -32,7 +32,7 @@ export function dmiBackfillJobs() {
       for (const parameter of climateParameters) jobs.push({ kind: 'municipality', id, parameter, resolution });
     }
   }
-  for (const id of new Set([...Object.keys(stations), '06180', '05202'])) {
+  for (const id of Object.keys(stations)) {
     for (const parameter of stationClimateParameters) jobs.push({ kind: 'stationClimate', id, parameter });
   }
   return jobs;

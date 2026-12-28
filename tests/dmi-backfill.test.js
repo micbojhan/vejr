@@ -51,6 +51,9 @@ test('backfill rejects unsafe pagination and reports failed resources', async ()
   assert.match(result.failures[0].error, /Unsafe/);
   assert.deepEqual(saved, []);
   const jobs = dmiBackfillJobs();
-  assert.ok(jobs.some((job) => job.kind === 'stationClimate' && job.id === '06072' && job.parameter === 'mean_temp'));
-  assert.ok(jobs.some((job) => job.kind === 'municipality' && job.id === '0791' && job.resolution === 'hour'));
+  assert.ok(jobs.some((job) => job.kind === 'stationClimate' && job.id === '06039' && job.parameter === 'mean_temp'));
+  assert.ok(jobs.some((job) => job.kind === 'observation' && job.id === '06072' && job.parameter === 'temp_dry'));
+  assert.ok(jobs.some((job) => job.kind === 'municipality' && job.id === '0740' && job.resolution === 'hour'));
+  assert.ok(jobs.filter((job) => job.kind !== 'municipality').every((job) =>
+    ['06039', '06068', '06072', '05135'].includes(job.id)));
 });

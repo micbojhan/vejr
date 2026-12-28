@@ -199,6 +199,31 @@ test('does not copy stale data, even when an older archive has a newer fetched t
   assert.deepEqual(await store.snapshotLatest(), { created: 0 });
 });
 
+test('collector snapshots skip removed cities, stations, municipalities and extra map forecasts', async (t) => {
+  const dir = await directory(t);
+  let time = Date.parse('2026-03-29T22:30:00Z');
+  const store = createRawWeatherHistory({ directory: dir, now: () => time });
+  const fetchedAt = new Date(time).toISOString();
+  for (const input of [
+    { source: 'met', resource: 'forecast', city: 'aarhus' },
+    { source: 'met', resource: 'forecast', city: 'hadsten' },
+    { source: 'dmi-observation', resource: 'observation-06039-temp_dry' },
+    { source: 'dmi-observation', resource: 'p-06072-temp_dry-1' },
+    { source: 'dmi-climate', resource: 'municipality-0751-mean_temp-hour' },
+    { source: 'dmi-climate', resource: 'p-0710-mean_temp-hour-1' },
+    { source: 'dmi-map', resource: 'area-1' },
+    { source: 'dmi-map', resource: 'forecast-2620956' },
+    { source: 'dmi-site', resource: 'forecast-2620956' }
+  ]) await store.save({ ...input, fetchedAt, payload: { retained: true } });
+  time += 15 * 60_000;
+  assert.deepEqual(await store.snapshotLatest({
+    cityIds: ['aarhus'], stationIds: ['06039'], municipalityIds: ['0751']
+  }), { created: 4 });
+  assert.equal((await store.list({ city: 'hadsten' })).length, 1);
+  assert.equal((await store.list({ source: 'dmi-observation', resource: 'p-06072-temp_dry-1' })).length, 1);
+  assert.equal((await store.list({ source: 'dmi-map', resource: 'forecast-2620956' })).length, 1);
+});
+
 test('concurrent processes make only one quarter-hour fallback snapshot', async (t) => {
   const dir = await directory(t);
   const start = Date.parse('2026-06-01T10:00:00Z');

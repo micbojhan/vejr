@@ -271,7 +271,12 @@ export function createRawWeatherHistory({ directory = path.resolve('.env.forecas
     });
   }
 
-  async function snapshotLatest() {
+  async function snapshotLatest({ cityIds, stationIds, municipalityIds } = {}) {
+    for (const [name, ids] of Object.entries({ cityIds, stationIds, municipalityIds })) {
+      if (ids !== undefined && (!Array.isArray(ids) || ids.some((id) => typeof id !== 'string' || !id))) {
+        throw new TypeError(`Invalid ${name}`);
+      }
+    }
     return withDatabase((db) => {
       db.exec('BEGIN IMMEDIATE');
       try {
@@ -279,7 +284,7 @@ export function createRawWeatherHistory({ directory = path.resolve('.env.forecas
         const bucket = Math.floor(archivedAt / 900000) * 900000;
         const cutoff = archivedAt - RETENTION_MS;
         const candidates = db.prepare(`
-          SELECT candidate.id, candidate.source_fetched_at FROM (
+          SELECT candidate.id, candidate.source, candidate.resource, candidate.city, candidate.source_fetched_at FROM (
             SELECT id, source, resource, city, source_fetched_at, ROW_NUMBER() OVER (
               PARTITION BY source, resource, city ORDER BY archived_at DESC, id DESC
             ) AS position
@@ -300,6 +305,17 @@ export function createRawWeatherHistory({ directory = path.resolve('.env.forecas
           FROM raw_weather_snapshots WHERE id = ?`);
         let created = 0;
         for (const row of candidates) {
+          if (cityIds && row.city !== null && !cityIds.includes(row.city)) continue;
+          if (stationIds && row.source === 'dmi-observation') {
+            const station = /^(?:observation|p)-([^-]+)-/.exec(row.resource)?.[1];
+            if (!station || !stationIds.includes(station)) continue;
+          }
+          if (municipalityIds && row.source === 'dmi-climate') {
+            const municipality = /^(?:municipality|p)-([^-]+)-/.exec(row.resource)?.[1];
+            if (!municipality || !municipalityIds.includes(municipality)) continue;
+          }
+          if (cityIds && (row.source === 'dmi-map' || row.source === 'dmi-site') &&
+              /^forecast-\d+$/.test(row.resource)) continue;
           timestamp(row.source_fetched_at, 'fetchedAt');
           JSON.parse(getPayload.get(row.id).payload_json);
           if (Date.parse(row.source_fetched_at) < cutoff) continue;

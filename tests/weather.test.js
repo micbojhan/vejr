@@ -279,8 +279,10 @@ test('genbruger DMI-observationer når MET fejler og indtil observationernes cac
   assert.equal(dmiCalls, 16);
   await Promise.all([getObservations('06039'), getObservations('06039'), getObservations('06068')]);
   assert.equal(dmiCalls, 32);
-  await getObservations('06072');
-  assert.equal(dmiCalls, 32);
+  await getObservations('05135');
+  assert.equal(dmiCalls, 40);
+  await getObservations('06039');
+  assert.equal(dmiCalls, 40);
   });
 });
 

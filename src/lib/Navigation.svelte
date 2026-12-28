@@ -1,16 +1,17 @@
 <script>
   import { cities } from './cities.js';
   import { stations } from './stations.js';
-  let { city, station, selectedStation = false } = $props();
+  let { city, station, selectedStation = false, comparison = false } = $props();
 </script>
 
 <nav aria-label="Vejrsider" data-sveltekit-reload>
   <span>Byer:</span>
   {#each Object.values(cities) as place (place.id)}
-    <a href={place.id === 'aarhus' ? '/' : `/?city=${place.id}`} aria-current={!selectedStation && city.id === place.id ? 'page' : undefined}>{place.name}</a>
+    <a href={place.id === 'aarhus' ? '/' : `/?city=${place.id}`} aria-current={!comparison && !selectedStation && city?.id === place.id ? 'page' : undefined}>{place.name}</a>
   {/each}
+  <a href="/sammenlign" aria-current={comparison ? 'page' : undefined}>Sammenlign byer</a>
 </nav>
-{#if city.coverage?.dmi !== false}
+{#if city && !comparison && city.coverage?.dmi !== false}
   <details class="stations" open={selectedStation}>
     <summary>Vejrstationer</summary>
     <nav aria-label="Vejrstationer" data-sveltekit-reload>

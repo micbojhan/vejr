@@ -67,7 +67,7 @@ test('route validates station, serves archive hits and fetches missing observati
   };
 
   for (const id of Object.keys(stations)) {
-    const response = await GET({ url: new URL(`http://localhost/api/weather?city=silkeborg&station=${id}`) });
+    const response = await GET({ url: new URL(`http://localhost/api/weather?city=aarhus&station=${id}`) });
     assert.equal(response.status, 200);
     assert.equal(response.headers.get('Cache-Control'), 'no-store');
     const data = await response.json();
@@ -95,6 +95,7 @@ test('route validates station, serves archive hits and fetches missing observati
   assert.deepEqual(hurghadaData.observations, {});
   assert.match(hurghadaData.observationError, /ikke tilgængelige uden for DMI’s dækningsområde/);
   assert.equal((await (await GET()).json()).stationId, '06072');
+  assert.equal((await (await GET({ url: new URL('http://localhost/api/weather?city=silkeborg&part=observations') })).json()).stationId, '06068');
   for (const query of ['station=', 'station=unknown', 'station=__proto__', 'station=06072&station=06039', 'city=unknown', 'city=hurghada&station=06072']) {
     assert.equal((await GET({ url: new URL(`http://localhost/api/weather?${query}`) })).status, 400);
   }
@@ -123,15 +124,15 @@ test('returns archived measurements when MET fails, then falls back live when ob
   let available = true;
   rawWeatherHistory.latest = async () => available ? {
     payloadJson: JSON.stringify({ features: [{ properties: {
-      value: 4, observed: '2026-12-19T12:00:00Z', stationId: '06049'
+      value: 4, observed: '2026-12-19T12:00:00Z', stationId: '06068'
     } }] }),
     fetchedAt: '2026-12-19T12:10:00Z'
   } : null;
-  const url = new URL('http://localhost/api/weather?city=langaa&station=06049');
+  const url = new URL('http://localhost/api/weather?city=silkeborg&station=06068');
   const response = await GET({ url });
   assert.equal(response.status, 200);
   const result = await response.json();
-  assert.equal(result.stationId, '06049');
+  assert.equal(result.stationId, '06068');
   assert.equal(result.observations.temp_dry.value, 4);
   assert.equal(result.updatedAt, '2026-12-19T12:10:00Z');
   assert.equal(result.observationError, undefined);

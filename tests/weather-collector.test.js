@@ -7,10 +7,10 @@ import { PNG } from 'pngjs';
 import { createDmiSiteCache } from '../src/lib/server/dmi-site-cache.js';
 import { createForecastHistory } from '../src/lib/server/forecast-history.js';
 import { createDmiCapabilitiesClient } from '../src/lib/server/dmi-capabilities.js';
-import { createDmiMapClient, dmiMapAreas, dmiMapIds, newDmiMapIds } from '../src/lib/server/dmi-map.js';
+import { createDmiMapClient, dmiMapAreas, newDmiMapIds } from '../src/lib/server/dmi-map.js';
 import { dmiWmsLayers } from '../src/lib/dmi-wms-layers.js';
 import { recordHistory } from '../src/lib/server/history-recording.js';
-import { createRawWeatherHistory } from '../src/lib/server/raw-weather-history.js';
+import { createRawWeatherHistory, rawWeatherHistory } from '../src/lib/server/raw-weather-history.js';
 import { createArchivedWeatherFetch } from '../src/lib/server/raw-weather-fetch.js';
 import { createRainAlertClient } from '../src/lib/server/rain-alert.js';
 import { createWeatherCollector } from '../src/lib/server/weather-collector.js';
@@ -98,20 +98,20 @@ function fixtures() {
       const result = { data };
       cached.set(key, result);
       assert.equal(minimumDelay, key === 'collector-hurghada-ghcnh-observations' ? 12 * 60 * 60_000 :
-        key === 'collector-hurghada-historical-weather' || key.endsWith('-gefs-ensemble') ? 6 * 60 * 60_000 : 15 * 60_000);
+        key.endsWith('-historical-weather') || key.endsWith('-gefs-ensemble') ? 6 * 60 * 60_000 : 15 * 60_000);
       return result;
     } catch (error) {
       const result = { error: error.message };
       cached.set(key, result);
       assert.equal(minimumDelay, key === 'collector-hurghada-ghcnh-observations' ? 12 * 60 * 60_000 :
-        key === 'collector-hurghada-historical-weather' || key.endsWith('-gefs-ensemble') ? 6 * 60 * 60_000 : 15 * 60_000);
+        key.endsWith('-historical-weather') || key.endsWith('-gefs-ensemble') ? 6 * 60 * 60_000 : 15 * 60_000);
       return result;
     }
   };
   return {
     calls, clients, saved, errors, cache, getPruned: () => pruned,
     options: {
-      places: [city], stationPlaces: [stations['06072']], clients, cache, spacing: 0, mapEnabled: false, random: () => 0.5,
+      places: [city], stationPlaces: [stations['06039']], clients, cache, spacing: 0, mapEnabled: false, random: () => 0.5,
       prune: async () => { pruned++; },
       snapshotCached: async () => {},
       save: async (value) => { saved.push(value); return []; },
@@ -342,6 +342,18 @@ test('mixed Danish and Hurghada collection keeps Danish DMI feeds only for Danis
   assert.deepEqual(fixture.errors, []);
 });
 
+test('collects Playa del Inglés reanalysis without unsupported Danish jobs', async () => {
+  const fixture = fixtures();
+  fixture.options.places = [cities['playa-del-ingles']];
+  await createWeatherCollector(fixture.options).runOnce();
+  assert.deepEqual(fixture.calls.filter(([job]) => job === 'historical-weather'),
+    [['historical-weather', 'playa-del-ingles']]);
+  assert.equal(fixture.calls.some(([job]) => ['station', 'dmi', 'dmi-model', 'climate', 'ghcnh-observations'].includes(job)), false);
+  assert.ok(fixture.saved.some((entry) => entry.city === 'playa-del-ingles' &&
+    entry.observations?.[0]?.source === 'open-meteo-reanalysis'));
+  assert.deepEqual(fixture.errors, []);
+});
+
 test('GHCNh cooldown survives restart and a failed refresh does not replace archived observations', async (t) => {
   const directory = await mkdtemp(path.resolve('.env.ghcnh-collector-test-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
@@ -376,7 +388,7 @@ test('GHCNh cooldown survives restart and a failed refresh does not replace arch
 test('collects each station once independently of cities and persists separate station keys', async () => {
   const fixture = fixtures();
   fixture.options.places.push({ id: 'silkeborg' });
-  fixture.options.stationPlaces = [...Object.values(stations), stations['06072']];
+  fixture.options.stationPlaces = [...Object.values(stations), stations['06039']];
   const collector = createWeatherCollector(fixture.options);
   await collector.runOnce();
   assert.deepEqual(fixture.calls.filter(([name]) => name === 'station').map(([, id]) => id).sort(),
@@ -409,7 +421,7 @@ test('persists partial observations and enforces station cooldown after errors a
   });
   await create().runOnce();
   assert.equal(calls, 1);
-  assert.ok(fixture.saved.some((entry) => entry.observations?.[0]?.source === 'dmi-odum-06072' &&
+  assert.ok(fixture.saved.some((entry) => entry.observations?.[0]?.source === 'dmi-station-06039' &&
     entry.observations[0].observations.precip_past1h.value === 0));
   assert.ok(fixture.errors.some(([message]) => message.includes('temp_dry: HTTP 503')));
   time += 15 * 60_000 - 1;
@@ -525,7 +537,6 @@ test('continues collecting other sources while a large radar series is downloadi
   fixture.options.mapSpacing = 0;
   fixture.options.wait = async () => {};
   fixture.options.mapClient = { area: async () => {}, capabilities: async () => {}, forecast: async () => {} };
-  fixture.options.nextMapLocation = async () => newDmiMapIds[0];
   let release;
   let otherStarted;
   let radarStarted;
@@ -574,6 +585,7 @@ test('repeats image collection independently while the regular provider round is
   const mainCycle = timers[0].callback();
   try {
     await started;
+    await new Promise(setImmediate);
     assert.equal(imageCollections, 5);
     await timers[1].callback();
     assert.equal(imageCollections, 10);
@@ -596,7 +608,6 @@ test('a cached legacy image group does not suppress independent current-image jo
   fixture.options.mapSpacing = 0;
   fixture.options.wait = async () => {};
   fixture.options.mapClient = { area: async () => {}, capabilities: async () => {}, forecast: async () => {} };
-  fixture.options.nextMapLocation = async () => newDmiMapIds[0];
   await createWeatherCollector(fixture.options).runOnce();
   assert.deepEqual(kinds, ['pressure', 'radar', 'satellite', 'base-osm', 'base-states']);
   assert.deepEqual(fixture.calls.filter(([name]) => name === 'bbc-maps'), [['bbc-maps', '']]);
@@ -632,6 +643,18 @@ test('samples cached JSON every 15 minutes even while a collection round is runn
   await collecting;
 });
 
+test('collector snapshots only active cities, stations and municipalities', async (t) => {
+  const fixture = fixtures();
+  delete fixture.options.snapshotCached;
+  const snapshots = t.mock.method(rawWeatherHistory, 'snapshotLatest', async () => ({ created: 0 }));
+  await createWeatherCollector(fixture.options).runOnce();
+  assert.deepEqual(snapshots.mock.calls[0].arguments[0], {
+    cityIds: ['aarhus', 'silkeborg', 'hurghada', 'playa-del-ingles'],
+    stationIds: ['06072', '06039', '06068', '05135'],
+    municipalityIds: ['0751', '0740']
+  });
+});
+
 test('stores all city forecasts and municipality observations in SQLite', async (t) => {
   const dir = await mkdtemp(path.resolve('.env.collector-test-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -652,7 +675,7 @@ test('stores all city forecasts and municipality observations in SQLite', async 
       assert.ok(records.some((row) => row.city === id && row.source === 'gefs-ensemble'));
       assert.equal(records.filter((row) => row.city === id && row.source.startsWith('dmi-climate-')).length, 3);
     }
-    assert.equal(records.filter((row) => row.source === 'dmi-odum-06072').length, 1);
+    assert.equal(records.filter((row) => row.source === 'dmi-station-06039').length, 1);
   } finally {
     db.close();
   }
@@ -739,7 +762,6 @@ test('collects DMI image frames through the persistent 15-minute collector coold
     mapSpacing: 0,
     wait: async () => {},
     mapClient: { area: async () => {}, capabilities: async () => {}, forecast: async () => {} },
-    nextMapLocation: async () => newDmiMapIds[0],
     cache: createDmiSiteCache({ directory: dir, now: () => time })
   });
   await create().runOnce();
@@ -777,7 +799,6 @@ test('stale radar and satellite locks do not block sibling image resources', asy
     mapSpacing: 0,
     wait: async () => {},
     mapClient: { area: async () => {}, capabilities: async () => {}, forecast: async () => {} },
-    nextMapLocation: async () => newDmiMapIds[0],
     cache: createDmiSiteCache({ directory: dir })
   });
   await collector.runOnce();
@@ -803,7 +824,6 @@ test('preserves radar Retry-After across collection rounds', async (t) => {
   const create = () => createWeatherCollector({
     ...fixture.options, mapEnabled: true, mapSpacing: 0, wait: async () => {},
     mapClient: { area: async () => {}, capabilities: async () => {}, forecast: async () => {} },
-    nextMapLocation: async () => newDmiMapIds[0],
     cache: createDmiSiteCache({ directory: dir, now: () => time })
   });
   await create().runOnce();
@@ -827,7 +847,6 @@ test('preserves radar Retry-After across collection rounds', async (t) => {
   const createSatellite = () => createWeatherCollector({
     ...fixture.options, mapEnabled: true, mapSpacing: 0, wait: async () => {},
     mapClient: { area: async () => {}, capabilities: async () => {}, forecast: async () => {} },
-    nextMapLocation: async () => newDmiMapIds[0],
     cache: createDmiSiteCache({ directory: path.join(dir, 'satellite'), now: () => time })
   });
   await createSatellite().runOnce();
@@ -1012,7 +1031,6 @@ test('limits independent image jobs to two workers', async () => {
   const collector = createWeatherCollector({
     ...fixture.options, mapEnabled: true, mapSpacing: 0, wait: async () => {},
     mapClient: { area: async () => {}, capabilities: async () => {}, forecast: async () => {} },
-    nextMapLocation: async () => newDmiMapIds[0]
   });
   await collector.runOnce();
   assert.equal(maximum, 2);
@@ -1020,7 +1038,7 @@ test('limits independent image jobs to two workers', async () => {
   assert.equal(calls, 28);
 });
 
-test('rotates all new map locations across restarts, caches each resource and archives only actual responses', async (t) => {
+test('collects map areas without fetching forecasts for unrelated locations', async (t) => {
   const dir = await mkdtemp(path.resolve('.env.collector-map-test-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const fixture = fixtures();
@@ -1042,39 +1060,24 @@ test('rotates all new map locations across restarts, caches each resource and ar
   });
   const create = () => createWeatherCollector({
     ...fixture.options, mapEnabled: true, mapSpacing: 0, mapClient: client,
-    nextMapLocation: () => history.nextDmiMapLocation(newDmiMapIds),
     cache: createDmiSiteCache({ directory: path.join(dir, 'cache'), now: () => time })
   });
-  assert.equal(new Set(dmiMapIds).size, 494);
-  assert.equal(newDmiMapIds.length, 491);
-  assert.deepEqual(dmiMapIds.filter((id) => !newDmiMapIds.includes(id)).sort(), ['2614030', '2620956', '2624652']);
   await create().runOnce();
-  assert.equal(calls.filter((url) => url.includes('cmd=llj')).length, 20);
-  assert.equal(calls.length, 33);
+  assert.equal(calls.filter((url) => url.includes('cmd=llj')).length, 0);
+  assert.equal(calls.length, dmiMapAreas.length + 1);
   let rows = await history.list({ source: 'dmi-map' });
-  assert.equal(rows.length, 33);
+  assert.equal(rows.length, dmiMapAreas.length + 1);
   const capability = rows.find((row) => row.resource === 'wms-capabilities');
   assert.deepEqual(JSON.parse(capability.payloadJson), { xml });
-  assert.deepEqual(JSON.parse(rows.find((row) => row.resource.startsWith('forecast-')).payloadJson),
-    { complete: [1, null, 'æ'] });
   assert.deepEqual(JSON.parse(rows.find((row) => row.resource.startsWith('area-')).payloadJson),
     { complete: [1, null, 'æ'] });
   assert.deepEqual(rows.filter((row) => row.resource.startsWith('area-')).map((row) => row.resource).sort(),
     dmiMapAreas.map((area) => `area-${area.replaceAll('/', '-').replaceAll('.', '_')}`).sort());
 
-  // A restart inside the cooldown advances the rotation, but reuses the four fixed resources.
+  // A restart inside the cooldown reuses the fixed map resources.
   await create().runOnce();
-  assert.equal(calls.length, 53);
+  assert.equal(calls.length, dmiMapAreas.length + 1);
   assert.equal(calls.filter((url) => url.includes('GetCapabilities')).length, 1);
-  for (let i = 0; i < 6; i++) {
-    time += 16 * 60_000;
-    const before = calls.length;
-    await create().runOnce();
-    assert.equal(calls.slice(before).filter((url) => url.includes('cmd=llj')).length, 20);
-  }
-  const forecasts = calls.filter((url) => url.includes('cmd=llj')).map((url) => new URL(url).searchParams.get('id'));
-  assert.equal(new Set(forecasts).size, 160);
-  assert.ok(forecasts.every((id) => newDmiMapIds.includes(id)));
   rows = await history.list({ source: 'dmi-map' });
   const beforeSnapshot = rows.length;
   const resources = new Set(rows.map((row) => row.resource)).size;
@@ -1113,25 +1116,22 @@ test('archives the complete DMI map forecast rather than only the plotted period
 
 test('logs unavailable map services, continues other resources and spreads map requests', async () => {
   const fixture = fixtures();
-  fixture.options.places.push({ id: 'silkeborg' }, { id: 'hadsten' });
+  fixture.options.places.push({ id: 'silkeborg' });
   const waits = [];
   const collected = [];
-  let next = 0;
   const mapClient = {
     area: async (area) => { collected.push(area); if (area === dmiMapAreas[0]) throw new Error('HTTP 503'); },
     capabilities: async () => { throw new Error('XML unavailable'); },
-    forecast: async (id) => { collected.push(id); if (next === 1) throw new Error('forecast offline'); }
+    forecast: async () => { throw new Error('Unexpected location forecast'); }
   };
   await createWeatherCollector({
     ...fixture.options, mapEnabled: true, mapClient, mapSpacing: 5_000,
-    nextMapLocation: async () => newDmiMapIds[next++],
     wait: async (ms) => waits.push(ms), random: () => 0.5
   }).runOnce();
-  assert.equal(collected.length, dmiMapAreas.length + 20);
-  assert.equal(waits.filter((delay) => delay === 10_000).length, 61);
+  assert.equal(collected.length, dmiMapAreas.length);
+  assert.ok(waits.filter((delay) => delay === 10_000).length >= dmiMapAreas.length);
   assert.ok(fixture.errors.some(([message]) => message.includes('HTTP 503')));
   assert.ok(fixture.errors.some(([message]) => message.includes('XML unavailable')));
-  assert.ok(fixture.errors.some(([message]) => message.includes('forecast offline')));
 });
 
 test('rejects failed or malformed map responses without archiving them', async () => {
@@ -1186,11 +1186,9 @@ async function sharedCapabilitiesFixture(t) {
     state.images++;
     return new Response(wet, { headers: { 'content-type': 'image/png' } });
   }, now, { getCapabilities: capabilitiesClient() });
-  let index = 0;
   const collector = () => createWeatherCollector({
     ...fixture.options, mapEnabled: true, mapSpacing: 0,
     cache: createDmiSiteCache({ directory: path.join(dir, 'collector-cache'), now }),
-    nextMapLocation: async () => newDmiMapIds[index++ % newDmiMapIds.length],
     mapClient: { area: async () => {}, forecast: async () => {}, capabilities: capabilitiesClient() }
   });
   return { state, history, fixture, rain, collector, xml };

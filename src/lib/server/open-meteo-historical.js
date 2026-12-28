@@ -1,5 +1,5 @@
 import { cities } from '../cities.js';
-import { LONG_GRAPH_HISTORY_HOURS } from '../graph-history-range.js';
+import { LEGACY_LONG_GRAPH_HISTORY_HOURS } from '../graph-history-range.js';
 import { fetchArchivedWeather } from './raw-weather-fetch.js';
 import { parseOpenMeteoPoints } from './open-meteo-points.js';
 
@@ -10,7 +10,7 @@ export function historicalWeatherUrl(city, now = Date.now()) {
   if (!city || !Number.isFinite(city.lat) || !Number.isFinite(city.lon) || !Number.isFinite(now)) {
     throw new TypeError('Invalid historical weather request');
   }
-  const start = new Date(Math.floor((now - LONG_GRAPH_HISTORY_HOURS * HOUR) / HOUR) * HOUR);
+  const start = new Date(Math.floor((now - LEGACY_LONG_GRAPH_HISTORY_HOURS * HOUR) / HOUR) * HOUR);
   const end = new Date(now);
   const url = new URL('https://archive-api.open-meteo.com/v1/archive');
   url.searchParams.set('latitude', String(city.lat));

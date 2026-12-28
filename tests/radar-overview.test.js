@@ -134,7 +134,7 @@ test('gemmer ikke RainViewer-fliser med no-store og afviser ugyldige forespørgs
   assert.equal(calls, 2);
 });
 
-test('bevarer dækningsflisens oplyste cachetid på to døgn', async (t) => {
+test('begrænser dækningsflisens oplyste cachetid til 24 timer', async (t) => {
   const directory = await createCacheDirectory(t);
   const png = PNG.sync.write(new PNG({ width: 512, height: 512 }));
   const client = createRainviewerTileClient({
@@ -145,7 +145,7 @@ test('bevarer dækningsflisens oplyste cachetid på to døgn', async (t) => {
     })
   });
   const tile = await client('coverage/0/5/16/9');
-  assert.equal(tile.expiresAt, now + 2 * 24 * 60 * 60 * 1000);
+  assert.equal(tile.expiresAt, now + 24 * 60 * 60 * 1000);
 });
 
 test('afviser ugyldige RainViewer-billeder uden at cache dem', async (t) => {
@@ -166,12 +166,13 @@ test('afviser ugyldige RainViewer-billeder uden at cache dem', async (t) => {
   assert.equal(calls, 2);
 });
 
-test('begrænser RainViewer-cachen til 400 fliser', async (t) => {
+test('beholder RainViewer-fliser i 24 timer og rydder op uden nye forespørgsler', async (t) => {
   const directory = await createCacheDirectory(t);
   const png = PNG.sync.write(new PNG({ width: 512, height: 512 }));
+  let time = now;
   const client = createRainviewerTileClient({
     directory,
-    now: () => now,
+    now: () => time,
     fetchImpl: async () => new Response(png, { headers: { 'Content-Type': 'image/png' } })
   });
   await client('coverage/0/5/16/9');
@@ -179,7 +180,7 @@ test('begrænser RainViewer-cachen til 400 fliser', async (t) => {
   try {
     db.exec('BEGIN');
     const insert = db.prepare('INSERT INTO rainviewer_tiles VALUES (?, ?, ?, ?)');
-    for (let i = 0; i < 400; i++) insert.run(`old-${i}`, i, now + 60_000, png);
+    for (let i = 0; i < 400; i++) insert.run(`old-${i}`, now, now + 60_000, png);
     db.exec('COMMIT');
   } finally {
     db.close();
@@ -187,11 +188,66 @@ test('begrænser RainViewer-cachen til 400 fliser', async (t) => {
   await client('coverage/0/5/16/10');
   const check = new DatabaseSync(path.join(directory, 'tiles.sqlite'), { readOnly: true });
   try {
-    assert.equal(check.prepare('SELECT count(*) AS count FROM rainviewer_tiles').get().count, 400);
-    assert.equal(check.prepare("SELECT count(*) AS count FROM rainviewer_tiles WHERE tile_key = 'old-0'").get().count, 0);
+    assert.equal(check.prepare('SELECT count(*) AS count FROM rainviewer_tiles').get().count, 402);
   } finally {
     check.close();
   }
+  time += 24 * 60 * 60 * 1000 - 1;
+  assert.equal(Number(await client.cleanup()), 0);
+  time++;
+  assert.equal(Number(await client.cleanup()), 402);
+});
+
+test('MET radar cleanup preserves the upstream expiry before allowing another request', async (t) => {
+  const directory = await createCacheDirectory(t);
+  let time = now;
+  let calls = 0;
+  const image = Buffer.from('GIF89a-test');
+  const fetchRadar = createNordicRadarClient(async (_url, options) => {
+    calls++;
+    assert.equal(options.headers['If-Modified-Since'], undefined);
+    return new Response(image, { headers: {
+      'Content-Type': 'image/gif',
+      'Expires': new Date(now + 2 * 24 * 60 * 60 * 1000).toUTCString()
+    } });
+  }, () => time, { directory });
+  await fetchRadar();
+  time += 24 * 60 * 60 * 1000 - 1;
+  assert.equal(await fetchRadar.cleanup(), false);
+  time++;
+  assert.equal(await fetchRadar.cleanup(), true);
+  await assert.rejects(fetchRadar(), /cooldown/);
+  assert.equal(calls, 1);
+  time = now + 2 * 24 * 60 * 60 * 1000;
+  assert.deepEqual((await fetchRadar()).image, image);
+  assert.equal(calls, 2);
+});
+
+test('MET radar cleanup preserves a failed request cooldown while removing its old image', async (t) => {
+  const directory = await createCacheDirectory(t);
+  let time = now;
+  let calls = 0;
+  const fetchRadar = createNordicRadarClient(async () => {
+    calls++;
+    if (calls === 1) return new Response(Buffer.from('GIF89a-test'), {
+      headers: { 'Content-Type': 'image/gif', 'Last-Modified': 'Sat, 19 Dec 2026 14:55:00 GMT' }
+    });
+    return new Response('', { status: 429, headers: { 'Retry-After': '172800' } });
+  }, () => time, { directory });
+  await fetchRadar();
+  time += 5 * 60 * 1000;
+  await assert.rejects(fetchRadar(), /HTTP 429/);
+  const retryAt = time + 2 * 24 * 60 * 60 * 1000;
+  time = now + 24 * 60 * 60 * 1000;
+  assert.equal(await fetchRadar.cleanup(), true);
+  const db = new DatabaseSync(path.join(directory, 'met-cache.sqlite'), { readOnly: true });
+  try {
+    const record = JSON.parse(db.prepare('SELECT record FROM met_cache').get().record);
+    assert.equal(record.retryAt, retryAt);
+    assert.equal(record.previous, undefined);
+  } finally { db.close(); }
+  await assert.rejects(fetchRadar(), /cooldown/);
+  assert.equal(calls, 2);
 });
 
 test('cacher og genvaliderer MET Norways GIF efter udløb', async (t) => {

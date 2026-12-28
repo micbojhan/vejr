@@ -70,9 +70,9 @@ test('city collection spaces misses, archives full JSON once and caches only suc
       assert.equal(JSON.parse(row.record_json).result.data, true);
     } finally { db.close(); }
   }
-  await collectAdditionalCityFeeds('langaa');
+  await collectAdditionalCityFeeds('silkeborg');
   assert.equal(calls.length, 14);
-  assert.ok(calls.slice(7).every((url) => url.includes('2617981')));
+  assert.ok(calls.slice(7).every((url) => url.includes('2614030')));
 });
 
 test('city collection requests only feeds supported by the location', async (t) => {

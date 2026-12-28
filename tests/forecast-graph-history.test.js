@@ -200,7 +200,7 @@ test('extended history returns archived forecasts up to 50 hours back without lo
   await assert.rejects(getForecastGraphHistory('aarhus', { now, history: store, hours: 100 }), /range/);
 });
 
-test('long history reads all 267 SQLite targets including old forecasts without lookahead', async (t) => {
+test('long history reads a month of SQLite targets including old forecasts without lookahead', async (t) => {
   const dir = path.resolve(`.env.forecast-graph-long-test-${process.pid}`);
   await mkdir(dir, { recursive: true });
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -208,26 +208,27 @@ test('long history reads all 267 SQLite targets including old forecasts without 
   const end = Math.floor(now / HOUR) * HOUR;
   const targets = Array.from({ length: LONG_GRAPH_HISTORY_HOURS + 1 },
     (_, i) => end - (LONG_GRAPH_HISTORY_HOURS - i) * HOUR);
-  let clock = targets[0] - HOUR;
+  const firstRetained = targets.findIndex((target) => target - HOUR >= now - 30 * 24 * HOUR);
+  let clock = targets[firstRetained] - HOUR;
   const store = createForecastHistory({ directory: dir, now: () => clock });
   await store.saveForecast({ city: 'aarhus', source: 'yr', points: targets.map((time, i) =>
     ({ time: new Date(time).toISOString(), temperature: i })) });
-  clock = targets[0];
+  clock = targets[firstRetained];
   await store.saveForecast({ city: 'aarhus', source: 'yr', points: [
-    { time: new Date(targets[0]).toISOString(), temperature: 999 }
+    { time: new Date(targets[firstRetained]).toISOString(), temperature: 999 }
   ] });
   clock = now;
   const query = { city: 'aarhus', sources: ['yr'], targets, includeCurrentHour: true };
-  assert.equal((await store.listForecasts(query)).length, 267);
+  assert.equal((await store.listForecasts(query)).length, targets.length - firstRetained);
   await assert.rejects(store.listForecasts({ ...query, targets: [targets[0] - HOUR, ...targets] }), /time/);
   const result = await getForecastGraphHistory('aarhus', { now, history: store, hours: LONG_GRAPH_HISTORY_HOURS });
-  assert.equal(result.points.length, 267);
-  assert.equal(result.points[0].values.yr.metrics.temperature, 0);
-  assert.equal(result.points[1].values.yr.metrics.temperature, 1);
-  assert.equal(result.points.at(-1).values.yr.metrics.temperature, 266);
+  assert.equal(result.points.length, LONG_GRAPH_HISTORY_HOURS + 1);
+  assert.equal(result.points[firstRetained - 1].values.yr, null);
+  assert.equal(result.points[firstRetained].values.yr.metrics.temperature, firstRetained);
+  assert.equal(result.points.at(-1).values.yr.metrics.temperature, LONG_GRAPH_HISTORY_HOURS);
   t.mock.method(Date, 'now', () => now);
   t.mock.method(forecastHistory, 'listForecasts', (args) => store.listForecasts(args));
-  const response = await GET({ url: new URL('http://localhost/api/forecast-graph-history?hours=266') });
+  const response = await GET({ url: new URL(`http://localhost/api/forecast-graph-history?hours=${LONG_GRAPH_HISTORY_HOURS}`) });
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), result);
 });

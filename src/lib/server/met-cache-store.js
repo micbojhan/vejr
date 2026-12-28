@@ -83,7 +83,7 @@ export function createMetCacheStore({
     throw new RangeError('MET cache failure cooldown must be a non-negative duration');
   }
 
-  async function run(url, load) {
+  async function run(url, load, imageCutoff) {
     const key = createHash('sha256').update(url).digest('hex');
     await mkdir(directory, { recursive: true, mode: 0o700 });
     const file = path.join(directory, `${key}.json`);
@@ -151,6 +151,33 @@ export function createMetCacheStore({
         }
       }
       if (importedLegacyFile) await rm(file);
+
+      if (imageCutoff !== undefined) {
+        if (previous === undefined) return false;
+        if (!previous || previous.version !== 1 || previous.url !== url) {
+          throw new Error('MET cache is invalid; refusing image cleanup');
+        }
+        if (![undefined, 'success', 'blocked', 'in-progress', 'cooldown'].includes(previous.state)) {
+          throw new Error('MET cache is invalid; refusing image cleanup');
+        }
+        const image = previous.state === undefined || previous.state === 'success'
+          ? previous : previous.previous;
+        if (!image) {
+          if (previous.hasPrevious === true) throw new Error('MET radar image age is unknown; administrator review is required');
+          return false;
+        }
+        const retrievedAt = Date.parse(image.retrievedAt);
+        if (!Number.isFinite(retrievedAt)) throw new Error('MET radar image age is unknown; administrator review is required');
+        if (retrievedAt > imageCutoff) return false;
+        if (previous.state === undefined || previous.state === 'success') {
+          if (!Number.isFinite(previous.expiresAt)) throw new Error('MET cache is invalid; refusing image cleanup');
+          write({ version: 1, url, state: 'cooldown', retryAt: previous.expiresAt, deadlinesKnown: true });
+        } else {
+          const { previous: discarded, ...withoutImage } = previous;
+          write(withoutImage);
+        }
+        return true;
+      }
 
       if (previous !== undefined) {
         if (!previous || previous.version !== 1 || previous.url !== url) {
@@ -279,11 +306,16 @@ export function createMetCacheStore({
     }
   }
 
-  return function get(url, load) {
+  function get(url, load) {
     const key = createHash('sha256').update(url).digest('hex');
     if (pending.has(key)) return pending.get(key);
     const promise = run(url, load).finally(() => pending.delete(key));
     pending.set(key, promise);
     return promise;
+  }
+  get.cleanupImage = (url, maxAge) => {
+    if (!Number.isFinite(maxAge) || maxAge < 0) throw new RangeError('Invalid MET image retention');
+    return run(url, undefined, now() - maxAge);
   };
+  return get;
 }

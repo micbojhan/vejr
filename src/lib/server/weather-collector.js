@@ -7,14 +7,14 @@ import { bbcMapStore, collectBbcMaps } from './bbc-maps.js';
 import { collectionStatus } from './collection-status.js';
 import { createDmiSiteCache } from './dmi-site-cache.js';
 import { getDiskRetention } from './disk-retention.js';
-import { collectDmiClimateDetails, getDmiClimate } from './dmi-climate.js';
+import { collectDmiClimateDetails, getDmiClimate, municipalityForCity } from './dmi-climate.js';
 import { collectDmiStationMetadata } from './dmi-station-metadata.js';
 import { collectDmiClimateMaps, collectDmiMapImage, dmiMapImageStore } from './dmi-map-images.js';
 import { collectDmiRadarFrame, dmiRadarFrameStore } from './dmi-radar-frames.js';
 import { collectDmiSatelliteFrames, dmiSatelliteFrameStore, satelliteLayers } from './dmi-satellite-frames.js';
 import { collectDmiWmsFrames, dmiWmsFrameStore } from './dmi-wms-frames.js';
 import { dmiWmsLayers } from '../dmi-wms-layers.js';
-import { dmiMapAreas, dmiMapClient, newDmiMapIds } from './dmi-map.js';
+import { dmiMapAreas, dmiMapClient } from './dmi-map.js';
 import { getDmiSite } from './dmi-site.js';
 import { fetchDmiForecast } from './dmi-forecast.js';
 import {
@@ -32,9 +32,11 @@ import { fetchHistoricalWeather } from './open-meteo-historical.js';
 import { fetchHurghadaObservations } from './hurghada-observations.js';
 import { fetchMetJsonWithMetadata } from './met.js';
 import { fetchMetModel } from './met-model.js';
+import { fetchNordicRadar } from './nordic-radar.js';
 import { rawWeatherHistory } from './raw-weather-history.js';
 import { runWithLiveWeather } from './raw-weather-fetch.js';
 import { fetchRadarTimeline } from './rainviewer.js';
+import { fetchRainviewerTile } from './rainviewer-tiles.js';
 import { fetchDmiObservations, fetchMetForecast } from './weather.js';
 import { getYrSite } from './yr-site.js';
 
@@ -81,15 +83,18 @@ export function createWeatherCollector({
     const results = await Promise.allSettled([
       forecastHistory.cleanup({ retentionDays }), rawWeatherHistory.cleanup(),
       dmiMapImageStore.cleanup(), dmiRadarFrameStore.cleanup(), dmiSatelliteFrameStore.cleanup(),
-      dmiWmsFrameStore.cleanup(), bbcMapStore.cleanup()
+      dmiWmsFrameStore.cleanup(), bbcMapStore.cleanup(), fetchRainviewerTile.cleanup(), fetchNordicRadar.cleanup()
     ]);
     const failures = results.filter((result) => result.status === 'rejected').map((result) => result.reason);
     if (failures.length) throw new AggregateError(failures, 'Vejrhistorikken kunne ikke ryddes op');
   },
-  snapshotCached = () => rawWeatherHistory.snapshotLatest(),
+  snapshotCached = () => rawWeatherHistory.snapshotLatest({
+    cityIds: Object.keys(cities),
+    stationIds: Object.keys(stations),
+    municipalityIds: Object.keys(cities).map((id) => municipalityForCity(id)?.id).filter(Boolean)
+  }),
   mapEnabled = true,
   mapClient = dmiMapClient,
-  nextMapLocation = () => rawWeatherHistory.nextDmiMapLocation(newDmiMapIds),
   mapSpacing = 5_000,
   wait = pause,
   spacing = 1_000,
@@ -284,7 +289,8 @@ export function createWeatherCollector({
     if (name === 'chmi' && coverage.chmi === false) return false;
     if (['dwd-eu', 'dwd-d2', 'dwd-d2-ruc'].includes(name) && coverage.dwdRegional === false) return false;
     if (name === 'meteofrance-europe' && coverage.meteoFranceEurope === false) return false;
-    if (['historical-weather', 'ghcnh-observations'].includes(name) && city.id !== 'hurghada') return false;
+    if (name === 'historical-weather' && city.coverage?.dmi !== false) return false;
+    if (name === 'ghcnh-observations' && city.id !== 'hurghada') return false;
     if (name === 'bbc' && !city.bbcId) return false;
     return true;
   }
@@ -468,16 +474,6 @@ export function createWeatherCollector({
             logger.error(`Vejrindsamling collector-dmi-map-capabilities: ${error instanceof Error ? error.message : String(error)}`);
           }
         }, true, true]);
-        for (let i = 0; i < Math.min(20, newDmiMapIds.length); i++) {
-          scheduled.push(['collector-dmi-map-rotation', async () => {
-            try {
-              const id = await nextMapLocation();
-              await runJob(`collector-dmi-map-forecast-${id}`, () => mapClient.forecast(id));
-            } catch (error) {
-              logger.error('Vejrindsamling DMI kortrotation kunne ikke gennemføres:', error);
-            }
-          }, true, true]);
-        }
       }
       for (let i = scheduled.length - 1; i > 0; i--) {
         const index = Math.floor(random() * (i + 1));

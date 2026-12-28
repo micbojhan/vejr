@@ -1,4 +1,5 @@
 import { cities } from '../cities.js';
+import { stationForCity } from '../stations.js';
 import { collectArchiveTimestamps, fetchArchivedWeather, isObservationArchiveOnly } from './raw-weather-fetch.js';
 
 const userAgent = 'Vejr-lokal-dashboard/1.0 (https://github.com/micbojhan/vejr)';
@@ -133,7 +134,7 @@ export async function fetchMetForecast(getJson, city, { includeAll = false } = {
   };
 }
 
-async function fetchObservations(fetchImpl, stationId = '06072', { wait, spacing = 0, random = Math.random, includeAdditional = false, shouldStop = () => false } = {}) {
+async function fetchObservations(fetchImpl, stationId = stationForCity('aarhus').id, { wait, spacing = 0, random = Math.random, includeAdditional = false, shouldStop = () => false } = {}) {
   const load = async () => {
     const observations = {};
     const errors = {};
@@ -170,7 +171,7 @@ export function createObservationClient(fetchImpl = fetchArchivedWeather, now = 
   const cache = new Map();
   const pending = new Map();
 
-  return async function getObservations(stationId = '06072', options) {
+  return async function getObservations(stationId = stationForCity('aarhus').id, options) {
     if (isObservationArchiveOnly()) {
       return fetchObservations(fetchImpl, stationId, options);
     }
@@ -195,7 +196,7 @@ export function createObservationClient(fetchImpl = fetchArchivedWeather, now = 
 
 export const fetchDmiObservations = createObservationClient(fetchArchivedWeather);
 
-export async function fetchWeather(fetchImpl = fetchArchivedWeather, getMetJson = (url) => fetchJson(url, fetchImpl), getObservations = (stationId) => fetchObservations(fetchImpl, stationId), city = cities.aarhus, stationId = '06072') {
+export async function fetchWeather(fetchImpl = fetchArchivedWeather, getMetJson = (url) => fetchJson(url, fetchImpl), getObservations = (stationId) => fetchObservations(fetchImpl, stationId), city = cities.aarhus, stationId = stationForCity(city.id)?.id) {
   const hasDmiCoverage = city.coverage?.dmi !== false;
   const [observationData, forecastData] = await Promise.all([
     hasDmiCoverage

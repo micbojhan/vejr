@@ -13,7 +13,7 @@ import { LONG_GRAPH_HISTORY_HOURS } from '../src/lib/graph-history-range.js';
 const now = Date.parse('2026-12-20T12:30:00Z');
 const collection = (features, links = []) => ({ type: 'FeatureCollection', numberReturned: features.length, features, links });
 const stationFeature = (parameterId, observed, value, overrides = {}) => ({
-  type: 'Feature', properties: { stationId: '06072', parameterId, observed, value, ...overrides }
+  type: 'Feature', properties: { stationId: '06039', parameterId, observed, value, ...overrides }
 });
 const municipalityFeature = (parameterId, from, to, value, overrides = {}) => ({
   type: 'Feature', properties: { municipalityId: '0751', parameterId, timeResolution: 'hour', from, to, value, ...overrides }
@@ -32,37 +32,37 @@ async function setup(t, name) {
 
 test('maps archived station and municipal metrics, merges pages and preserves real times, gaps and zeroes without writes', async (t) => {
   const { directory, history, save } = await setup(t, 'mapping');
-  await save('dmi-observation', 'observation-06072-temp_dry', [
+  await save('dmi-observation', 'observation-06039-temp_dry', [
     stationFeature('temp_dry', '2026-12-20T00:00:00Z', 99),
     stationFeature('temp_dry', '2026-12-20T01:00:00Z', 0),
     stationFeature('temp_dry', '2026-12-20T11:10:00Z', 99),
     stationFeature('temp_dry', '2026-12-20T12:00:00+00:00', 4),
     stationFeature('temp_dry', '2026-12-20T13:00:00Z', 99),
     stationFeature('temp_dry', '2026-02-30T11:00:00Z', 99),
-    stationFeature('temp_dry', '2026-12-20T10:00:00Z', 99, { stationId: '06039' }),
+    stationFeature('temp_dry', '2026-12-20T10:00:00Z', 99, { stationId: '06072' }),
     stationFeature('temp_dry', '2026-12-20T09:00:00Z', '9')
   ], { payload: collection([
     stationFeature('temp_dry', '2026-12-20T01:00:00Z', 0),
     stationFeature('temp_dry', '2026-12-20T12:00:00Z', 4)
   ], [{ rel: 'next', href: 'https://opendataapi.dmi.dk/v2/metObs/collections/observation/items?offset=2' }]) });
-  await save('dmi-observation', 'observation-06072-temp_dry-offset-2', [
+  await save('dmi-observation', 'observation-06039-temp_dry-offset-2', [
     stationFeature('temp_dry', '2026-12-20T00:00:00Z', 99),
     stationFeature('temp_dry', '2026-12-20T11:10:00Z', 99),
     stationFeature('temp_dry', '2026-12-20T13:00:00Z', 99),
     stationFeature('temp_dry', '2026-02-30T11:00:00Z', 99),
-    stationFeature('temp_dry', '2026-12-20T10:00:00Z', 99, { stationId: '06039' }),
+    stationFeature('temp_dry', '2026-12-20T10:00:00Z', 99, { stationId: '06072' }),
     stationFeature('temp_dry', '2026-12-20T09:00:00Z', '9'),
     stationFeature('temp_dry', '2026-12-20T11:00:00Z', -2)
   ]);
   for (const [parameter, value] of [['humidity', 80], ['wind_speed', 0], ['pressure_at_sea', 1012]]) {
-    await save('dmi-observation', `observation-06072-${parameter}`, [
+    await save('dmi-observation', `observation-06039-${parameter}`, [
       stationFeature(parameter, '2026-12-20T11:00:00Z', value)
     ]);
   }
-  await save('dmi-observation', 'observation-06039-temp_dry', [
-    stationFeature('temp_dry', '2026-12-20T11:00:00Z', 999, { stationId: '06039' })
+  await save('dmi-observation', 'observation-06072-temp_dry', [
+    stationFeature('temp_dry', '2026-12-20T11:00:00Z', 999, { stationId: '06072' })
   ]);
-  await save('dmi-observation', 'observation-06072-precip_past1h', [
+  await save('dmi-observation', 'observation-06039-precip_past1h', [
     stationFeature('precip_past1h', '2026-12-20T11:00:00Z', 7)
   ]);
   for (const [parameter, value] of [['mean_temp', 0], ['mean_wind_speed', 2], ['mean_relative_hum', 90], ['mean_pressure', 1001]]) {
@@ -81,13 +81,13 @@ test('maps archived station and municipal metrics, merges pages and preserves re
   const bytes = await readFile(dbPath);
   const before = await stat(dbPath);
   const fetch = t.mock.method(globalThis, 'fetch', () => { throw new Error('Live fetch forbidden'); });
-  const result = await getActualGraphHistory('aarhus', undefined, { now, history });
+  const result = await getActualGraphHistory('aarhus', '06039', { now, history });
   assert.equal(fetch.mock.callCount(), 0);
   assert.deepEqual(await readFile(dbPath), bytes);
   assert.equal((await stat(dbPath)).mtimeMs, before.mtimeMs);
   const [station, municipality] = result.sources;
-  assert.equal(station.stationId, '06072');
-  assert.equal(station.label, 'DMI station: Ødum');
+  assert.equal(station.stationId, '06039');
+  assert.equal(station.label, 'DMI station: Galten');
   assert.equal(municipality.municipalityId, '0751');
   assert.equal(station.includeInAverage, false);
   assert.equal(municipality.includeInAverage, false);
@@ -117,18 +117,21 @@ test('maps archived station and municipal metrics, merges pages and preserves re
   assert.ok(result.errors.some((error) => /ugyldig station/.test(error)));
   assert.ok(result.errors.some((error) => /ugyldig måleværdi/.test(error)));
   assert.ok(!result.errors.some((error) => /side mangler/.test(error)));
+  const defaultResult = await getActualGraphHistory('aarhus', undefined, { now, history });
+  assert.equal(defaultResult.sources[0].stationId, '06072');
+  assert.equal(defaultResult.sources[0].points[0].temperature, 999);
 });
 
 test('selects newest actual values, rejects conflicting values, invalid ranges and future fetches while retaining partial sources', async (t) => {
   const { directory, history, save } = await setup(t, 'partial');
   const observed = '2026-12-20T11:00:00Z';
-  await save('dmi-observation', 'observation-06072-temp_dry', [stationFeature('temp_dry', observed, 1)], { fetchedAt: '2026-12-20T11:30:00Z' });
-  await save('dmi-observation', 'observation-06072-temp_dry', [stationFeature('temp_dry', observed, 2)]);
-  await save('dmi-observation', 'observation-06072-temp_dry', [stationFeature('temp_dry', observed, 999)], { fetchedAt: '2026-12-20T13:00:00Z' });
-  await save('dmi-observation', 'observation-06072-wind_speed', [
+  await save('dmi-observation', 'observation-06039-temp_dry', [stationFeature('temp_dry', observed, 1)], { fetchedAt: '2026-12-20T11:30:00Z' });
+  await save('dmi-observation', 'observation-06039-temp_dry', [stationFeature('temp_dry', observed, 2)]);
+  await save('dmi-observation', 'observation-06039-temp_dry', [stationFeature('temp_dry', observed, 999)], { fetchedAt: '2026-12-20T13:00:00Z' });
+  await save('dmi-observation', 'observation-06039-wind_speed', [
     stationFeature('wind_speed', observed, -1)
   ]);
-  await save('dmi-observation', 'observation-06072-humidity', [
+  await save('dmi-observation', 'observation-06039-humidity', [
     stationFeature('humidity', observed, 101), stationFeature('humidity', '2026-12-20T12:00:00Z', 1),
     stationFeature('humidity', '2026-12-20T12:00:00Z', 2)
   ]);
@@ -140,7 +143,7 @@ test('selects newest actual values, rejects conflicting values, invalid ranges a
   db.prepare("INSERT INTO raw_weather_snapshots (source,resource,city,source_fetched_at,archived_at,payload_json) VALUES (?,?,NULL,?,?,?)")
     .run('dmi-climate', 'municipality-0751-mean_relative_hum-hour', new Date(now).toISOString(), now, '{broken');
   db.close();
-  const result = await getActualGraphHistory('aarhus', undefined, { now, history });
+  const result = await getActualGraphHistory('aarhus', '06039', { now, history });
   assert.equal(result.sources[0].points[0].temperature, 2);
   assert.equal(result.sources[0].points[0].humidity, null);
   assert.equal(result.sources[0].points[0].windSpeed, null);
@@ -233,8 +236,7 @@ test('route matches page defaults and explicit station selection; municipality n
   const read = t.mock.method(rawWeatherHistory, 'listActualSnapshots', async (query) => { queries.push(query); return []; });
   const readObservations = t.mock.method(forecastHistory, 'listObservations', async () => []);
   for (const [query, municipalityId] of [
-    ['', '0751'], ['?city=aarhus', '0751'], ['?city=silkeborg', '0740'], ['?city=langaa', '0730'],
-    ['?city=laurbjerg', '0710'], ['?city=hadsten', '0710'], ['?city=sparkaer', '0791'],
+    ['', '0751'], ['?city=aarhus', '0751'], ['?city=silkeborg', '0740'],
     ['?station=06068', '0740'], ['?city=aarhus&station=06068', '0751']
   ]) {
     const url = new URL(`http://localhost/api/actual-graph-history${query}`);
@@ -250,7 +252,7 @@ test('route matches page defaults and explicit station selection; municipality n
   }
   read.mock.resetCalls();
   for (const query of ['?city=missing', '?city=__proto__', '?city=aarhus&city=aarhus',
-    '?station=missing', '?station=06072&station=06072', '?city=hurghada&station=06072',
+    '?station=missing', '?station=06039&station=06039', '?city=hurghada&station=06039',
     '?hours=49', '?hours=265', '?hours=267', '?hours=0266', '?hours=266.0',
     '?hours=266&hours=266', '?hours=50&hours=12']) {
     const response = await GET({ url: new URL(`http://localhost/api/actual-graph-history${query}`) });
@@ -279,11 +281,11 @@ test('uses the exact twelve-hour UTC window at ten-minute precision across midni
       assert.equal(query.start, start);
       assert.equal(query.end, end);
       if (query.source !== 'dmi-observation') return [];
-      return [{ resource: 'observation-06072-temp_dry', fetchedAt: clock,
+      return [{ resource: 'observation-06039-temp_dry', fetchedAt: clock,
         payloadJson: JSON.stringify(collection([start - 3_600_000, start, Math.floor(end / 3_600_000) * 3_600_000, end + 3_600_000]
           .map((time) => stationFeature('temp_dry', new Date(time).toISOString(), 0)))) }];
     } };
-    const result = await getActualGraphHistory('aarhus', undefined, { now: end, history });
+    const result = await getActualGraphHistory('aarhus', '06039', { now: end, history });
     assert.equal(result.sources[0].points.length, 2);
     assert.equal(Date.parse(result.sources[0].points[0].time), start);
     assert.equal(Date.parse(result.sources[0].points[1].time), Math.floor(end / 3_600_000) * 3_600_000);
@@ -295,13 +297,13 @@ test('extended actual history includes available measurements from yesterday wit
   const history = { listActualSnapshots: async (query) => {
     assert.equal(query.start, Math.ceil((now - 50 * 3_600_000) / 600_000) * 600_000);
     if (query.source !== 'dmi-observation') return [];
-    return [{ resource: 'observation-06072-temp_dry', fetchedAt: new Date(now).toISOString(),
+    return [{ resource: 'observation-06039-temp_dry', fetchedAt: new Date(now).toISOString(),
       payloadJson: JSON.stringify(collection([
         stationFeature('temp_dry', new Date(target).toISOString(), 7),
         stationFeature('temp_dry', new Date(now + 3_600_000).toISOString(), 99)
       ])) }];
   } };
-  const result = await getActualGraphHistory('aarhus', undefined, { now, history, hours: 50 });
+  const result = await getActualGraphHistory('aarhus', '06039', { now, history, hours: 50 });
   assert.deepEqual(result.sources[0].points.map((point) => point.temperature), [7]);
   await assert.rejects(getActualGraphHistory('aarhus', undefined, { now, history, hours: 51 }), /request/);
 });
@@ -311,7 +313,7 @@ test('long actual history reads older archived station and municipality measurem
   const hour = 3_600_000;
   const start = now - LONG_GRAPH_HISTORY_HOURS * hour;
   const stamp = (time) => new Date(time).toISOString();
-  await save('dmi-observation', 'observation-06072-temp_dry', [
+  await save('dmi-observation', 'observation-06039-temp_dry', [
     stationFeature('temp_dry', stamp(start - 600_000), 99),
     stationFeature('temp_dry', stamp(start), 1),
     stationFeature('temp_dry', stamp(start + hour), 2)
@@ -319,10 +321,10 @@ test('long actual history reads older archived station and municipality measurem
   await save('dmi-climate', 'municipality-0751-mean_temp-hour', [
     municipalityFeature('mean_temp', stamp(start + 30 * 60_000), stamp(start + 90 * 60_000), 3)
   ], { fetchedAt: stamp(start + 2 * hour) });
-  await save('dmi-observation', 'observation-06072-temp_dry', [
+  await save('dmi-observation', 'observation-06039-temp_dry', [
     stationFeature('temp_dry', stamp(start + hour), 4)
   ], { fetchedAt: stamp(start + 3 * hour) });
-  const result = await getActualGraphHistory('aarhus', undefined, { now, history, hours: LONG_GRAPH_HISTORY_HOURS });
+  const result = await getActualGraphHistory('aarhus', '06039', { now, history, hours: LONG_GRAPH_HISTORY_HOURS });
   assert.deepEqual(result.sources[0].points.map((point) => [Date.parse(point.time), point.temperature]),
     [[start, 1], [start + hour, 4]]);
   assert.deepEqual(result.sources[1].points.map((point) => point.temperature), [3]);
@@ -331,28 +333,28 @@ test('long actual history reads older archived station and municipality measurem
   }
   t.mock.method(Date, 'now', () => now);
   t.mock.method(rawWeatherHistory, 'listActualSnapshots', (query) => history.listActualSnapshots(query));
-  const response = await GET({ url: new URL('http://localhost/api/actual-graph-history?hours=266') });
+  const response = await GET({ url: new URL(`http://localhost/api/actual-graph-history?station=06039&hours=${LONG_GRAPH_HISTORY_HOURS}`) });
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), result);
 });
 
 test('backfilled observation pages are available without replacing live archive snapshots', async (t) => {
   const { history, save } = await setup(t, 'backfill');
-  await save('dmi-observation', 'observation-06072-temp_dry', [
+  await save('dmi-observation', 'observation-06039-temp_dry', [
     stationFeature('temp_dry', '2026-12-20T11:00:00Z', 2)
   ]);
-  await save('dmi-observation-backfill', 'observation-06072-temp_dry', [
+  await save('dmi-observation-backfill', 'observation-06039-temp_dry', [
     stationFeature('temp_dry', '2026-12-20T11:10:00Z', 3)
   ]);
-  const result = await getActualGraphHistory('aarhus', undefined, { now, history });
+  const result = await getActualGraphHistory('aarhus', '06039', { now, history });
   assert.deepEqual(result.sources[0].points.map((point) => point.temperature), [2, 3]);
-  const latest = await history.latest({ source: 'dmi-observation', resource: 'observation-06072-temp_dry' });
+  const latest = await history.latest({ source: 'dmi-observation', resource: 'observation-06039-temp_dry' });
   assert.equal(JSON.parse(latest.payloadJson).features[0].properties.value, 2);
 });
 
 test('hourly precipitation matches the preceding completed hour, with transparent intervals and no sea-level assumption', async (t) => {
   const { history, save } = await setup(t, 'precipitation');
-  await save('dmi-observation', 'observation-06072-precip_past1h', [
+  await save('dmi-observation', 'observation-06039-precip_past1h', [
     stationFeature('precip_past1h', '2026-12-20T11:00:00Z', 0),
     stationFeature('precip_past1h', '2026-12-20T12:00:00Z', 2),
     stationFeature('precip_past1h', '2026-12-20T13:00:00Z', 999),
@@ -367,7 +369,7 @@ test('hourly precipitation matches the preceding completed hour, with transparen
   await save('dmi-climate', 'municipality-0751-mean_pressure-hour', [
     municipalityFeature('mean_pressure', '2026-12-20T11:00:00Z', '2026-12-20T12:00:00Z', 1000)
   ]);
-  const result = await getActualGraphHistory('aarhus', undefined, { now, history });
+  const result = await getActualGraphHistory('aarhus', '06039', { now, history });
   const [station, municipality] = result.sources;
   assert.deepEqual(station.points.map((point) => [point.time, point.precipitation]), [
     ['2026-12-20T10:00:00.000Z', 0], ['2026-12-20T11:00:00.000Z', 2], ['2026-12-20T11:10:00.000Z', 999]
@@ -399,7 +401,7 @@ test('reads compact long-parameter pagination identities without mixing similarl
   await save('dmi-climate', 'municipality-0751-mean_relative_hum-hour-offset-1bad', [
     { ...feature, properties: { ...feature.properties, value: 99 } }
   ]);
-  const result = await getActualGraphHistory('aarhus', undefined, { now, history });
+  const result = await getActualGraphHistory('aarhus', '06039', { now, history });
   assert.equal(result.sources[1].points[0].humidity, 85);
   assert.ok(!result.errors.some((error) => /side mangler/.test(error)));
 });
@@ -407,7 +409,7 @@ test('reads compact long-parameter pagination identities without mixing similarl
   test('pagination warnings follow selected fetches, not superseded incomplete station or municipality snapshots', async () => {
     for (const municipality of [false, true]) {
       const parameter = municipality ? 'mean_temp' : 'temp_dry';
-      const resource = municipality ? 'municipality-0751-mean_temp-hour' : 'observation-06072-temp_dry';
+      const resource = municipality ? 'municipality-0751-mean_temp-hour' : 'observation-06039-temp_dry';
       const endpoint = municipality ? 'climateData/collections/municipalityValue' : 'metObs/collections/observation';
       const self = (round, offset) => `https://opendataapi.dmi.dk/v2/${endpoint}/items?datetime=${round}&limit=1000&offset=${offset}`;
       const feature = (value) => municipality
@@ -429,14 +431,14 @@ test('reads compact long-parameter pagination identities without mixing similarl
       ];
       const history = { listActualSnapshots: async (query) =>
         query.source === (municipality ? 'dmi-climate' : 'dmi-observation') ? rows : [] };
-      const result = await getActualGraphHistory('aarhus', undefined, { now, history });
+      const result = await getActualGraphHistory('aarhus', '06039', { now, history });
       assert.equal(result.sources[municipality ? 1 : 0].points[0].temperature, 2);
       assert.ok(!result.errors.some((error) => /side mangler|sidelinks/.test(error)), result.errors.join('\n'));
     }
   });
 
   test('an unrelated or stale page cannot establish completeness of selected pagination', async () => {
-    const base = 'observation-06072-temp_dry';
+    const base = 'observation-06039-temp_dry';
     const url = (round, offset) => `https://opendataapi.dmi.dk/v2/metObs/collections/observation/items?datetime=${round}&offset=${offset}`;
     for (const [pageRound, pageTime, nextRound] of [
       ['old', '2026-12-20T12:01:00Z', 'new'], ['new', '2026-12-20T11:00:00Z', 'new'],
@@ -450,14 +452,14 @@ test('reads compact long-parameter pagination identities without mixing similarl
           payloadJson: JSON.stringify(collection([], [{ rel: 'self', href: url(pageRound, 1) }])) }
       ];
       const history = { listActualSnapshots: async (query) => query.source === 'dmi-observation' ? rows : [] };
-      const result = await getActualGraphHistory('aarhus', undefined, { now, history });
+      const result = await getActualGraphHistory('aarhus', '06039', { now, history });
       assert.equal(result.sources[0].points[0].temperature, 2);
       assert.ok(result.errors.some((error) => /side mangler/.test(error)));
     }
   });
 
   test('incomplete older fetches remain explicit when they still supply actual selected points', async () => {
-    const resource = 'observation-06072-temp_dry';
+    const resource = 'observation-06039-temp_dry';
     const rows = [
       { resource, fetchedAt: '2026-12-20T11:00:00Z', payloadJson: JSON.stringify(collection([
         stationFeature('temp_dry', '2026-12-20T01:00:00Z', 1)
@@ -467,7 +469,7 @@ test('reads compact long-parameter pagination identities without mixing similarl
       ])) }
     ];
     const history = { listActualSnapshots: async (query) => query.source === 'dmi-observation' ? rows : [] };
-    const result = await getActualGraphHistory('aarhus', undefined, { now, history });
+    const result = await getActualGraphHistory('aarhus', '06039', { now, history });
     assert.equal(result.sources[0].points.length, 2);
     assert.ok(result.errors.some((error) => /side mangler/.test(error)));
   });
